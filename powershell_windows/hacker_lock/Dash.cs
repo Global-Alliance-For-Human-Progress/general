@@ -186,9 +186,21 @@ namespace HackerLock
                 int row = 0;
                 foreach (Mover m in inc.Agents)
                 {
-                    string line = "ASSET " + m.Id + "   " + (m.Arrived ? "ON SITE" : inc.Stage >= 2 ? "EN ROUTE  ETA " + w.Eta(m) : "STANDING BY");
+                    string line = "ASSET " + m.Id + "   " + (m.Arrived ? "ON SITE" : inc.Stage >= 2 ? "ON SCENE IN " + w.Eta(m) : "STANDING BY");
                     using (SolidBrush b = new SolidBrush(Pal.Blue)) g.DrawString(line, look.Mid, b, a.X + 34f, a.Y + 334f + row * 30f);
                     row++;
+                }
+                // what is tried while they are on their way
+                g.DrawString("TRIED WHILE THE ASSETS ARE ON THEIR WAY", look.Tiny, Brushes.LightGray, a.X + 34f, a.Y + 430f);
+                int ar = 0;
+                for (int i = Math.Max(0, inc.AttemptNo - 3); i < inc.Attempts.Count && ar < 5; i++)
+                {
+                    Attempt at = inc.Attempts[i];
+                    if (at.State == 0) continue;
+                    string res = at.State == 1 ? ((int)Math.Min(99.0, (DateTime.UtcNow - at.Start).TotalSeconds / at.Secs * 100.0)) + "%" : at.State == 3 ? "WORKED" : "NO EFFECT";
+                    Color col = at.State == 3 ? Pal.Green : at.State == 1 ? Pal.Amber : Pal.Muted;
+                    using (SolidBrush b = new SolidBrush(col)) g.DrawString((at.Text.Length > 52 ? at.Text.Substring(0, 51) + "." : at.Text) + "   " + res, look.Small, b, a.X + 34f, a.Y + 452f + ar * 24f);
+                    ar++;
                 }
             }
 

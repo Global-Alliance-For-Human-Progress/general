@@ -583,12 +583,14 @@ namespace HackerLock
 
         static Color StageColor(int stage) { return stage == 0 ? Pal.Red : stage == 1 ? Pal.Amber : stage < 4 ? Pal.Blue : Pal.Green; }
 
+        static string Clip(string s, int n) { return s.Length <= n ? s : s.Substring(0, n - 1) + "."; }
+
         // a card by the threat: what it is, where, how sure the Machine is and how the response is going
         void DrawIncidentCard(Graphics g, Incident inc)
         {
             PointF sp = S(inc.X, inc.Y);
             Color sc = StageColor(inc.Stage);
-            float cw = 330f, ch = 108f;
+            float cw = 420f, ch = 150f;
             bool leftSide = sp.X > W * 0.55f;
             float x = leftSide ? sp.X - 40f - cw : sp.X + 40f, y = sp.Y - ch / 2f - 24f;
             x = Math.Max(8f, Math.Min(W - cw - 8f, x));
@@ -598,12 +600,10 @@ namespace HackerLock
             string status;
             if (inc.Stage == 2)
             {
-                string eta = "--:--";
-                foreach (Mover a in inc.Agents) if (!a.Arrived) { eta = w.Eta(a); break; }
-                status = Watch.StageText[2] + "  ETA " + eta;
+                status = "ASSETS EN ROUTE   FIRST ON SCENE IN " + w.FirstEta(inc);
             }
             else if (inc.Stage == 3) status = Watch.StageText[3] + " " + (int)(inc.Pct * 100) + "%";
-            else status = Watch.StageText[inc.Stage];
+            else status = Watch.StageText[inc.Stage] + (inc.Stage == 4 && inc.Remote ? " REMOTELY" : "");
             double el = (DateTime.UtcNow - inc.StageStart).TotalSeconds;
             float overall;
             if (inc.Stage == 0) overall = (float)(0.15 * Math.Min(1.0, el / Watch.StageSecs[0]));
@@ -635,6 +635,17 @@ namespace HackerLock
             using (SolidBrush st = new SolidBrush(sc))
             {
                 g.DrawString(status, look.Tiny, st, r.X + 10f, r.Y + 74f);
+                if (inc.Stage == 2 && inc.AttemptNo < inc.Attempts.Count && inc.Attempts[inc.AttemptNo].State == 1)
+                {
+                    Attempt at = inc.Attempts[inc.AttemptNo];
+                    int pct = (int)Math.Min(99.0, (DateTime.UtcNow - at.Start).TotalSeconds / at.Secs * 100.0);
+                    using (SolidBrush ab = new SolidBrush(Pal.Amber)) g.DrawString(Clip("TRYING: " + at.Text, 52) + "  " + pct + "%", look.Tiny, ab, r.X + 10f, r.Y + 92f);
+                }
+                if (inc.AttemptNo > 0)
+                {
+                    Attempt lp = inc.Attempts[inc.AttemptNo - 1];
+                    using (SolidBrush mb = new SolidBrush(lp.State == 3 ? Pal.Green : Pal.Muted)) g.DrawString(Clip((lp.State == 3 ? "WORKED: " : "NO EFFECT: ") + lp.Text, 58), look.Tiny, mb, r.X + 10f, r.Y + 108f);
+                }
                 g.FillRectangle(st, r.X + 10f, r.Bottom - 14f, (r.Width - 20f) * Math.Max(0.02f, Math.Min(1f, overall)), 5f);
             }
             using (Pen track = new Pen(Color.FromArgb(120, sc), 1f)) g.DrawRectangle(track, r.X + 10f, r.Bottom - 14f, r.Width - 20f, 5f);

@@ -34,6 +34,19 @@ namespace HackerLock
         public int SubjKind, SubjIdx;
         public float X, Y;
         public readonly List<Mover> Agents = new List<Mover>();
+        public readonly List<Attempt> Attempts = new List<Attempt>();
+        public int AttemptNo;
+        public bool Remote;
+    }
+
+    // something the system tries while the assets are still on their way; now and then it works
+    class Attempt
+    {
+        public string Text;
+        public double Secs;
+        public float Chance;
+        public DateTime Start;
+        public int State;        // 0 waiting, 1 running, 2 failed, 3 worked
     }
 
     class Ring { public float X, Y; public DateTime Start; public int Tone; }
@@ -48,6 +61,11 @@ namespace HackerLock
         static readonly string[] HomeThreats = { "HOSTAGE SITUATION", "ARMS DEAL", "BOMB THREAT", "CYBER INTRUSION", "CONTRACT KILLING PLOT", "TERRORIST CELL ACTIVE" };
         static readonly string[] CarThreats = { "KIDNAPPING IN PROGRESS", "ARMED ROBBERY PLANNED", "ARMS DEAL", "ASSASSINATION ATTEMPT", "FLEEING VIOLENT CRIME" };
         static readonly string[] PedThreats = { "VIOLENT CRIME IN PROGRESS", "ASSASSINATION ATTEMPT", "TERRORIST CELL ACTIVE", "CONTRACT KILLING PLOT", "HOSTAGE SITUATION" };
+        static readonly string[][] AttemptTexts = {
+            new string[] { "CALLING THE OCCUPANT BY PHONE", "SENDING A WARNING TO THE OCCUPANT'S PHONES", "REMOTE LOCK OF THE SMART DOORS", "CUTTING POWER AND INTERNET TO THE HOUSE", "CALLING A NEIGHBOUR TO CHECK", "SENDING A FALSE EMERGENCY ALERT TO THE HOUSE", "ALERTING LOCAL POLICE OFFICERS", "JAMMING THE HOUSE'S MOBILE SIGNAL", "TURNING ON ALL LIGHTS AND ALARMS" },
+            new string[] { "DISABLING THE ENGINE REMOTELY", "LOCKING THE DOORS AND SENDING THE GPS TO LOCAL POLICE", "CALLING THE DRIVER", "SETTING TRAFFIC LIGHTS TO STOP THE VEHICLE", "BLOCKING THE ROAD THROUGH TRAFFIC CONTROL", "SENDING A WARNING TO THE DASHBOARD", "ALERTING A POLICE PATROL NEARBY", "CALLING THE OWNER'S PHONE" },
+            new string[] { "CALLING THE SUBJECT'S PHONE", "SENDING A TEXT MESSAGE WARNING", "DIRECTING A LOCAL PATROL TO THE SUBJECT", "ASKING A BYSTANDER NEARBY TO INTERVENE", "LOCKING THE SUBJECT'S PHONE AND ACCOUNTS", "CALLING THE SUBJECT'S CONTACT", "TRIGGERING THE NEAREST CCTV ALARM", "SENDING A FALSE EMERGENCY ALERT TO THE PHONE" }
+        };
         static readonly float[] CarSpeed = { 24f, 16f, 13f, 11f, 8f, 5f, 3f };
 
         public readonly City City;
@@ -382,6 +400,8 @@ namespace HackerLock
             }
             else if (inc.Stage == 2)
             {
+                StepAttempts(inc, now);
+                if (inc.Stage != 2) return;   // it was dealt with remotely
                 bool all = true;
                 foreach (Mover a in inc.Agents) if (!a.Arrived) all = false;
                 if (all || el > 300)
@@ -393,25 +413,85 @@ namespace HackerLock
             else if (inc.Stage == 3)
             {
                 inc.Pct = (float)Math.Min(1.0, el / StageSecs[3]);
-                if (el >= StageSecs[3])
-                {
-                    inc.Stage = 4; inc.StageStart = now; inc.Pct = 1f;
-                    int cat = 0;
-                    if (inc.Recruit && inc.SubjKind != 0) cat = 3;
-                    SetCat(inc.SubjKind, inc.SubjIdx, cat);
-                    if (inc.SubjKind != 0) { Mover m = inc.SubjKind == 1 ? Cars[inc.SubjIdx] : Peds[inc.SubjIdx]; m.Frozen = false; m.Arrived = false; m.Path = null; }
-                    if (cat == 3) AddFeed("[AST] THREAT " + inc.Label + " NEUTRALIZED. SUBJECT RECRUITED AS ASSET");
-                    else { AddFeed("[AST] THREAT " + inc.Label + " NEUTRALIZED. ASSETS WITHDRAWING"); AddFeed("[SYS] SUBJECT " + inc.Label + " DOWNGRADED. IRRELEVANT"); }
-                    foreach (Mover a in inc.Agents) { a.Cat = 3; a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
-                    Resolved++;
-                    History.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + inc.Kind + "  " + inc.Place + "  " + (cat == 3 ? "RECRUITED" : "NEUTRALIZED"));
-                    while (History.Count > 14) History.RemoveAt(History.Count - 1);
-                }
+                if (el >= StageSecs[3]) Finish(inc, now, false);
             }
             else if (inc.Stage == 4 && el >= StageSecs[4])
             {
                 Cur = null;
                 nextIncident = now.AddSeconds(rnd.Next(45, 100));   // a long quiet spell on the overview
+            }
+        }
+
+        // the threat is dealt with, by the assets or remotely before they arrive
+        void Finish(Incident inc, DateTime now, bool remote)
+        {
+            inc.Stage = 4; inc.StageStart = now; inc.Pct = 1f; inc.Remote = remote;
+            int cat = 0;
+            if (inc.Recruit && inc.SubjKind != 0 && !remote) cat = 3;
+            SetCat(inc.SubjKind, inc.SubjIdx, cat);
+            if (inc.SubjKind != 0) { Mover m = inc.SubjKind == 1 ? Cars[inc.SubjIdx] : Peds[inc.SubjIdx]; m.Frozen = false; m.Arrived = false; m.Path = null; }
+            if (remote) { AddFeed("[AST] THREAT " + inc.Label + " RESOLVED REMOTELY. ASSETS RECALLED"); AddFeed("[SYS] SUBJECT " + inc.Label + " DOWNGRADED. IRRELEVANT"); }
+            else if (cat == 3) AddFeed("[AST] THREAT " + inc.Label + " NEUTRALIZED. SUBJECT RECRUITED AS ASSET");
+            else { AddFeed("[AST] THREAT " + inc.Label + " NEUTRALIZED. ASSETS WITHDRAWING"); AddFeed("[SYS] SUBJECT " + inc.Label + " DOWNGRADED. IRRELEVANT"); }
+            foreach (Mover a in inc.Agents) { a.Cat = 3; a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
+            Resolved++;
+            History.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + inc.Kind + "  " + inc.Place + "  " + (remote ? "RESOLVED REMOTELY" : cat == 3 ? "RECRUITED" : "NEUTRALIZED"));
+            while (History.Count > 14) History.RemoveAt(History.Count - 1);
+        }
+
+        // ------------------------------------------------------------------ trying other things while they are on their way
+
+        // seconds until the first one is on scene
+        public double FirstEtaSecs(Incident inc)
+        {
+            double best = double.MaxValue;
+            foreach (Mover a in inc.Agents)
+            {
+                if (a.Arrived) return 0;
+                best = Math.Min(best, RemainingMetres(a) / (Math.Max(a.Spd, 1f) * TS));
+            }
+            return best;
+        }
+
+        public string FirstEta(Incident inc)
+        {
+            double s = FirstEtaSecs(inc);
+            if (s == double.MaxValue) return "--:--";
+            int n = (int)s;
+            return (n / 60).ToString("00") + ":" + (n % 60).ToString("00");
+        }
+
+        void StepAttempts(Incident inc, DateTime now)
+        {
+            if (inc.Attempts.Count == 0)
+            {
+                List<string> pool = new List<string>(AttemptTexts[inc.SubjKind]);
+                int n = Math.Min(pool.Count, 8);
+                for (int i = 0; i < n; i++)
+                {
+                    int k = rnd.Next(pool.Count);
+                    Attempt a = new Attempt();
+                    a.Text = pool[k]; pool.RemoveAt(k);
+                    a.Secs = 7 + rnd.NextDouble() * 7;
+                    a.Chance = 0.07f + (float)rnd.NextDouble() * 0.06f;
+                    inc.Attempts.Add(a);
+                }
+            }
+            if (inc.AttemptNo >= inc.Attempts.Count) return;
+            Attempt cur = inc.Attempts[inc.AttemptNo];
+            if (cur.State == 0)
+            {
+                if (FirstEtaSecs(inc) < 14) return;   // nearly there: no point starting another
+                cur.State = 1; cur.Start = now;
+                AddFeed("[SYS] TRYING: " + cur.Text);
+            }
+            else if (cur.State == 1 && (now - cur.Start).TotalSeconds >= cur.Secs)
+            {
+                bool ok = rnd.NextDouble() < cur.Chance;
+                cur.State = ok ? 3 : 2;
+                inc.AttemptNo++;
+                if (ok) { AddFeed("[OK] WORKED: " + cur.Text); Finish(inc, now, true); }
+                else AddFeed("[WARN] NO EFFECT: " + cur.Text);
             }
         }
 
@@ -506,8 +586,8 @@ namespace HackerLock
                 List<int> path = G.Path(a.B, target, 1);
                 if (path == null) { inc.Agents.Remove(a); continue; }
                 a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false; a.Wait = 0f;
-                a.Spd = 16f + (float)rnd.NextDouble() * 4f;   // an emergency run: about 60 to 70 km/h through town
-                a.Spd = Math.Max(a.Spd, (Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / (90f * TS));   // from the far side of the map it is faster, but still takes a while
+                a.Spd = 13f + (float)rnd.NextDouble() * 4f;   // an emergency run: about 50 to 60 km/h through town
+                a.Spd = Math.Max(a.Spd, (Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / (130f * TS));   // from the far side of the map it is faster, but still takes a while
                 AddFeed("[AST] ASSET " + a.Id + " DISPATCHED TO " + inc.Label + " " + inc.Place + ". ETA " + Eta(a));
             }
             if (inc.Agents.Count == 0) AddFeed("[AST] NO ASSET IN RANGE. THREAT " + inc.Label + " ESCALATED");

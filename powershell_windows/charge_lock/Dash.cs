@@ -198,8 +198,30 @@ namespace ChargeLock
 
             RectangleF h = new RectangleF(40f, 730f, 620f, 320f);
             Panel(g, h, "FAULTS DEALT WITH  //  " + w.Resolved + " THIS SHIFT");
-            for (int i = 0; i < w.History.Count && i < 10; i++)
-                using (SolidBrush b = new SolidBrush(Pal.EvGreen)) g.DrawString(w.History[i].Length > 62 ? w.History[i].Substring(0, 62) : w.History[i], look.Small, b, h.X + 14f, h.Y + 36f + i * 26f);
+            float hy = h.Y + 36f;
+            Incident inc = w.Cur;
+            if (inc != null)
+            {
+                using (SolidBrush b = new SolidBrush(Pal.Red)) g.DrawString(inc.Label + ": " + inc.Kind, look.Small, b, h.X + 14f, hy);
+                string stText = inc.Stage == 2 ? "CREW EN ROUTE, FIRST ON SCENE IN " + w.FirstEta(inc) : Grid.StageText[inc.Stage] + (inc.Stage == 4 && inc.Remote ? " REMOTELY" : "");
+                using (SolidBrush b = new SolidBrush(Pal.Blue)) g.DrawString(stText, look.Small, b, h.X + 14f, hy + 24f);
+                hy += 52f;
+                for (int i = Math.Max(0, inc.AttemptNo - 2); i < inc.Attempts.Count && i < inc.AttemptNo + 1; i++)
+                {
+                    Attempt at = inc.Attempts[i];
+                    if (at.State == 0) continue;
+                    string res = at.State == 1 ? ((int)Math.Min(99.0, (DateTime.UtcNow - at.Start).TotalSeconds / at.Secs * 100.0)) + "%" : at.State == 3 ? "WORKED" : "NO EFFECT";
+                    using (SolidBrush b = new SolidBrush(at.State == 3 ? Pal.Green : at.State == 1 ? Pal.Amber : Pal.Muted)) g.DrawString((at.Text.Length > 50 ? at.Text.Substring(0, 49) + "." : at.Text) + " " + res, look.Tiny, b, h.X + 14f, hy);
+                    hy += 18f;
+                }
+                hy += 10f;
+            }
+            for (int i = 0; i < w.History.Count && i < 8; i++)
+            {
+                if (hy > h.Bottom - 24f) break;
+                using (SolidBrush b = new SolidBrush(Pal.EvGreen)) g.DrawString(w.History[i].Length > 70 ? w.History[i].Substring(0, 70) : w.History[i], look.Small, b, h.X + 14f, hy);
+                hy += 24f;
+            }
 
             RectangleF ls = new RectangleF(700f, 100f, W - 740f, 520f);
             Panel(g, ls, "LIVE SESSIONS");

@@ -60,6 +60,19 @@ namespace ChargeLock
         public int SubjKind, SubjIdx;     // 0 charge point, 1 substation, 2 power plant, 3 train
         public float X, Y;
         public readonly List<Car> Crew = new List<Car>();
+        public readonly List<Attempt> Attempts = new List<Attempt>();
+        public int AttemptNo;
+        public bool Remote;
+    }
+
+    // something the system tries while the assets are still on their way; now and then it works
+    class Attempt
+    {
+        public string Text;
+        public double Secs;
+        public float Chance;
+        public DateTime Start;
+        public int State;        // 0 waiting, 1 running, 2 failed, 3 worked
     }
 
     class Flow { public int Line; public float D, Speed; }
@@ -73,6 +86,12 @@ namespace ChargeLock
         static readonly string[] SubFaults = { "TRANSFORMER OVERLOAD 118%", "TRANSFORMER HIGH TEMPERATURE", "BUSBAR PROTECTION TRIP", "TAP CHANGER FAULT" };
         static readonly string[] PlantFaults = { "PLANT TRIP", "TURBINE VIBRATION ALARM", "GRID SYNCHRONISATION LOST", "COOLING WATER LOW" };
         static readonly string[] TrainFaults = { "STOPPED: OVERHEAD LINE FAULT", "STOPPED: SIGNAL FAILURE", "STOPPED: DOOR FAULT", "STOPPED: POWER LOSS" };
+        static readonly string[][] AttemptTexts = {
+            new string[] { "SOFT RESET OF THE CHARGE POINT (OCPP RESET)", "HARD RESET THROUGH THE POWER RELAY", "FIRMWARE ROLLBACK TO THE LAST GOOD VERSION", "SWITCHING TO THE BACKUP CONNECTOR", "CALLING THE SITE HOST TO CHECK THE CONNECTOR", "RECALIBRATING THE POWER METER", "REBOOTING THE LOCAL CONTROL PANEL", "CLEARING THE ERROR STATE AND RESTARTING THE SESSION" },
+            new string[] { "REBOOTING THE CONTROL PANEL", "RESETTING THE PROTECTION RELAY", "SWITCHING THE LOAD TO THE NEIGHBOURING FEEDER", "SHEDDING NON-CRITICAL LOAD", "CALLING THE OPERATOR ON SITE", "RESTARTING THE TAP CHANGER CONTROLLER", "LOWERING THE LOAD SETPOINT BY 10%", "RESTARTING THE SCADA LINK" },
+            new string[] { "RESTARTING THE TURBINE CONTROLLER", "RESYNCHRONISING TO THE GRID", "CALLING THE PLANT OPERATOR", "SWITCHING TO THE BACKUP COOLING", "RAMPING DOWN AND UP AGAIN", "REBOOTING THE CONTROL PANEL", "RESETTING THE VIBRATION ALARM" },
+            new string[] { "RESETTING THE SIGNAL BLOCK", "RESTARTING THE TRAIN CONTROL SYSTEM", "CALLING THE TRAIN DRIVER", "FEEDING POWER FROM THE NEXT SECTION", "REBOOTING THE OVERHEAD LINE CONTROLLER", "ASKING THE DRIVER TO RESTART THE TRAIN", "RESETTING THE DOOR CONTROLLER" }
+        };
         static readonly float[] CarSpeed = { 24f, 16f, 13f, 11f, 8f, 5f, 3f };
         static readonly float[] TrainSpeed = { 22f, 8f, 18f, 15f };
         static readonly string[] TrainNames = { "IC", "S", "TRAM", "U", "S" };
@@ -503,6 +522,8 @@ namespace ChargeLock
             }
             else if (inc.Stage == 2)
             {
+                StepAttempts(inc, now);
+                if (inc.Stage != 2) return;   // it was dealt with remotely
                 bool all = true;
                 foreach (Car a in inc.Crew) if (!a.Arrived) all = false;
                 if (all || el > 300)
@@ -514,21 +535,80 @@ namespace ChargeLock
             else if (inc.Stage == 3)
             {
                 inc.Pct = (float)Math.Min(1.0, el / StageSecs[3]);
-                if (el >= StageSecs[3])
-                {
-                    inc.Stage = 4; inc.StageStart = now; inc.Pct = 1f;
-                    Restore(inc);
-                    foreach (Car a in inc.Crew) { a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
-                    AddFeed("[OK] " + inc.Label + " RESTORED. CREW RETURNING");
-                    Resolved++;
-                    History.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + inc.Label + "  RESTORED");
-                    while (History.Count > 14) History.RemoveAt(History.Count - 1);
-                }
+                if (el >= StageSecs[3]) Finish(inc, now, false);
             }
             else if (inc.Stage == 4 && el >= StageSecs[4])
             {
                 Cur = null;
                 nextIncident = now.AddSeconds(rnd.Next(45, 100));   // a long quiet spell on the overview
+            }
+        }
+
+        // the fault is fixed, by the crew or remotely before it arrives
+        void Finish(Incident inc, DateTime now, bool remote)
+        {
+            inc.Stage = 4; inc.StageStart = now; inc.Pct = 1f; inc.Remote = remote;
+            Restore(inc);
+            foreach (Car a in inc.Crew) { a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
+            AddFeed(remote ? "[OK] " + inc.Label + " RESTORED REMOTELY. CREW RECALLED" : "[OK] " + inc.Label + " RESTORED. CREW RETURNING");
+            Resolved++;
+            History.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + inc.Label + (remote ? "  RESTORED REMOTELY" : "  RESTORED"));
+            while (History.Count > 14) History.RemoveAt(History.Count - 1);
+        }
+
+        // ------------------------------------------------------------------ trying other things while they are on their way
+
+        // seconds until the first one is on scene
+        public double FirstEtaSecs(Incident inc)
+        {
+            double best = double.MaxValue;
+            foreach (Car a in inc.Crew)
+            {
+                if (a.Arrived) return 0;
+                best = Math.Min(best, RemainingMetres(a) / (Math.Max(a.Spd, 1f) * TS));
+            }
+            return best;
+        }
+
+        public string FirstEta(Incident inc)
+        {
+            double s = FirstEtaSecs(inc);
+            if (s == double.MaxValue) return "--:--";
+            int n = (int)s;
+            return (n / 60).ToString("00") + ":" + (n % 60).ToString("00");
+        }
+
+        void StepAttempts(Incident inc, DateTime now)
+        {
+            if (inc.Attempts.Count == 0)
+            {
+                List<string> pool = new List<string>(AttemptTexts[inc.SubjKind]);
+                int n = Math.Min(pool.Count, 8);
+                for (int i = 0; i < n; i++)
+                {
+                    int k = rnd.Next(pool.Count);
+                    Attempt a = new Attempt();
+                    a.Text = pool[k]; pool.RemoveAt(k);
+                    a.Secs = 7 + rnd.NextDouble() * 7;
+                    a.Chance = 0.07f + (float)rnd.NextDouble() * 0.06f;
+                    inc.Attempts.Add(a);
+                }
+            }
+            if (inc.AttemptNo >= inc.Attempts.Count) return;
+            Attempt cur = inc.Attempts[inc.AttemptNo];
+            if (cur.State == 0)
+            {
+                if (FirstEtaSecs(inc) < 14) return;   // nearly there: no point starting another
+                cur.State = 1; cur.Start = now;
+                AddFeed("[SYS] TRYING: " + cur.Text);
+            }
+            else if (cur.State == 1 && (now - cur.Start).TotalSeconds >= cur.Secs)
+            {
+                bool ok = rnd.NextDouble() < cur.Chance;
+                cur.State = ok ? 3 : 2;
+                inc.AttemptNo++;
+                if (ok) { AddFeed("[OK] WORKED: " + cur.Text); Finish(inc, now, true); }
+                else AddFeed("[WARN] NO EFFECT: " + cur.Text);
             }
         }
 
@@ -652,8 +732,8 @@ namespace ChargeLock
                 List<int> path = G.Path(a.B, target, 1);
                 if (path == null) { inc.Crew.Remove(a); continue; }
                 a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false; a.Wait = 0f;
-                a.Spd = 14f + (float)rnd.NextDouble() * 4f;   // a service van at a brisk pace
-                a.Spd = Math.Max(a.Spd, (Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / (90f * TS));   // from the far side of the map it is faster, but still takes a while
+                a.Spd = 12f + (float)rnd.NextDouble() * 4f;   // a service van at a brisk pace
+                a.Spd = Math.Max(a.Spd, (Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / (130f * TS));   // from the far side of the map it is faster, but still takes a while
                 AddFeed("[CREW] VAN " + a.Id + " DISPATCHED TO " + inc.Label + " " + inc.Place + ". ETA " + Eta(a));
             }
             if (inc.Crew.Count == 0) AddFeed("[WARN] NO CREW IN RANGE. " + inc.Label + " ESCALATED");
