@@ -30,6 +30,10 @@ namespace HackerLock
             if (line.StartsWith("[AST]")) return Blue;
             if (line.StartsWith("[WARN]")) return Amber;
             if (line.StartsWith("root@")) return Color.FromArgb(210, 255, 220);
+            if (line.StartsWith("[+]")) return Color.FromArgb(120, 255, 150);
+            if (line.StartsWith("[*]") || line.StartsWith("0x")) return Color.FromArgb(120, 170, 150);
+            if (line.StartsWith("$ ")) return Color.White;
+            if (line.StartsWith("uid=")) return Color.FromArgb(210, 255, 220);
             if (line.StartsWith("[SYS]") || line.StartsWith("[CAM") || line.StartsWith("[ID") || line.StartsWith("[NET]")) return Pale;
             return Green;
         }
@@ -154,7 +158,7 @@ namespace HackerLock
             Init(false);
             if (Environment.GetEnvironmentVariable("HL_FOLLOW") != null) System.IO.File.WriteAllText(path + ".follow.txt", Watch.StartFollow() ? "ok" : "failed");   // test only: start with someone followed
             DateTime end = DateTime.UtcNow.AddSeconds(seconds);
-            double lastShot = 0; int n = 0;
+            double lastShot = 0; int n = 0; long ovN = 0, ovSum = 0; int ovMax = 0; string ovSeries = "";
             bool timing = folder == "time";
             if (timing) folder = null;
             System.Diagnostics.Stopwatch sw = new System.Diagnostics.Stopwatch();
@@ -171,6 +175,7 @@ namespace HackerLock
                     sumAdv += adv; sumDraw += dr; frames++; maxFrame = Math.Max(maxFrame, adv + dr);
                     if (adv + dr > 60) slow.AppendLine(((DateTime.UtcNow - Started).TotalSeconds).ToString("0.0") + "s: " + (adv + dr).ToString("0") + " ms (step " + adv.ToString("0") + ", draw " + dr.ToString("0") + ")");
                 }
+                if (Environment.GetEnvironmentVariable("HL_OVERLAP") != null) { ovN++; int o = Watch.Overlaps(); ovSum += o; ovMax = Math.Max(ovMax, o); if (ovN % 400 == 0) ovSeries += o + " "; if (ovN == 3000) System.IO.File.WriteAllText(path + ".overlapinfo.txt", Watch.OverlapInfo); }
                 double t = (DateTime.UtcNow - Started).TotalSeconds;
                 if (folder != null && t - lastShot >= 0.5)
                 {
@@ -180,6 +185,7 @@ namespace HackerLock
                 }
                 System.Threading.Thread.Sleep(5);
             }
+            if (ovN > 0) System.IO.File.WriteAllText(path + ".overlap.txt", "samples " + ovN + "  mean overlapping pairs " + ((double)ovSum / ovN).ToString("0.00") + "  max " + ovMax + "  series " + ovSeries);
             DrawFrame();
             Frame.Save(path, ImageFormat.Png);
             if (timing) System.IO.File.WriteAllText(path + ".timing.txt", "frames " + frames + "  step " + (sumAdv / Math.Max(1, frames)).ToString("0.0") + " ms  draw " + (sumDraw / Math.Max(1, frames)).ToString("0.0") + " ms  worst " + maxFrame.ToString("0") + " ms\r\n" + slow);

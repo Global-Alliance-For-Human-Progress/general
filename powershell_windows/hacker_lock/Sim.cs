@@ -22,6 +22,7 @@ namespace HackerLock
         public int Tn, Th;
         public float TrailT;
         public int Flash;
+        public float Stuck;       // how long it has been held up by other cars (after a while it edges through)
         public List<int> Path;    // an asset's route: the nodes after the one it is heading for now
         public int PathI;
     }
@@ -163,7 +164,7 @@ namespace HackerLock
                 if (r.Kind <= 5)
                     for (int i = 1; i < r.X.Length; i++) carKm += (float)Math.Sqrt((r.X[i] - r.X[i - 1]) * (r.X[i] - r.X[i - 1]) + (r.Y[i] - r.Y[i - 1]) * (r.Y[i] - r.Y[i - 1]));
             carKm /= 1000f;
-            int nCars = (int)Math.Max(300, Math.Min(1200, HouseB.Length / 9));
+            int nCars = (int)Math.Max(250, Math.Min(700, HouseB.Length / 15));
             int nPeds = (int)Math.Max(500, Math.Min(1900, HouseB.Length / 6));
             Cars = new Mover[nCars]; Peds = new Mover[nPeds];
             for (int i = 0; i < nCars; i++) Cars[i] = NewMover(1);
@@ -209,6 +210,86 @@ namespace HackerLock
         public string[] AreaName;
         public float[] AreaRisk;
         public int PredictedEvents { get { float t = 0f; foreach (float r in AreaRisk) t += r; return (int)(t / 45f); } }
+
+        // ------------------------------------------------------------------ traffic: cars keep their distance and give way
+
+        readonly Dictionary<long, List<Mover>> carGrid = new Dictionary<long, List<Mover>>();
+        readonly List<List<Mover>> gridPool = new List<List<Mover>>();
+        static readonly bool NoAvoid = Environment.GetEnvironmentVariable("HL_NOAVOID") != null;   // test only
+        public Mover SubjectCar;   // the car of the person being followed, while it is on the road
+
+        static long TCell(float x, float y) { return ((long)Math.Floor(x / 20f) << 32) ^ (uint)(int)Math.Floor(y / 20f); }
+
+        void BuildCarGrid()
+        {
+            foreach (List<Mover> l in carGrid.Values) { l.Clear(); gridPool.Add(l); }
+            carGrid.Clear();
+            for (int i = 0; i <= Cars.Length; i++)
+            {
+                Mover m = i < Cars.Length ? Cars[i] : SubjectCar;
+                if (m == null) continue;
+                long key = TCell(m.X, m.Y);
+                List<Mover> l;
+                if (!carGrid.TryGetValue(key, out l))
+                {
+                    if (gridPool.Count > 0) { l = gridPool[gridPool.Count - 1]; gridPool.RemoveAt(gridPool.Count - 1); } else l = new List<Mover>();
+                    carGrid[key] = l;
+                }
+                l.Add(m);
+            }
+        }
+
+        // test only: how many pairs of cars are on top of each other (closer than 3.5 m, not in opposite lanes)
+        public string OverlapInfo = "";
+        public int Overlaps()
+        {
+            int n = 0; OverlapInfo = "";
+            foreach (List<Mover> l in carGrid.Values)
+                for (int i = 0; i < l.Count; i++)
+                    for (int j = i + 1; j < l.Count; j++)
+                    {
+                        float dx = l[i].X - l[j].X, dy = l[i].Y - l[j].Y;
+                        if (dx * dx + dy * dy < 3.5f * 3.5f && l[i].Dx * l[j].Dx + l[i].Dy * l[j].Dy > -0.7f) { n++; if (n <= 6) OverlapInfo += string.Format("d={0:0.0} A(id{1} cur{2:0.0} wait{3:0.0} stuck{4:0.0} T{5:0}/{6:0} path{7} fro{8}) B(id{9} cur{10:0.0} wait{11:0.0} stuck{12:0.0} T{13:0}/{14:0} path{15} fro{16}) same{17:0.00}\r\n", Math.Sqrt(dx * dx + dy * dy), l[i].Id, l[i].Cur, l[i].Wait, l[i].Stuck, l[i].T, l[i].Len, l[i].Path != null, l[i].Frozen, l[j].Id, l[j].Cur, l[j].Wait, l[j].Stuck, l[j].T, l[j].Len, l[j].Path != null, l[j].Frozen, l[i].Dx * l[j].Dx + l[i].Dy * l[j].Dy); }
+                    }
+            return n;
+        }
+
+        // the fastest a car at a place, heading a way, may go: it stays behind the car in front and gives way
+        // at a crossing to the car that has the right of way (the lower number). A very large number means free road.
+        public float SpeedLimit(Mover me, float x, float y, float dx, float dy)
+        {
+            float limit = 1000f;
+            if (NoAvoid) return limit;
+            for (int ox = -1; ox <= 1; ox++)
+                for (int oy = -1; oy <= 1; oy++)
+                {
+                    List<Mover> l;
+                    if (!carGrid.TryGetValue(TCell(x + ox * 20f, y + oy * 20f), out l)) continue;
+                    foreach (Mover o in l)
+                    {
+                        if (o == me) continue;
+                        float vx = o.X - x, vy = o.Y - y;
+                        float d2 = vx * vx + vy * vy;
+                        if (d2 > 18f * 18f || d2 < 0.0001f) continue;
+                        float d = (float)Math.Sqrt(d2);
+                        float fwd = d < 0.6f ? (o.Id < me.Id ? 1f : -1f) : (vx * dx + vy * dy) / d;
+                        float lateral = Math.Abs(vx * dy - vy * dx);
+                        float same = o.Dx * dx + o.Dy * dy;
+                        if (same > 0.7f)
+                        {
+                            if (fwd < 0.45f) continue;
+                            // the same way: keep a gap
+                            if (lateral < 3.2f) { if (d < 7f) limit = 0f; else limit = Math.Min(limit, o.Cur + (d - 7f) * 0.6f); }
+                        }
+                        else if (same > -0.7f)
+                        {
+                            // crossing: the car with the lower number goes first
+                            if (fwd > 0.1f && d < 10f && o.Id < me.Id && o.Cur > 0.5f) limit = 0f;
+                        }
+                    }
+                }
+            return limit;
+        }
 
         // ------------------------------------------------------------------ movers
 
@@ -280,9 +361,16 @@ namespace HackerLock
             if (m.Wait > 0f) { m.Wait -= ds; m.Cur = 0f; return; }
             // cars slow down for a junction and speed up again; people keep their pace
             float target = m.Spd;
+            if (m.Kind == 1 && m.Path == null)
+            {
+                float lim = SpeedLimit(m, m.X, m.Y, m.Dx, m.Dy);
+                if (lim < 0.3f && target > 1f) { m.Stuck += ds; if (m.Stuck > 15f) { lim = 1000f; if (m.Stuck > 18f) m.Stuck = 0f; } }
+                else m.Stuck = Math.Max(0f, m.Stuck - ds);
+                target = Math.Min(target, lim);
+            }
             if (m.Path == null && m.Kind == 1 && m.Len - m.T < 30f && G.Adj[m.B].Count >= 3) target *= 0.4f;
             if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + (m.Kind == 1 ? 2.2f : 1.5f) * ds);
-            else m.Cur = Math.Max(target, m.Cur - 4f * ds);
+            else m.Cur = Math.Max(target, m.Cur - 7f * ds);
             float d = m.Cur * ds;
             for (int guard = 0; d > 0f && guard < 8; guard++)
             {
@@ -360,6 +448,7 @@ namespace HackerLock
             tickedOnce = true;
             last = now;
 
+            BuildCarGrid();
             foreach (Mover m in Cars) Move(m, dt);
             foreach (Mover m in Peds) Move(m, dt);
             Analyzed += rnd.Next(300, 1800);
@@ -375,7 +464,7 @@ namespace HackerLock
                 {
                     SubHistory.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + Sub.Label + "  " + Sub.Job + ", " + Sub.Age + "   HOME > VEHICLE > " + Sub.DestName + "   " + (int)(now - Sub.Started).TotalSeconds + " S, " + Sub.Seen + " CAMERAS");
                     while (SubHistory.Count > 12) SubHistory.RemoveAt(SubHistory.Count - 1);
-                    Sub = null;
+                    Sub = null; SubjectCar = null;
                 }
             }
             if (now >= nextRing && Rings.Count < 8) { AddRing(now); nextRing = now.AddMilliseconds(500 + rnd.Next(1100)); }

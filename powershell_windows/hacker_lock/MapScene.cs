@@ -421,7 +421,7 @@ namespace HackerLock
                 foreach (Mover m in w.Cars)
                 {
                     if (m.Cat != 0) continue;
-                    float px = camAx + kk * (m.X - camFx), py = camAy - kk * (m.Y - camFy);
+                    float px = camAx + kk * (m.X + m.Dy * 1.8f - camFx), py = camAy - kk * (m.Y - m.Dx * 1.8f - camFy);   // each car keeps to its own lane
                     if (px < -5 || px > W + 5 || py < -5 || py > H + 5) continue;
                     if (detail)
                     {
@@ -471,7 +471,9 @@ namespace HackerLock
             if (w.Sub != null) DrawDossier(g, w.Sub);
             DrawScale(g, kk);
             f.DrawLockBox(g);
-            f.DrawFeed(g, w.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, H - 36 - (10 * 19 + 50), 760, 10);
+            if (w.Sub != null) f.DrawFeed(g, w.Sub.Term, "ROOT@MACHINE  //  TERMINAL", 36, H - 36 - (10 * 19 + 50), 760, 10);
+            else f.DrawFeed(g, w.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, H - 36 - (10 * 19 + 50), 760, 10);
+            if (w.Sub != null) DrawHacks(g, w.Sub);
             DrawStatus(g);
             f.DrawHud(g);
         }
@@ -763,6 +765,29 @@ namespace HackerLock
                 using (Pen pen = new Pen(Color.FromArgb(150, 120, 230, 255), 1.6f)) { pen.DashStyle = DashStyle.Dash; g.DrawLines(pen, pts); }
             }
             DrawTrail(g, s.Trail, Color.FromArgb(230, Pal.Yellow), 2.4f);
+            // the traffic signals on the way that are being turned green for them
+            if (s.SignalsOwned)
+            {
+                PointF lastQ = new PointF(-999f, -999f);
+                foreach (float[] sg in s.SignalsAhead(380f))
+                {
+                    PointF q = S(sg[0], sg[1]);
+                    if (Math.Abs(q.X - lastQ.X) + Math.Abs(q.Y - lastQ.Y) < 60f) continue;
+                    lastQ = q;
+                    float rr = 9f * ms;
+                    using (Pen gp = new Pen(Color.FromArgb(220, 90, 255, 130), 2f)) g.DrawEllipse(gp, q.X - rr, q.Y - rr, rr * 2f, rr * 2f);
+                    using (SolidBrush gb = new SolidBrush(Color.FromArgb(240, 90, 255, 130))) { g.FillEllipse(gb, q.X - 3.5f, q.Y - 3.5f, 7f, 7f); g.DrawString("GREEN", look.Tiny, gb, q.X + rr + 2f, q.Y - 7f); }
+                }
+            }
+            // their parked car
+            if (!(s.InCar || s.Stage == 3))
+            {
+                float pdx = s.Stage >= 4 ? s.ParkDx : 1f, pdy = s.Stage >= 4 ? s.ParkDy : 0f;
+                PointF cp = S(s.Stage >= 4 ? s.ParkX : s.CarX, s.Stage >= 4 ? s.ParkY : s.CarY);
+                float hl2 = Math.Max(5f, 3.6f * camZ * k0);
+                using (Pen cp2 = new Pen(Color.FromArgb(235, Pal.Yellow), Math.Max(4.5f, 2.8f * camZ * k0))) g.DrawLine(cp2, cp.X - pdx * hl2, cp.Y + pdy * hl2, cp.X + pdx * hl2, cp.Y - pdy * hl2);
+                using (SolidBrush pb = new SolidBrush(Color.FromArgb(230, Pal.Yellow))) g.DrawString("VEHICLE  " + s.Plate, look.Tiny, pb, cp.X + 12f, cp.Y + 6f);
+            }
             if (s.Stage >= 1)
             {
                 PointF d = S(s.DestX, s.DestY);
@@ -783,7 +808,8 @@ namespace HackerLock
                     if (s.InCar || s.Stage == 3)
                     {
                         float hl = Math.Max(5f, 3.6f * camZ * k0);
-                        using (Pen cp = new Pen(col, Math.Max(4.5f, 2.8f * camZ * k0))) g.DrawLine(cp, p.X - s.Dx * hl, p.Y + s.Dy * hl, p.X + s.Dx * hl, p.Y - s.Dy * hl);
+                        float lx = p.X + kk0() * s.Dy * 1.8f, ly = p.Y + kk0() * s.Dx * 1.8f;
+                        using (Pen cp = new Pen(col, Math.Max(4.5f, 2.8f * camZ * k0))) g.DrawLine(cp, lx - s.Dx * hl, ly + s.Dy * hl, lx + s.Dx * hl, ly - s.Dy * hl);
                     }
                     else g.FillEllipse(b, p.X - 4.5f * ms, p.Y - 4.5f * ms, 9f * ms, 9f * ms);
                 }
@@ -792,6 +818,45 @@ namespace HackerLock
             {
                 g.DrawString(s.Label + "   " + (s.Hidden ? "INSIDE" : s.InCar || s.Stage == 3 ? "IN VEHICLE" : "ON FOOT"), look.Tiny, b, p.X + h + 6f, p.Y - 8f);
                 g.DrawString(s.Status, look.Tiny, b, p.X + h + 6f, p.Y + 8f);
+            }
+        }
+
+        float kk0() { return camZ * k0; }
+
+        // the systems the Machine is breaking into and holds, and the banner when one falls
+        void DrawHacks(Graphics g, Follow s)
+        {
+            DateTime now = DateTime.UtcNow;
+            float x = W - 440f, y = 120f, bw = 404f;
+            int n = Math.Min(s.Hacks.Count, 7);
+            float bh = 34f + n * 36f;
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(205, 0, 0, 0))) g.FillRectangle(bg, x, y, bw, bh);
+            using (Pen edge = new Pen(Color.FromArgb(200, Pal.Green), 1.5f)) g.DrawRectangle(edge, x, y, bw, bh);
+            using (SolidBrush hb = new SolidBrush(Pal.Green)) g.DrawString("SYSTEMS UNDER MY CONTROL", look.Tiny, hb, x + 12f, y + 9f);
+            for (int i = 0; i < n; i++)
+            {
+                Hack h = s.Hacks[s.Hacks.Count - n + i];
+                float ry = y + 34f + i * 36f;
+                bool owned = h.State == 2;
+                Color col = owned ? Pal.Green : Pal.Amber;
+                using (SolidBrush b = new SolidBrush(col))
+                {
+                    g.DrawString(h.Name, look.Tiny, b, x + 12f, ry);
+                    string st = owned ? "OWNED" : "BREAKING IN " + (int)(h.Pct(now) * 100f) + "%";
+                    SizeF sz = g.MeasureString(st, look.Tiny);
+                    g.DrawString(st, look.Tiny, b, x + bw - sz.Width - 12f, ry);
+                    g.FillRectangle(b, x + 12f, ry + 20f, (bw - 24f) * (owned ? 1f : Math.Max(0.02f, h.Pct(now))), 4f);
+                }
+            }
+            double age = (now - s.BannerAt).TotalSeconds;
+            if (age >= 0 && age < 2.4)
+            {
+                float a = age < 0.25 ? (float)(age / 0.25) : age > 1.8 ? (float)((2.4 - age) / 0.6) : 1f;
+                SizeF sz = g.MeasureString(s.Banner, look.Mid);
+                float bx = W / 2f - sz.Width / 2f + 120f, by = 140f;
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(Math.Max(0, Math.Min(255, (int)(200 * a))), 0, 20, 0))) g.FillRectangle(bg, bx - 24f, by - 10f, sz.Width + 48f, sz.Height + 20f);
+                using (Pen edge = new Pen(Color.FromArgb(Math.Max(0, Math.Min(255, (int)(255 * a))), 90, 255, 130), 2f)) g.DrawRectangle(edge, bx - 24f, by - 10f, sz.Width + 48f, sz.Height + 20f);
+                using (SolidBrush tb = new SolidBrush(Color.FromArgb(Math.Max(0, Math.Min(255, (int)(255 * a))), 120, 255, 150))) g.DrawString(s.Banner, look.Mid, tb, bx, by);
             }
         }
 
