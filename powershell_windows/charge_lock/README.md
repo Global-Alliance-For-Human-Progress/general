@@ -74,11 +74,28 @@ gets a number, a marker on the station and a label, and goes through detected, d
 by itself (an OCPP reset, a rollback, a meter restart, drivers sent to the next station with room, the limit raised). The
 code does not always succeed (about three faults in ten): then a technician is sent from the nearest of six depots and drives
 the real roads there at about 80 km/h (in real time, so a long way takes tens of minutes; at most three are on the road at once), with the road drawn and an ETA, repairs on site, and it is solved. A connector that is fixed really comes back in the simulation.
-The panel on the right counts what is open and solved, how much was solved by the code and the median time to fix.
+The panel on the right is a table of the incidents (severity, number, charge point, type, state, age) with the counts of what
+is open by severity, how much was solved by the code, the median time to fix and the technicians on the road.
 
-The card on the right says what the view is about, the box bottom right shows the day clock, the drivers arriving
-hour by hour, the connector states and the totals, the box bottom left is the live event feed (drivers plugging in,
-sessions done, queues, drivers giving up, faults), and the "session locked" message stays in the top left corner.
+**An operations centre look.** Everything sits in places that are laid out once, so nothing is drawn over anything else
+(`MapDeck.cs`): the "session locked" message stays in the top left corner; beside it a header says how the whole system is
+("ALL SYSTEMS NOMINAL" in green, "ATTENTION: 3 CRITICAL, 2 WARNINGS, BEING HANDLED" in amber, "DEGRADED: ..." in red when
+availability falls under 98% or five critical faults are open) and gives availability, utilisation, the energy, the money
+and the carbon saved of the day, the numbers rolling to their new value. On the right: the network card with a power
+chart, the incident table, and the operators by power now. Bottom left is the operations log: a table of time, severity,
+source and message, the newest on top, each new line sliding in with a short flash (alarms, the control code's fixes,
+technicians, remote commands, the rollout of firmware, load management, queues, drivers giving up, sessions now and then).
+The box bottom right shows the day clock, the drivers arriving hour by hour, the connector states and the totals.
+
+Labels on the map are placed with a collision check against the panels and against each other: the five busiest stations
+get a numbered label if there is room (a station keeps its label while it stays among the best eight), up to four incidents
+get a callout, and the rest only a marker with its number. The drivers on the street are drawn faint, so the stations and
+the incidents stand out. An incident ring stays on its station until it is fixed (a critical one sends out a slow ping); a
+session start or stop is a thin ring that fades out.
+
+**Severity.** Every alarm has one of four levels: INFO (blue), OK (green, something was solved), WARN (amber) and CRIT (red).
+A connector fault is CRIT if it is a safety fault (ground, overcurrent, temperature) or if the control code could not fix it
+and a technician is on the way, else WARN; a queue is WARN; a station at its limit is INFO.
 
 ## Displays 2 and 3: only things that move
 
@@ -87,12 +104,29 @@ driver on the road (6,000 of them, as moving dots on the main roads: blue drivin
 orange waiting, green charging, with a ring on the busiest stations). There is no heat map, ranking or histogram that
 stays the same.
 
-- **Display 2, the stations.** Charging power by kind (AC, DC) against what the cars want, power by station now, connector
-  status, the live map, a line for each of the six busiest stations, free charge points and out of service as scrolling charts, and the OCPP message stream. The event log is only on display 1, nothing is shown twice.
+- **Display 2, the stations (the operator's wall).** Eight tiles with the numbers of the day (stations online, availability,
+  utilisation, power, energy today, revenue today in CHF, CO2 avoided, mean time to repair) that roll to their new value;
+  charging power by kind (AC, DC) against what the cars want; the charge point operators ranked by power now with the
+  availability of their charge points; the cantons by power now; the connector status and the three power classes (AC 22,
+  DC 50, DC 150) in use; the live map with the energy of each of the last 24 hours under it; the alarms and events table with
+  severity and the alarm counts of the day; the OCPP traffic (the mix of message types a second, round trip latency p50 and
+  p95, a few messages as they go by); a line for each of the six busiest stations; grid load against the limits of the supply
+  connections (stations by share of their limit used, and how many are held back by load management); the remote commands of
+  the day (reset, unlock, change availability, trigger message, charging profile, diagnostics, firmware update) with the
+  share that worked, and the firmware rollout with its progress. A status line between the title and the clock says how the
+  system is.
 - **Display 3, the drivers.** Drivers charging and sessions started per minute, the queue and the waiting time, a table
   of the drivers charging now (plate, car, station, kW, battery), the live map of the drivers on their way and at the
-  stations, the charge curve of the followed driver, a scrolling chart of the drivers on the way, and the drivers on the way (ETA,
-  battery).
+  stations, the charge curve of the followed driver, how long the last sessions took (AC and DC, median and slowest tenth),
+  the drivers on the way (ETA, metres, battery), and who is charging now (home canton of the plates, battery level, kind of car).
+
+What is real and what is made up on these displays: the power, the energy, the sessions, the queues, the faults, the utilisation
+and the stations are the simulation's own. The prices (CHF 0.42 a kWh on AC, CHF 0.61 on DC) and the carbon saved (0.55 kg for
+every kWh, what a petrol car would have burnt) are assumptions. The operator of a station is the brand in its name; stations
+without a brand are shared between the national roaming network, the utility of their canton and the small ones. A canton is
+the one whose centre is nearest, so the breakdown is good enough for a bar chart and not a border. The OCPP latency follows the
+message rate but is made up. The remote commands and the firmware rollout run in the background at a steady pace (the resets and
+unlocks that the control code sends to fix an incident are counted too). "Today" is the time since midnight.
 
 Hotkey: **Ctrl+Alt+E** starts it now. By default it is also the idle screensaver (after 10 minutes); if
 Hacker Lock holds that slot, only one of them can start by itself.
@@ -125,7 +159,9 @@ when you run them. The saver itself never connects to anything. Map data (c) Ope
 | `Stats.cs` | The numbers for the graphs: counters, the last 24 hours hour by hour, finished sessions, waiting times, the followed driver |
 | `Series.cs` | The one-sample-a-second windows the graphs read |
 | `MapScene.cs` | Display 1: the map pictures, the camera, the director, the stations and the drivers |
-| `MapAlerts.cs` | The rank of the busiest stations |
+| `MapAlerts.cs` | The rank of the busiest stations and their labels (placed where there is room) |
+| `MapDeck.cs` | Display 1: the layout of the panels, the header with the system status, the network card, the operators, the operations log, the box with the day |
+| `Ops.cs` | What an operator watches: operators and cantons of the stations, availability, utilisation, energy, money and carbon of the day, severity, the operations log, OCPP message mix and latency, remote commands and firmware rollout, grid load; the rolling numbers |
 | `MapOps.cs` | The incidents on the map and how they are solved: the control code, or a technician from a depot |
 | `MapHub.cs` | Display 1: the station close-up, the cards, the network box |
 | `MapPaint.cs`, `Art.cs` | The ground: the dim map from far away and the aerial look close up (asphalt, markings, parked cars, roofs, trees); the car and tree pictures |

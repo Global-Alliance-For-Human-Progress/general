@@ -246,6 +246,7 @@ namespace ChargeLock
         void DrawViewCard(Graphics g)
         {
             if (cur == null) return;
+            if (cur.Kind == VAll) { DrawNetworkCard(g); return; }
             float a = Math.Max(0f, Math.Min(1f, cardA));
             if (a < 0.03f) return;
             float w = 430f, x = W - 36f - w, y = 108f;
@@ -370,51 +371,6 @@ namespace ChargeLock
             float px = r.X + r.Width * fc.Soc, py = r.Bottom - r.Height * (float)Math.Min(1.0, fc.Kw / top);
             g.FillEllipse(Ink.B(Pal.Af(a, Pal.White)), px - 4f, py - 4f, 8f, 8f);
             Ink.T(g, "CONSTANT POWER, THEN TAPER", look.Lab, Pal.Af(a, Pal.Amber), r.X + 6f, r.Y + 3f);
-        }
-
-        // ------------------------------------------------------------------ the network box, bottom right
-
-        void DrawNetwork(Graphics g)
-        {
-            CultureInfo ci = CultureInfo.InvariantCulture;
-            float w = 430f, h = 206f, x = W - 36f - w, y = H - 36f - h;
-            Hud.Panel(g, x, y, w, h, Pal.Cyan, 1.0, 14f);
-            double hour = s.Hour;
-            Ink.T(g, DateTime.Now.ToString("ddd dd MMM  HH:mm", CultureInfo.InvariantCulture).ToUpperInvariant(), look.Mid, Pal.Pale, x + 14f, y + 8f);
-            Ink.R(g, Sim.PhaseName(hour), look.Tiny, Pal.Cyan, x + w - 14f, y + 14f);
-            // drivers arriving at the stations, hour by hour over the last 24 hours
-            RectangleF r = new RectangleF(x + 14f, y + 42f, w - 28f, 40f);
-            int mx = 4;
-            for (int i = 0; i < 24; i++) mx = Math.Max(mx, s.HrArr[s.SlotBack(23 - i)]);
-            float bw = r.Width / 24f;
-            for (int i = 0; i < 24; i++)
-            {
-                int v = s.HrArr[s.SlotBack(23 - i)];
-                float bh = r.Height * v / mx;
-                g.FillRectangle(Ink.B(Pal.Af(i == 23 ? 1.0 : 0.75, i == 23 ? Pal.Amber : Pal.Cyan)), r.X + i * bw + 1f, r.Bottom - bh, bw - 2f, Math.Max(1f, bh));
-            }
-            for (int i = 0; i < 24; i += 6) Ink.C(g, s.HourOfDayBack(23 - i).ToString("00"), look.Lab, Pal.Muted, r.X + (i + 0.5f) * bw, r.Bottom + 3f);
-            Ink.T(g, "DRIVERS ARRIVING PER HOUR, LAST 24 H", look.Lab, Pal.Muted, r.X, y + 30f);
-            // the states of the connectors
-            string[] nm = { "FREE", "CHARGING", "PLUGGING", "FAULT" };
-            int[] v2 = { s.FreeNow, s.ChargingNow, s.PluggingNow, s.FaultsNow };
-            Color[] cc = { Pal.Free, Pal.Charging, Pal.Plugging, Pal.Fault };
-            float lx = r.X, ly = y + 108f;
-            for (int i = 0; i < 4; i++)
-            {
-                float cx = lx + i * (r.Width / 4f);
-                g.FillRectangle(Ink.B(cc[i]), cx, ly + 3f, 9f, 9f);
-                Ink.T(g, nm[i] + " " + v2[i], look.Lab, Pal.Pale, cx + 13f, ly);
-            }
-            g.FillRectangle(Ink.B(Pal.Queued), lx, ly + 23f, 9f, 9f);
-            Ink.T(g, "WAITING " + s.QueuedNow, look.Lab, Pal.Pale, lx + 13f, ly + 20f);
-            g.FillRectangle(Ink.B(Pal.Cyan), lx + r.Width / 4f, ly + 23f, 9f, 9f);
-            Ink.T(g, "ON THE WAY " + N0(s.Enroute), look.Lab, Pal.Pale, lx + r.Width / 4f + 13f, ly + 20f);
-            Ink.T(g, "DC " + s.DcCharging + "  AC " + s.AcCharging, look.Lab, Pal.Muted, lx + r.Width / 2f + 13f, ly + 20f);
-            Ink.T(g, (s.ChargeKw / 1000.0).ToString("0.00", ci) + " MW", look.Tiny, Pal.Plugging, r.X, y + 152f);
-            Ink.T(g, s.PerMin.ToString("0.0", ci) + " SESSIONS/MIN", look.Tiny, Pal.Pale, r.X + 100f, y + 152f);
-            Ink.R(g, N0(s.Kwh24) + " KWH 24 H", look.Tiny, Pal.Cyan, x + w - 14f, y + 152f);
-            Ink.T(g, "AVG WAIT " + s.AvgWaitMin.ToString("0.0", ci) + " MIN   GAVE UP " + s.GaveUp24, look.Tiny, s.AvgWaitMin > 5 ? Pal.Queued : Pal.Muted, r.X, y + 176f);
         }
     }
 }

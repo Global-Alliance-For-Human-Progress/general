@@ -82,7 +82,7 @@ namespace ChargeLock
         public bool Dc;
         public Car Car;
         public int State;                 // 0 free, 1 taken (a car is pulling in or charging), 2 fault
-        public double FaultUntil;
+        public double FaultUntil, FaultSince;
         public string FaultKind = "";
         public float Kw, Demand;          // what it gives now, and what the car would take if nothing held it back
         public float Bx, By, Fx = 0f, Fy = 1f;   // the bay: its middle (metres on the map) and which way the nose points
@@ -116,6 +116,7 @@ namespace ChargeLock
         public float Tx = 1f, Ty;         // which way the street runs where the cars turn in
         public int Busy, Faults, Charging, Plugging;
         public int DcCount;
+        public int Op, Canton;            // the operator it belongs to and the canton it is in (Ops.cs)
         public double LastLimitMsg;
         public bool Throttling { get { return Fac < 0.97f; } }
         public Series Hist = new Series(120);
@@ -197,6 +198,7 @@ namespace ChargeLock
             BuildSites();
             Loading.Set("PUTTING THE DRIVERS ON THE ROAD", 0.70f);
             BuildCars();
+            InitOps();
             Loading.Set("RUNNING THE DAY BEFORE", 0.76f);
             // The day starts at a random hour. Before it is shown, the simulation runs through the whole day before
             // that (24 hours of day time, a few seconds of real time), so every graph, every hour of the heat map
@@ -218,7 +220,9 @@ namespace ChargeLock
             DateTime now = DateTime.UtcNow;
             last = now; nextSecond = now; nextFault = now.AddSeconds(8); nextStream = now; nextFeed = now.AddSeconds(2); nextFeedLine = now;
             Pulses.Clear(); Feed.Clear(); Stream.Clear();
+            ResetOpsAfterWarm();
             for (int i = 0; i < 6; i++) AddFeed(Ambient());
+            for (int i = 0; i < Events.Count; i++) Events[i].T = DateTime.Now.AddSeconds(-(Events.Count - i) * 6.5);
             for (int i = 0; i < 30; i++) AddStream(Ambient(), false);
             Sample();
         }
@@ -706,6 +710,7 @@ namespace ChargeLock
                     Conn c = s.Cn[cj];
                     if (c.State == 2 && SimSec >= c.FaultUntil)
                     {
+                        RecordRepair((SimSec - c.FaultSince) / 60.0);
                         c.State = 0; c.FaultKind = "";
                         if (!s.Gen) AddFeed("[OK] " + s.Id + "*" + (cj + 1) + " " + Clip(s.Title, 26) + " BACK IN SERVICE");
                         else FeedLine("[OK] " + s.Id + "*" + (cj + 1) + " " + Clip(s.Title, 26) + " BACK IN SERVICE", 0.1);
@@ -778,7 +783,8 @@ namespace ChargeLock
                 {
                     s.LastLimitMsg = SimSec;
                     AddStream("[SMART] -> SetChargingProfile " + s.Id + " station limit " + (int)s.LimitKw + " kW (" + (int)(s.Fac * 100f) + "% of demand)");
-                    msgAcc += 1;
+                    if (DateTime.UtcNow >= nextLimitEv) { nextLimitEv = DateTime.UtcNow.AddSeconds(3.5 + rnd.NextDouble() * 4.0); Ev(Sev.Info, "SMART", s.Id + "  LOAD MANAGEMENT: " + Math.Max(1, s.Charging) + " CARS GET " + (int)(s.Fac * 100f) + "% OF WHAT THEY WANT (LIMIT " + (int)s.LimitKw + " KW)"); }
+                    msgAcc += 1; CountMsg(7, 1.0);
                 }
                 // charge
                 for (int cj = 0; cj < s.Cn.Length; cj++)
@@ -791,13 +797,15 @@ namespace ChargeLock
                     float de = (float)(c.Kw * dh);
                     m.Soc = Math.Min(1f, m.Soc + de / m.CapKwh);
                     m.SessKwh += de; s.EnergyKwh += de;
-                    HrKwh[slot] += de; s.HrKwh[slot] += de;
+                    HrKwh[slot] += de; s.HrKwh[slot] += de; HrRev[slot] += (float)(de * (c.Dc ? PriceDc : PriceAc));
                     if (m.Soc >= m.Target - 0.0005f) EndSession(s, si, c, true);
                 }
             }
             StepLeaving(dt);
             // every charging connector reports its meter every few minutes
-            msgAcc += ChargingNow * dSim / 300.0;
+            msgAcc += ChargingNow * dSim / 300.0 + Sites.Length * dSim / 300.0;
+            CountMsg(0, ChargingNow * dSim / 300.0); CountMsg(1, Sites.Length * dSim / 300.0);
+            StepOps(DateTime.UtcNow, dSim);
         }
 
         static bool HasKind(Site s, bool dc)
@@ -909,7 +917,7 @@ namespace ChargeLock
             if (c.State == 1) c.State = 0;
             int cj = Array.IndexOf(s.Cn, c);
             if (!m.Net || rnd.Next(12) == 0) AddStream("[OCPP] <- StopTransaction " + s.Id + "*" + (cj + 1) + " " + m.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh meterStop " + rnd.Next(1000, 90000));
-            msgAcc += 2;
+            msgAcc += 2; CountMsg(4, 1.0); CountMsg(2, 1.0);
             if (!m.Net || rnd.NextDouble() < Math.Min(1f, s.PulseP * 4f)) Pulses.Add(MakePulse(si, 1));
             if (done)
             {
@@ -1025,6 +1033,7 @@ namespace ChargeLock
         {
             nextFault = nextFault.AddMilliseconds(120.0 + rnd.NextDouble() * 380.0);   // a network of this size always has a few hundred out of service
             if (Sites.Length == 0) return;
+            if (FaultsNow > ConnTotal * 0.0092) return;      // a little under one charge point in a hundred is out of service; a new fault comes when another is back
             for (int tries = 0; tries < 10; tries++)
             {
                 int si = rnd.Next(Sites.Length);
@@ -1036,13 +1045,14 @@ namespace ChargeLock
                 string kind = kinds[rnd.Next(kinds.Length)];
                 if (c.Car != null && c.Car.State == 4) EndSession(s, si, c, false);
                 else if (c.Car != null) continue;
-                c.State = 2; c.FaultKind = kind; c.FaultUntil = SimSec + (25 + rnd.NextDouble() * 50) * 72.0;      // half an hour to an hour and a half, whatever the speed of the day
+                c.State = 2; c.FaultKind = kind; c.FaultSince = SimSec; c.FaultUntil = SimSec + (25 + rnd.NextDouble() * 50) * 72.0;      // half an hour to an hour and a half, whatever the speed of the day
                 s.FaultTimes.Add(SimSec);
                 FaultRec fr = new FaultRec(); fr.T = SimSec; fr.Site = si; fr.Conn = j; fr.Kind = kind;
                 Faults.Add(fr); while (Faults.Count > 80) Faults.RemoveAt(0);
                 FeedLine("[FAULT] " + s.Id + "*" + (j + 1) + " " + Clip(s.Title, 26) + ": " + kind, 0.12);
                 if (rnd.Next(4) == 0) { AddStream("[OCPP] <- StatusNotification " + s.Id + "*" + (j + 1) + " Faulted " + kind.Replace(' ', '_')); AddStream("[OCPP] -> Reset " + s.Id + " Soft"); }
-                msgAcc += 2;
+                msgAcc += 2; CountMsg(2, 2.0);
+                Alarm(kind.StartsWith("GROUND") || kind.StartsWith("OVERCURRENT") || kind.StartsWith("HIGH") ? Sev.Crit : Sev.Warn);
                 return;
             }
         }
@@ -1050,6 +1060,7 @@ namespace ChargeLock
         // ------------------------------------------------------------------ what the system says
 
         int feedBurst, streamBurst;
+        DateTime nextLimitEv;
 
         // a line for the event feed, at most one every second or so (a rate of 0 always goes in)
         void FeedLine(string line, double keepFraction)
@@ -1080,13 +1091,13 @@ namespace ChargeLock
             return now.AddSeconds(gap);
         }
 
-        public void AddFeed(string s) { Feed.Add(s); while (Feed.Count > 40) Feed.RemoveAt(0); }
+        public void AddFeed(string s) { Feed.Add(s); while (Feed.Count > 40) Feed.RemoveAt(0); EvFromFeed(s); }
 
         public void AddStream(string line, bool count)
         {
             Stream.Add(line);
             while (Stream.Count > 60) Stream.RemoveAt(0);
-            if (count) msgAcc += 1;
+            if (count) { msgAcc += 1; CountMsg(MsgTypeOf(line), 1.0); }
         }
         public void AddStream(string line) { AddStream(line, true); }
 
@@ -1128,7 +1139,7 @@ namespace ChargeLock
                 case 7: return "[OK] METER DATA: " + rnd.Next(1000, 9000) + " READINGS COLLECTED";
                 case 8: return "[OK] " + ChargingNow + " DRIVERS CHARGING AT " + StationsBusy + " STATIONS, " + QueuedNow + " WAITING";
                 case 9: return "[OK] " + Enroute + " DRIVERS ON THE WAY TO A STATION";
-                case 10: return "[CPMS] FIRMWARE 2." + rnd.Next(1, 9) + "." + rnd.Next(0, 9) + " INSTALLED ON " + Cp();
+                case 10: return "[CPMS] CONFIGURATION SYNCED FOR " + Cp();
                 case 11: return "[OK] CHARGING POWER " + (ChargeKw / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " MW, " + (int)Math.Round(100.0 * ChargingNow / Math.Max(1, ConnTotal)) + "% OF CONNECTORS IN USE";
                 default: return "[OCPP] <- Heartbeat " + Cp();
             }

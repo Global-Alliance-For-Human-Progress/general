@@ -79,7 +79,7 @@ namespace ChargeLock
         protected DashScene(SaverForm form)
         {
             f = form; s = form.Sim; look = form.Look; W = form.W; H = form.H;
-            Left = 28f; Right = W - 28f; Top = 84f; Bottom = H - 50f;
+            Left = 28f; Right = W - 28f; Top = 96f; Bottom = H - 50f;
         }
 
         public override void Step() { }
@@ -116,8 +116,24 @@ namespace ChargeLock
             g.CompositingMode = CompositingMode.SourceOver;
             PaintLive(g);
             Hud.Reactor(g, 56f, 50f, 24f, (now - f.Started).TotalSeconds, Pal.Cyan, 1.0);
+            DrawStatus(g);
             f.DrawHud(g);
             f.DrawBanner(g);
+        }
+
+        // the state of the system in one line, between the title and the clock
+        void DrawStatus(Graphics g)
+        {
+            int sev; string text = s.Status(out sev);
+            Color c = Sev.Col(sev);
+            float x = 760f, w = Math.Max(300f, W - 560f - x), y = 30f;
+            if (w < 300f || W < 1500) return;
+            Hud.Panel(g, x, y, w, 42f, c, 1.0, 10f);
+            float pulse = (float)(0.55 + 0.45 * Math.Sin((DateTime.UtcNow - f.Started).TotalSeconds * (sev == Sev.Crit ? 5.0 : 2.0)));
+            g.FillEllipse(Ink.B(Pal.Af(0.25 * pulse, c)), x + 14f, y + 13f, 16f, 16f);
+            g.FillEllipse(Ink.B(c), x + 18f, y + 17f, 8f, 8f);
+            Ink.T(g, text, look.Small, c, x + 40f, y + 6f);
+            Ink.T(g, "AVAILABILITY " + Ui.Pct(s.Availability) + "   UTILISATION " + Ui.Pct(s.Utilisation) + "   OPEN ALARMS " + (s.OpenCrit + s.OpenWarn), look.Lab, Pal.Muted, x + 40f, y + 24f);
         }
 
         void PaintBackdrop(Graphics g)
@@ -138,6 +154,39 @@ namespace ChargeLock
 
         // the part of a panel under its title
         protected static RectangleF Inset(RectangleF r) { return new RectangleF(r.X + 4f, r.Y + 28f, r.Width - 8f, r.Height - 32f); }
+
+        // a number that rolls to its new value, in a tile
+        protected void KpiRoll(Graphics g, RectangleF r, string label, string key, double target, Func<double, string> fmt, string unit, Color c, Series spark, int sparkN)
+        {
+            KpiTile(g, r, label, fmt(Anim.Roll(key, target)), unit, c, spark, sparkN);
+        }
+
+        // the operations log as a table: time, severity, source, message; the newest on top, sliding in with a short flash
+        protected void EventTable(Graphics g, RectangleF r, float top, int rows, float rh)
+        {
+            List<OpEvent> ev = s.LastEvents(rows);
+            DateTime nowT = DateTime.Now;
+            double a0 = ev.Count > 0 ? (nowT - ev[ev.Count - 1].T).TotalSeconds : 9.0;
+            float shift = (float)(1.0 - Pal.Smooth((float)(a0 / 0.35))) * rh;
+            GraphicsState st = g.Save();
+            g.SetClip(new RectangleF(r.X + 4f, r.Y + top - 2f, r.Width - 8f, rows * rh + 2f));
+            int maxChars = (int)((r.Width - 204f - 14f) / 6.6f);
+            for (int k = 0; k < ev.Count; k++)
+            {
+                OpEvent e = ev[ev.Count - 1 - k];
+                float y = r.Y + top + k * rh - shift;
+                double age = (nowT - e.T).TotalSeconds;
+                double al = k == 0 ? Pal.Smooth((float)(age / 0.35)) : 1.0;
+                Color c = Sev.Col(e.Sev);
+                double fl = Ui.Flash(age);
+                if (fl > 0.01) g.FillRectangle(Ink.B(Pal.Af(0.20 * fl, c)), r.X + 8f, y - 1f, r.Width - 16f, rh - 2f);
+                Ink.T(g, e.T.ToString("HH:mm:ss"), look.Lab, Pal.Af(al, Pal.Muted), r.X + 14f, y + 2f);
+                Ui.SevTag(g, look, e.Sev, r.X + 80f, y, al);
+                Ink.T(g, Ui.Clip(e.Src, 9), look.Lab, Pal.Af(al, c), r.X + 128f, y + 2f);
+                Ink.T(g, Ui.Clip(e.Text, maxChars), look.Lab, Pal.Af(al, e.Sev >= Sev.Warn ? Pal.Pale : Pal.Muted), r.X + 204f, y + 2f);
+            }
+            g.Restore(st);
+        }
 
         // the newest lines of the live event feed, as they come
         protected void DrawFeedPanel(Graphics g, RectangleF r, float top)
@@ -302,7 +351,7 @@ namespace ChargeLock
             Ink.T(g, unit, look.Small, Pal.Muted, r.X + 16f + vs.Width, r.Y + 42f);
             if (spark != null && spark.Count > 3)
             {
-                float sx = r.Right - Math.Min(120f, r.Width * 0.38f) - 10f, sw = Math.Min(120f, r.Width * 0.38f), sy = r.Y + 14f, sh = r.Height - 28f;
+                float sw = Math.Min(120f, r.Width * (r.Width < 260f ? 0.30f : 0.38f)), sx = r.Right - sw - 10f, sy = r.Y + 14f, sh = r.Height - 28f;
                 float lo, hi; spark.Range(sparkN, out lo, out hi);
                 if (hi - lo < 1e-6f) { hi = lo + 1f; }
                 int n = Math.Min(sparkN, spark.Count);

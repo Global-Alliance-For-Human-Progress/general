@@ -78,7 +78,8 @@ namespace ChargeLock
             {
                 hourAbs++;
                 int slot = (int)(((hourAbs % 24) + 24) % 24);
-                HrKwh[slot] = 0f; HrSess[slot] = 0; HrArr[slot] = 0; HrGaveUp[slot] = 0;
+                HrKwh[slot] = 0f; HrSess[slot] = 0; HrArr[slot] = 0; HrGaveUp[slot] = 0; HrRev[slot] = 0f;
+                for (int sv = 0; sv < 4; sv++) HrAlarm[sv][slot] = 0;
                 foreach (Site s in Sites) { s.HrKwh[slot] = 0f; s.HrSess[slot] = 0; s.HrUtil[slot] = 0f; s.HrUtilN[slot] = 0; }
             }
         }
@@ -87,7 +88,7 @@ namespace ChargeLock
         {
             startTimes.Add(SimSec);
             HrSess[slot]++; s.HrSess[slot]++;
-            msgAcc += 2;
+            msgAcc += 2; CountMsg(3, 1.0); CountMsg(5, 1.0);
             WaitList.Add(m.WaitedMin); while (WaitList.Count > 300) WaitList.RemoveAt(0);
         }
 
@@ -200,6 +201,7 @@ namespace ChargeLock
             }
             MsgRate = msgAcc; msgAcc = 0;
 
+            SampleOps();
             sActive.Push(ch); sKw.Push(kw / 1000.0); sAc.Push(akw / 1000.0); sDc.Push(dkw / 1000.0); sDemand.Push(dem / 1000.0);
             sQueue.Push(q); sWait.Push(AvgWaitMin); sPerMin.Push(PerMin); sOnWay.Push(enFleet); sFree.Push(free); sMsgs.Push(MsgRate); sFault.Push(fl); sPlugging.Push(pl);
         }
