@@ -18,7 +18,7 @@ namespace ChargeLock
     //   CHARGELOCK_SIZE  e.g. 1536x864, the size of a /render picture   CHARGELOCK_WARM  hours of day to run before the start (default 24)
     static class Dbg
     {
-        public static double Hour = -1, Speed = 72, ViewSecs = -1, WarmH = 24;
+        public static double Hour = -1, Speed = 72, ViewSecs = -1, WarmH = 12;
         public static int SizeW = 0, SizeH = 0;
         public static readonly List<int> Views = new List<int>();
 
@@ -58,7 +58,8 @@ namespace ChargeLock
         public float T, Len, Spd, Fac;
         public float Cur, Wait;           // the speed it is doing now, and how long it stands still
         public float X, Y, Dx = 1f, Dy;
-        public float Vx = 1f, Vy;          // the way it points on screen: eases round corners instead of snapping
+        public float Vx = 1f, Vy;
+        public float GapC = 1e9f, AheadC;  // the distance to the car in front and its speed, looked at every few steps          // the way it points on screen: eases round corners instead of snapping
         public float Lane;                 // how far right of the middle of the street it drives (traffic keeps right)
         public bool Frozen, Arrived;
         public List<int> Path;
@@ -187,10 +188,13 @@ namespace ChargeLock
         {
             City = city;
             G = new RoadGraph(city.Roads);
+            Loading.Set("PLACING THE CHARGE POINTS", 0.34f);
             Code = (city.Name.Length >= 2 ? city.Name.Substring(0, 2) : "EV").ToUpperInvariant();
             PlatePrefix = city.Name.StartsWith("Z", StringComparison.OrdinalIgnoreCase) && city.Name.ToLowerInvariant().StartsWith("zu") ? "ZH" : Code;
             BuildSites();
+            Loading.Set("PUTTING THE DRIVERS ON THE ROAD", 0.70f);
             BuildCars();
+            Loading.Set("RUNNING THE DAY BEFORE", 0.76f);
             // The day starts at a random hour. Before it is shown, the simulation runs through the whole day before
             // that (24 hours of day time, a few seconds of real time), so every graph, every hour of the heat map
             // and every counter is made by the same cars and stations you see.
@@ -200,9 +204,9 @@ namespace ChargeLock
             warming = true;
             DateTime v = DateTime.UtcNow;
             last = v; nextSecond = v; nextFault = v.AddSeconds(8); nextStream = v; nextFeed = v.AddSeconds(2); nextFeedLine = v;
-            double dtw = Math.Max(0.8, WarmSeconds / Speed / 9000.0);   // coarse steps: a network of this size has to be run through its day quickly
+            double dtw = Math.Max(2.0, WarmSeconds / Speed / 9000.0);   // coarse steps: a network of this size has to be run through its day quickly
             int steps = (int)Math.Ceiling(WarmSeconds / Speed / dtw);
-            for (int i = 0; i < steps; i++) { v = v.AddMilliseconds(dtw * 1000.0); Step(v, (float)dtw); }
+            for (int i = 0; i < steps; i++) { v = v.AddMilliseconds(dtw * 1000.0); Step(v, (float)dtw); if ((i & 15) == 0) Loading.Pct = 0.76f + 0.23f * i / steps; }
             warming = false;
             if (PrfOn) System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "chargelock_prof.txt"), "cars " + PrfT[0].ToString("0") + " ms, sites " + PrfT[1].ToString("0") + " ms, seekers " + PrfT[2].ToString("0") + " ms, arrivals+faults+followed " + PrfT[3].ToString("0") + " ms, sample " + PrfT[4].ToString("0") + " ms");
             DateTime now = DateTime.UtcNow;
@@ -261,6 +265,8 @@ namespace ChargeLock
                 s.Node = pl.Node;
                 s.Plc = pl; s.Cap = pl.Bays.Count; Geo.Reserve(pl);
                 ok.Add(s); have += s.Cap;
+                lock (LoadingForm.Dots) LoadingForm.Dots.Add(new PointF(s.X, s.Y));
+                Loading.Placed = have; Loading.Pct = 0.34f + 0.36f * Math.Min(1f, have / (float)ChargePoints);
             }
             // The rest of the network: public charge points all over the city, in small groups at the kerb and in bigger ones at
             // the real car parks, until the whole network has exactly ChargePoints charge points.
@@ -281,6 +287,8 @@ namespace ChargeLock
                 s.Name = rnd.Next(100) < 30 ? "" : Brands[rnd.Next(Brands.Length)];
                 s.Pop = 0.4f + 1.3f * (float)Math.Pow(rnd.NextDouble(), 1.5);
                 ok.Add(s); need -= s.Cap;
+                lock (LoadingForm.Dots) LoadingForm.Dots.Add(new PointF(s.X, s.Y));
+                Loading.Placed = ChargePoints - need; Loading.Pct = 0.34f + 0.36f * Math.Min(1f, (ChargePoints - need) / (float)ChargePoints);
             }
             for (int i = 0; i < ok.Count; i++)
             {
@@ -483,7 +491,12 @@ namespace ChargeLock
             if (m.Wait > 0f) { m.Wait -= ds; m.Cur = 0f; return; }
             float target = m.Spd;
             if (m.Path == null && m.Len - m.T < 30f && G.Adj[m.B].Count >= 3) target *= 0.4f;
-            float aheadV = 0f; float gap = warming ? 1e9f : GapAhead(m, out aheadV);
+            float aheadV = 0f, gap = 1e9f;
+            if (!warming)
+            {
+                if (((stepNo + m.Id) & 3) == 0) m.GapC = GapAhead(m, out m.AheadC);
+                gap = m.GapC; aheadV = m.AheadC;
+            }
             if (gap < 34f) target = gap < 8f ? 0f : Math.Min(target, aheadV + (gap - 8f) * 0.7f);
             if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + 2.2f * ds);
             else m.Cur = Math.Max(target, m.Cur - 4f * ds);
@@ -538,6 +551,8 @@ namespace ChargeLock
         }
 
         // one step of the whole simulation (also used to run the day before the start)
+        int stepNo;
+        double accDt, accSim;
         static readonly bool PrfOn = Environment.GetEnvironmentVariable("CHARGELOCK_PROF") != null;
         public static readonly double[] PrfT = new double[6];
 
@@ -549,10 +564,12 @@ namespace ChargeLock
             rhoNow = Rho(Hour);
 
             System.Diagnostics.Stopwatch pw = PrfOn ? System.Diagnostics.Stopwatch.StartNew() : null;
-            if (!warming) BuildCarCells();      // (the day before the start is run without the cars keeping their distance: nobody sees it)
+            stepNo++;
+            if (!warming && (stepNo & 3) == 0) BuildCarCells();      // (the day before the start is run without the cars keeping their distance: nobody sees it)
             foreach (Car m in Cars) MoveCar(m, dt, dSim);
             if (PrfOn) { PrfT[0] += pw.Elapsed.TotalMilliseconds; pw.Restart(); }
-            StepSites(now, dt, dSim);
+            accDt += dt; accSim += dSim;
+            if (warming || (stepNo & 1) == 0) { StepSites(now, (float)accDt, accSim); accDt = 0.0; accSim = 0.0; }
             if (PrfOn) { PrfT[1] += pw.Elapsed.TotalMilliseconds; pw.Restart(); }
             StepSeekers();
             if (PrfOn) { PrfT[2] += pw.Elapsed.TotalMilliseconds; pw.Restart(); }
@@ -576,7 +593,9 @@ namespace ChargeLock
                 }
             }
             for (int i = Pulses.Count - 1; i >= 0; i--) if ((now - Pulses[i].T0).TotalSeconds > 2.6) Pulses.RemoveAt(i);
+            if (PrfOn && !warming && (++prfN % 200) == 0) System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "chargelock_run.txt"), "steps " + prfN + "  cars " + PrfT[0].ToString("0") + " ms, sites " + PrfT[1].ToString("0") + " ms, seekers " + PrfT[2].ToString("0") + " ms, arrivals+faults+followed " + PrfT[3].ToString("0") + " ms, sample " + PrfT[4].ToString("0") + " ms");
         }
+        int prfN;
 
         // ------------------------------------------------------------------ stations: connectors, queues, load management
 
@@ -889,7 +908,7 @@ namespace ChargeLock
 
         void StepSeekers()
         {
-            int budget = 3;
+            int budget = 2;
             int n = Cars.Length;
             // look at a slice of the cars each step
             for (int k = 0; k < n && budget > 0; k++)

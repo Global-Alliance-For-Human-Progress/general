@@ -260,7 +260,7 @@ namespace ChargeLock
         bool Mouth(Lot l, out float ex, out float ey, out int ea, out int eb, out float fx, out float fy, out float gap)
         {
             ex = ey = fx = fy = 0f; ea = eb = -1; gap = float.MaxValue;
-            Poly p = l.P; int n = p.X.Length, step = Math.Max(1, n / 48);
+            Poly p = l.P; int n = p.X.Length, step = Math.Max(1, n / 14);
             for (int i = 0; i < n; i += step)
                 for (int h = 0; h < 2; h++)
                 {

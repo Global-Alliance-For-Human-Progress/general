@@ -24,6 +24,23 @@ using System.Windows.Forms;
 
 namespace ChargeLock
 {
+    // how far the start has got, for the loading screen (and a log of how long each part took, with CHARGELOCK_PROF set)
+    static class Loading
+    {
+        public static volatile string Stage = "STARTING";
+        public static volatile float Pct;                 // 0 to 1
+        public static volatile int Placed, Drivers;       // stations placed so far, drivers put on the road
+        public static volatile City Map;                  // the map, as soon as it is read
+        public static volatile bool Done;
+        static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        static readonly System.Text.StringBuilder log = new System.Text.StringBuilder();
+        public static void Set(string stage, float pct) { Stage = stage; Pct = pct; log.AppendLine(clock.Elapsed.TotalSeconds.ToString("0.0") + " s  " + stage); }
+        public static void Write()
+        {
+            if (Environment.GetEnvironmentVariable("CHARGELOCK_PROF") != null) try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "chargelock_load.txt"), log.ToString() + clock.Elapsed.TotalSeconds.ToString("0.0") + " s  done"); } catch (Exception) { }
+        }
+    }
+
     static class Program
     {
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -80,9 +97,13 @@ namespace ChargeLock
         {
             if (Shared == null)
             {
+                Loading.Set("READING THE MAP", 0.02f);
                 City c = City.LoadChosen(SettingsDir);
                 if (c == null) throw new InvalidOperationException("No city map found: run make-city.ps1, then install.ps1 again.");
+                Loading.Map = c;
+                Loading.Set("BUILDING THE ROAD NETWORK", 0.25f);
                 Shared = new Sim(c);
+                Loading.Done = true; Loading.Write();
             }
             return Shared;
         }
@@ -124,6 +145,30 @@ namespace ChargeLock
                 return 0;
             }
 
+            if (mode == "/loadshot")
+            {
+                // test only: saves the loading screen every second into a folder, with no window on the screen
+                if (args.Length < 2) return 1;
+                SetProcessDPIAware();
+                System.Drawing.Rectangle area = Screen.PrimaryScreen.Bounds;
+                LoadingForm lf = new LoadingForm(area, 0);
+                IntPtr handle = lf.Handle;
+                System.Threading.Thread th = new System.Threading.Thread(delegate () { try { GetSim(); } catch (Exception ex) { Log(ex); } Loading.Done = true; });
+                th.IsBackground = true; th.Start();
+                int n = 0; DateTime t0 = DateTime.UtcNow, next = t0;
+                while (!Loading.Done || n < 2)
+                {
+                    lf.Invalidate();
+                    if (DateTime.UtcNow >= next)
+                    {
+                        next = next.AddSeconds(1.5);
+                        using (System.Drawing.Bitmap bm = new System.Drawing.Bitmap(area.Width, area.Height)) { lf.DrawToBitmap(bm, new System.Drawing.Rectangle(0, 0, area.Width, area.Height)); bm.Save(System.IO.Path.Combine(args[1], "l" + (n++).ToString("00") + ".png")); }
+                    }
+                    Application.DoEvents(); System.Threading.Thread.Sleep(30);
+                }
+                return 0;
+            }
+
             bool test = mode == "/t";
             if (!(test || mode.StartsWith("/s") || mode.StartsWith("-s"))) return 0;
 
@@ -150,18 +195,21 @@ namespace ChargeLock
                     if (a.Primary != b.Primary) return a.Primary ? -1 : 1;
                     return a.Bounds.X.CompareTo(b.Bounds.X);
                 });
-                // The simulation runs through a whole day before the first picture (a few seconds), so black covers go up first:
-                // the desktop is never left showing while it loads.
+                // The map is read and the day before the start run in the background while every display shows the loading
+                // screen, so the desktop is never left showing and the screen is never just black.
                 List<Form> covers = new List<Form>();
-                foreach (Screen sc in screens)
-                {
-                    Form cv = new Form();
-                    cv.FormBorderStyle = FormBorderStyle.None; cv.StartPosition = FormStartPosition.Manual; cv.Bounds = sc.Bounds;
-                    cv.TopMost = true; cv.ShowInTaskbar = false; cv.BackColor = System.Drawing.Color.Black;
-                    cv.Show(); covers.Add(cv);
-                }
+                for (int i = 0; i < screens.Count; i++) { LoadingForm lf = new LoadingForm(screens[i].Bounds, i); lf.Show(); covers.Add(lf); }
                 Application.DoEvents();
-                GetSim();
+                Exception loadError = null;
+                System.Threading.Thread loader = new System.Threading.Thread(delegate ()
+                {
+                    try { GetSim(); } catch (Exception ex) { loadError = ex; }
+                    Loading.Done = true;
+                });
+                loader.IsBackground = true;
+                loader.Start();
+                while (!Loading.Done) { foreach (Form cv in covers) cv.Invalidate(); Application.DoEvents(); System.Threading.Thread.Sleep(16); }
+                if (loadError != null) Fail(loadError);
                 for (int i = 0; i < screens.Count; i++) new SaverForm(screens[i].Bounds, test, shot, i, forced).Show();
                 foreach (Form cv in covers) cv.Close();
                 Application.Run();

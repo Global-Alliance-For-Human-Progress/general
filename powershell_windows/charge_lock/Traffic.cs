@@ -18,6 +18,15 @@ namespace ChargeLock
 
         public void Dispose() { if (bg != null) { bg.Dispose(); bg = null; } }
 
+        // the same picture for the loading screen: the main roads and lakes of a country fitted to a size, and where they are
+        public Bitmap Backdrop(int w, int h, City c, out float scale, out float offX, out float offY)
+        {
+            Build(new RectangleF(0, 0, w, h), c);
+            scale = k; offX = ox; offY = oy;
+            Bitmap b = bg; bg = null;
+            return b;
+        }
+
         // the roads, as a still picture that fits the panel
         void Build(RectangleF r, City c)
         {
