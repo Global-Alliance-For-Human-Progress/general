@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Web Keep Alive, Emoji Triple Click and Chat List Scroll Lock
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.31
+// @version      2026.12.31.1
 // @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
