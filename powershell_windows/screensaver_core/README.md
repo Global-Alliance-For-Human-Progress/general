@@ -26,7 +26,8 @@ A ninth display starts the list again. What happens inside a scene is random:
 - **Real progress.** Scans and jobs run from 0% to 100% at an uneven pace (they speed up and stall),
   then turn into a result line. A few fail instead. Nothing sits on a random percentage.
 - **A living graph.** In Hacker Lock threats appear, are traced and answered by assets; in Charge Lock cars drive and power flows. Several
-  power flows run at once, and the camera slowly zooms and pans.
+  power flows run at once, and the camera slowly zooms and pans. Hacker Lock steers its own camera: it
+  zooms in on each threat and on the numbers it watches (see `../hacker_lock`).
 - **Glitches and alerts.** Random screen glitches, and every 3 to 8 minutes a red alert interrupts for
   8 to 13 seconds before the display goes back to its own scene.
 - **The rain** speeds up, slows down and surges.

@@ -21,6 +21,13 @@ in the world.
   withdraw. A card by each threat shows its type, place, confidence, stage and progress, the side list
   shows each number's status, and the feed narrates every step ("ASSET 9608 DISPATCHED TO 6792 NEAR
   ANNECY. ETA 04:24").
+- **A spy camera.** The view is a surveillance satellite, not a fixed map. When the Machine flags a
+  threat the camera dollies in on it (up to 4x, the roads and towns repainted sharp at the closer
+  scale), with viewfinder corners, cross hairs with a ruler, a scan line sweeping across, zoom streaks
+  while it moves, the latitude and longitude it is looking at and the ground metres per pixel. It pulls
+  back out to watch the assets cross the network, goes in again as they arrive for the net closing in,
+  then out. Between threats it picks a number, zooms in on it, tracks it with a box and runs a short
+  file on it (facial match counting up, place, associates, pattern), then pulls back out.
 - **Status corner.** The place, subjects analyzed, threats active, assets deployed, numbers received
   and threats resolved.
 - **The rest.** The feed carries the Machine's analysis lines with quotes from the show's opening
@@ -52,7 +59,7 @@ lives in `../screensaver_core`; read its README for what each display shows and 
 | File | What it is |
 | --- | --- |
 | `ThemePoi.cs` | Everything Hacker Lock says: feed lines, commands, alert headlines, the show's quotes |
-| `SaverWatch.cs` | The watch: the map scene, the numbers, the threats and the assets sent after them (plugs into the shared engine) |
+| `SaverWatch.cs` | The watch: the map scene, the numbers, the threats and the assets sent after them, and the camera that zooms in on them (plugs into the shared engine) |
 | `WorldMap.cs` | Loads the map data and works out where you are |
 | `world\` | The map data (gzipped): countries, lakes, roads, railways, rivers, built-up areas, state borders, plus `places.txt` (7,342 cities) and `points.txt` (airports and ports) |
 | `make-world.ps1`, `tools\MakeWorld.cs` | Rebuild `world\` from Natural Earth (only needed to refresh it) |
