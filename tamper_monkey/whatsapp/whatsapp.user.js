@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         WhatsApp Web Keep Alive, Emoji Triple Click and Chat List Scroll Lock
+// @name         WhatsApp Web Keep Alive, Emoji Triple Click, Chat List Scroll Lock and Hidden Chats Search
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.31.1
-// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top
+// @version      2026.12.31.2
+// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
 // @grant        none
@@ -176,31 +176,95 @@
     }
   }, 50);
 
-  function paintKeepButton(btn) {
-    btn.textContent = keepScroll ? '📌 Keep list scroll: ON' : '📌 Keep list scroll: OFF';
-    btn.style.background = keepScroll ? '#00a884' : '#667781';
+  // 7. Hidden chats search. With the option on, the chat list is hidden and so are the search
+  //    results while you type; they only appear once you press Enter in the search bar, and
+  //    hide again as soon as the search text changes or is cleared.
+  const PRIVATE_KEY = 'tm-wa-private-search';
+  let privateSearch = false;
+  try { privateSearch = localStorage.getItem(PRIVATE_KEY) === '1'; } catch (e) { /* ignore */ }
+
+  const SEARCH_INPUT = '[data-testid="chat-list-search-container"] input';
+  let revealed = false;
+  let lastSearchValue = '';
+
+  // visibility (not display) keeps the list laid out, so search and Enter still work underneath
+  const hideStyle = document.createElement('style');
+  hideStyle.textContent = 'html.tm-wa-hide-chats #pane-side,' +
+    'html.tm-wa-hide-chats [data-testid="chat-list-search-container"] ~ * { visibility: hidden !important; }';
+  document.documentElement.appendChild(hideStyle);
+
+  const getSearchInput = () => document.querySelector(SEARCH_INPUT);
+  const isSearchInput = (el) => !!(el && el.matches && el.matches(SEARCH_INPUT));
+
+  function applyHideChats() {
+    document.documentElement.classList.toggle('tm-wa-hide-chats', privateSearch && !revealed);
   }
 
-  function ensureKeepButton() {
-    if (!document.body || document.getElementById('tm-wa-keep-scroll-btn')) return;
+  function onSearchChanged(value) {
+    if (value !== lastSearchValue) { lastSearchValue = value; revealed = false; }
+    applyHideChats();
+  }
+
+  origAdd.call(document, 'input', (e) => {
+    if (isSearchInput(e.target)) onSearchChanged(e.target.value);
+  }, true);
+  origAdd.call(document, 'keydown', (e) => {
+    if (e.key !== 'Enter' || !isSearchInput(e.target)) return;
+    lastSearchValue = e.target.value;
+    revealed = lastSearchValue !== '';
+    applyHideChats();
+  }, true);
+  // Also catches the search being cleared by the x button or Escape, which fire no input event
+  setInterval(() => {
+    const input = getSearchInput();
+    onSearchChanged(input ? input.value : '');
+  }, 100);
+
+  function makeToggleButton(id, bottom, title, labelOn, labelOff, isOn, setOn) {
+    if (!document.body || document.getElementById(id)) return;
     const btn = document.createElement('button');
-    btn.id = 'tm-wa-keep-scroll-btn';
+    btn.id = id;
     btn.type = 'button';
-    btn.title = 'When on, sending a message does not throw the chat list back to the top';
-    btn.style.cssText = 'position:fixed;left:76px;bottom:8px;z-index:2147483647;color:#fff;border:0;' +
+    btn.title = title;
+    btn.style.cssText = 'position:fixed;left:76px;bottom:' + bottom + 'px;z-index:2147483647;color:#fff;border:0;' +
       'padding:6px 12px;border-radius:16px;font-size:12px;font-weight:600;cursor:pointer;' +
       'box-shadow:0 2px 8px rgba(0,0,0,.35);opacity:.85;';
-    paintKeepButton(btn);
+    const paint = () => {
+      btn.textContent = isOn() ? labelOn : labelOff;
+      btn.style.background = isOn() ? '#00a884' : '#667781';
+    };
+    paint();
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      keepScroll = !keepScroll;
-      try { localStorage.setItem(KEEP_KEY, keepScroll ? '1' : '0'); } catch (err) { /* ignore */ }
-      const pane = getPane();
-      if (pane) savedTop = pane.scrollTop;
-      paintKeepButton(btn);
+      setOn(!isOn());
+      paint();
     });
     document.body.appendChild(btn);
   }
-  setInterval(ensureKeepButton, 1000);
-  origAdd.call(document, 'DOMContentLoaded', ensureKeepButton);
+
+  function ensureButtons() {
+    makeToggleButton('tm-wa-keep-scroll-btn', 8,
+      'When on, sending a message does not throw the chat list back to the top',
+      '📌 Keep list scroll: ON', '📌 Keep list scroll: OFF',
+      () => keepScroll,
+      (on) => {
+        keepScroll = on;
+        try { localStorage.setItem(KEEP_KEY, on ? '1' : '0'); } catch (err) { /* ignore */ }
+        const pane = getPane();
+        if (pane) savedTop = pane.scrollTop;
+      });
+    makeToggleButton('tm-wa-private-search-btn', 44,
+      'When on, chats and search results stay hidden until you press Enter in the search bar',
+      '🙈 Hide chats until Enter: ON', '🙈 Hide chats until Enter: OFF',
+      () => privateSearch,
+      (on) => {
+        privateSearch = on;
+        try { localStorage.setItem(PRIVATE_KEY, on ? '1' : '0'); } catch (err) { /* ignore */ }
+        revealed = false;
+        applyHideChats();
+      });
+  }
+  setInterval(ensureButtons, 1000);
+  origAdd.call(document, 'DOMContentLoaded', ensureButtons);
+  applyHideChats();
 })();
