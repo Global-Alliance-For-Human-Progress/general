@@ -26,8 +26,8 @@ to look busy, not to be real output of real tools or about a real target.
   machine never gives up: it keeps retrying (less and less likely to fail) until it works. Now and then it hunts for one named target:
   a banner says who and where they were last seen, people light up with a match percentage and are rejected, and the search ends either
   with a lock on the target or with TARGET NOT FOUND. Every lock looks different (shrinking brackets, a turning reticle, a trail with a
-  projected path, or facts on lines coming out of the subject), and the timings change
-  each time. A threat is never left alone: law enforcement assets (patrol cars, a tactical van, drones, sometimes a helicopter) are dispatched from out of view, the cars drive the real streets to the subject (shown at the edge of the map with their time to go while they are still out of view), and the camera pulls back and stays on the subject until they are contained and then neutralized. Then it zooms out and moves on. A note in the corner says what the
+  projected path that follows the streets they will really take, or facts on lines coming out of the subject), and the timings change
+  each time. A threat is never left alone: law enforcement assets (one or two patrol cars, now and then a tactical van, a drone, rarely a helicopter, all at realistic speeds) are dispatched from out of view, the cars drive the real streets to the subject (shown at the edge of the map with their time to go while they are still out of view), and the camera pulls back and stays on the subject until they are contained and then neutralized. Then it zooms out and moves on. A note in the corner says what the
   camera is doing (`SWEEP NE`, `OVERVIEW`, `LOCKING ON`, `TRACKING`), the zoom and the sector. Everybody else is sorted in the
   background, and what has been sorted scrolls down the side. The people, cars, names and numbers are made up; the map is not.
 - **No repeats.** There are 24 kinds of session. No two panes run the same kind at once, a kind is not picked again until about
