@@ -159,9 +159,9 @@ namespace HackerLock
             RectangleF r = new RectangleF(40f, 460f, 620f, 250f);
             Panel(g, r, "SYSTEMS UNDER MY CONTROL");
             string[] nm = { "HANDSETS ROOTED", "CAMERAS HIJACKED", "VEHICLES COMPROMISED", "TRAFFIC SIGNALS OVERRIDDEN", "BUILDINGS ACCESSED", "ENCRYPTED CHANNELS READ" };
-            double[] baseV = { 3114872, 1908331, 412907, 902114, 88231, 5120344 };
-            double[] rate = { 41, 23, 5, 11, 1.2, 64 };
-            double t0 = (utc - Globe.T0).TotalSeconds;
+            double[] baseV = { 0, 0, 0, 0, 0, 0 };
+            double[] rate = { 2.1, 1.4, 0.35, 0.8, 0.06, 3.7 };   // each runs on with the clock, so the numbers are never the same twice
+            double t0 = (utc - new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
             Color[] cc = { Pal.Green, Pal.Green, Pal.Yellow, Pal.Green, Pal.Yellow, Pal.Pale };
             for (int i = 0; i < 6; i++)
             {

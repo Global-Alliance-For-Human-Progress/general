@@ -153,8 +153,8 @@ namespace HackerLock
                 if (r.Kind <= 5)
                     for (int i = 1; i < r.X.Length; i++) carKm += (float)Math.Sqrt((r.X[i] - r.X[i - 1]) * (r.X[i] - r.X[i - 1]) + (r.Y[i] - r.Y[i - 1]) * (r.Y[i] - r.Y[i - 1]));
             carKm /= 1000f;
-            int nCars = (int)Math.Max(250, Math.Min(700, HouseB.Length / 15));
-            int nPeds = (int)Math.Max(500, Math.Min(1900, HouseB.Length / 6));
+            int nCars = (int)Math.Max(900, Math.Min(2400, HouseB.Length / 3));
+            int nPeds = (int)Math.Max(1600, Math.Min(4200, HouseB.Length / 2));
             Cars = new Mover[nCars]; Peds = new Mover[nPeds];
             for (int i = 0; i < nCars; i++) Cars[i] = NewMover(1);
             // the Machine's assets: cars on patrol all over the city
@@ -342,6 +342,13 @@ namespace HackerLock
             {
                 // most of the people are where the houses are
                 Poly bl = City.Buildings[HouseB[rnd.Next(HouseB.Length)]];
+                // and more than half of them are in the middle of the city, where the camera is
+                if (rnd.Next(100) < 60)
+                    for (int tries = 0; tries < 40; tries++)
+                    {
+                        Poly c2 = City.Buildings[HouseB[rnd.Next(HouseB.Length)]];
+                        if (c2.Cx * c2.Cx + c2.Cy * c2.Cy < 900f * 900f) { bl = c2; break; }
+                    }
                 int near = G.Nearest(bl.Cx, bl.Cy, kind == 1 ? (byte)1 : (byte)2);
                 if (near >= 0) start = near;
             }
