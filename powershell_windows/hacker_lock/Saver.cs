@@ -272,12 +272,14 @@ namespace HackerLock
             g.FillRectangle(Look.Panel, box);
             g.DrawRectangle(Look.Border, box);
             using (SolidBrush hb = new SolidBrush(Pal.Green)) g.DrawString(title, Look.Tiny, hb, box.X + pad, box.Y + 8);
+            g.SetClip(box);
             for (int i = 0; i < n; i++)
             {
                 string line = lines[lines.Count - n + i];
                 using (SolidBrush b = new SolidBrush(Pal.OfLine(line)))
                     g.DrawString(line, Look.Term, b, box.X + pad, box.Y + 22 + pad + i * lineH);
             }
+            g.ResetClip();
         }
 
         // ------------------------------------------------------------------ waking up

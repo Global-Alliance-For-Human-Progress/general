@@ -4,21 +4,25 @@ A live screensaver in the style of Person of Interest and God's Eye. You are the
 every electronic device on the planet, picks out the numbers that matter, follows them from city to city, and
 when a threat comes up anywhere you watch the response live.
 
-- **The whole world.** Display 1 is a map of the planet (Natural Earth: countries, states, rivers, built-up
-  areas, 7,000 cities). Every city is lit by its devices (7 billion tracked), dotted lines join the people who are
+- **A spinning globe.** Display 1 is the planet turning slowly (Natural Earth: countries, borders, lakes,
+  7,000 cities). Every city is lit by its devices (7 billion tracked), dotted arcs join the people who are
   connected (associates, family), and the numbers that matter (each a person: possible victim, possible
-  perpetrator, role unknown, with a nine digit number) are marked in yellow, move from city to city leaving a
-  trail, and are picked out one at a time by search
-  sweeps ("LOCATING LAPTOP 2251, scanning cameras worldwide 6 / 15") until a camera matches and tracking starts.
-- **A threat anywhere.** When one comes up (a hostage situation in Kiev, a bomb threat in Lagos) the camera
-  dives on it like a satellite. Assets stationed in cities all over the world are flown in, so one from the
+  perpetrator, role unknown, with a nine digit number) are marked in yellow and fly from city to city along
+  great circle arcs. Search sweeps ("LOCATING LAPTOP 2251, scanning cameras worldwide 6 / 15") ping cameras
+  around the world until one matches.
+- **Live cameras with crowds.** When a number is found, or a threat comes up, the globe turns to that city,
+  the view dives in and cuts to the live cameras there: a main picture and three small ones, each full of
+  people with a box on every face (IRRELEVANT, RELEVANT with a number, and one person followed with a trail),
+  face counts, scan lines and grain. The main camera is swapped every 15 to 20 seconds.
+- **A threat anywhere.** A threat comes up every minute or so (a hostage situation in Kiev, a bomb threat in
+  Lagos). Assets stationed in cities all over the world are flown in along arcs on the globe, so one from the
   other side of the world takes minutes; the card counts down "FIRST ON SCENE IN 01:48", and meanwhile the
   Machine tries other things (calling the subject, alerting local police, freezing accounts, cutting power),
   each with a small chance of working, which resolves it remotely and recalls the assets.
 - **The home town at street level.** A threat in the home town (Cessy by default) goes all the way down: a
   flash, then the real map from OpenStreetMap (every house is a device, every moving car and phone, 180
-  cameras), the real street name, assets driving in over the real streets, and back out to the world.
-- **One map only.** Display 1 shows the world. Other displays show the device registry (devices by region,
+  cameras), the real street name, assets driving in over the real streets, and back out to the globe.
+- **One map only.** Display 1 shows the globe. Other displays show the device registry (devices by region,
   who matters, the forecast of violent events by city, the numbers that matter with where they were last
   seen, a live device stream) and the case file (the threat, the assets and their arrival times, what was
   tried, what was resolved, camera sightings), so the map is never repeated.
