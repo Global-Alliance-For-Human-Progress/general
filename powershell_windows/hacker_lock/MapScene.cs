@@ -38,14 +38,17 @@ namespace HackerLock
         readonly List<float> bakeQueue = new List<float>();
         float tilesFx, tilesFy;
         bool haveTiles;
-        static readonly float[] LevelZooms = { 2.2f, 4.5f };   // the pictures painted round a threat; the camera ends on the last
-        const float CloseZoom = 4.5f;
+        readonly float[] LevelZooms;   // the pictures painted round a threat; the camera ends on the last
+        readonly float CloseZoom;
         static readonly Color Bg = Color.FromArgb(3, 8, 13);
 
         public MapScene(SaverForm form)
         {
             f = form; w = form.Watch; c = w.City; look = form.Look; W = form.W; H = form.H;
             k0 = Math.Max(W / (2f * c.HalfW), H / (2f * c.HalfH));
+            // close in until the ground is about a metre a pixel, however big the overview is
+            CloseZoom = Math.Max(1.8f, Math.Min(4.5f, 0.9f / k0));
+            LevelZooms = new float[] { 1f + (CloseZoom - 1f) * 0.45f, CloseZoom };
             baseLevel = Bake(0f, 0f, 1f, W / 2f, H / 2f, 0.2f);
             camAx = W / 2f; camAy = H / 2f;
         }

@@ -105,8 +105,8 @@ namespace HackerLock
                 if (r.Kind <= 5)
                     for (int i = 1; i < r.X.Length; i++) carKm += (float)Math.Sqrt((r.X[i] - r.X[i - 1]) * (r.X[i] - r.X[i - 1]) + (r.Y[i] - r.Y[i - 1]) * (r.Y[i] - r.Y[i - 1]));
             carKm /= 1000f;
-            int nCars = (int)Math.Max(200, Math.Min(1200, HouseB.Length / 22));
-            int nPeds = (int)Math.Max(300, Math.Min(1900, HouseB.Length / 14));
+            int nCars = (int)Math.Max(300, Math.Min(1200, HouseB.Length / 9));
+            int nPeds = (int)Math.Max(500, Math.Min(1900, HouseB.Length / 6));
             Cars = new Mover[nCars]; Peds = new Mover[nPeds];
             for (int i = 0; i < nCars; i++) Cars[i] = NewMover(1);
             for (int i = 0; i < nPeds; i++) Peds[i] = NewMover(2);
