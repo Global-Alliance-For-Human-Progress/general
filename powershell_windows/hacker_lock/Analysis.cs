@@ -33,6 +33,8 @@ namespace HackerLock
             public double ClsT;
             public bool Neut;                          // a threat that has been dealt with
             public int Seed;                           // decides which way they turn at crossings
+            public float Pull;                         // how far a car has pulled over to the kerb to let an emergency vehicle by (0 to 1)
+            public bool Held;                          // stopped for something in the way (a queue forms behind it)
         }
 
         class Ed { public int A, B; public float L, Ux, Uy; public byte Cls; }
@@ -410,8 +412,29 @@ namespace HackerLock
 
         int Eta(Unit u, Person tg) { return (int)Math.Ceiling(Dist(u.X, u.Y, tg.X, tg.Y) * (u.Kind < 2 ? 1.3f : 1f) / u.Sp); }
 
+        // a unit comes up behind a car in its own lane: it swings out into the other lane to pass it (the car pulls over to the kerb), and back in after
+        bool CarAheadInLane(Unit u)
+        {
+            float half = Half(edges[u.E].Cls), band = half * 0.5f + 0.8f, shift = half * 0.42f * u.Pull;
+            foreach (Person p in people)
+            {
+                if (!p.Car) continue;
+                float dx = p.X - u.X, dy = p.Y - u.Y, d2 = dx * dx + dy * dy;
+                if (d2 > 2500f || d2 < 0.25f) continue;
+                float d = (float)Math.Sqrt(d2);
+                if ((dx * u.Hx + dy * u.Hy) / d < 0.6f || p.Hx * u.Hx + p.Hy * u.Hy < 0.3f) continue;
+                if (Math.Abs(-dx * u.Hy + dy * u.Hx + shift) <= band) return true;
+            }
+            return false;
+        }
+
         void StepUnit(Unit u, Person tg, double dt)
         {
+            if (u.Kind < 2 && !u.Direct && !u.Leaving)
+            {
+                float want = !u.OnScene && CarAheadInLane(u) ? -1.67f : 0f;
+                u.Pull += (want - u.Pull) * (1f - (float)Math.Exp(-dt * 3.0));
+            }
             if (u.OnScene) return;
             float d0 = Dist(u.X, u.Y, tg.X, tg.Y);
             float vt = d0 < 140f ? u.Sp * Math.Max(0.3f, d0 / 140f) : u.Sp;            // slows down for the last stretch
@@ -586,7 +609,7 @@ namespace HackerLock
             if (p.Dir > 0) { x = NX[e.A] + e.Ux * p.S; y = NY[e.A] + e.Uy * p.S; p.Hx = e.Ux; p.Hy = e.Uy; }
             else { x = NX[e.B] - e.Ux * p.S; y = NY[e.B] - e.Uy * p.S; p.Hx = -e.Ux; p.Hy = -e.Uy; }
             float half = Half(e.Cls);
-            if (p.Car) { float k = half * 0.5f; x += -p.Hy * k; y += p.Hx * k; }                 // keeps to the right
+            if (p.Car) { float k = half * (0.5f + 0.42f * p.Pull); x += -p.Hy * k; y += p.Hx * k; }                 // keeps to the right
             else { float k = e.Cls >= 6 ? 0.5f * p.Side : (half + 3.4f) * p.Side; x += -e.Uy * k; y += e.Ux * k; }              // on the pavement beside a street (clear of the carriageway), in the middle of a footpath
             p.X = x; p.Y = y;
         }
@@ -622,6 +645,91 @@ namespace HackerLock
                 float left = p.S - ed.L;
                 p.E = next; p.Dir = edges[next].A == at ? 1 : -1; p.S = left;
             }
+        }
+
+        // ------------------------------------------------------------------ giving way: traffic and people make room for the assets, and nothing drives or walks through a unit that has stopped
+
+        readonly List<float> obsX = new List<float>(), obsY = new List<float>(), obsH = new List<float>(), obsV = new List<float>();       // things in the way: stopped units and the cars queued behind them
+        readonly List<float> sirX = new List<float>(), sirY = new List<float>(), sirH = new List<float>(), sirV = new List<float>();       // units on their way with their lights on
+        readonly List<float> unX = new List<float>(), unY = new List<float>();         // every unit on the ground (people keep clear of them)
+        readonly List<float> thX = new List<float>(), thY = new List<float>();         // threats that are being contained (people keep clear of them)
+
+        void BuildObstacles()
+        {
+            obsX.Clear(); obsY.Clear(); obsH.Clear(); obsV.Clear(); sirX.Clear(); sirY.Clear(); sirH.Clear(); sirV.Clear(); unX.Clear(); unY.Clear(); thX.Clear(); thY.Clear();
+            foreach (Incident inc in incidents)
+            {
+                if (inc.State >= 1 && inc.State < 3) { thX.Add(inc.T.X); thY.Add(inc.T.Y); }
+                foreach (Unit u in inc.U)
+                {
+                    if (u.Kind >= 2) continue;
+                    unX.Add(u.X); unY.Add(u.Y);
+                    if (!u.OnScene && !u.Leaving) { sirX.Add(u.X); sirY.Add(u.Y); sirH.Add(u.Hx); sirV.Add(u.Hy); }
+                    obsX.Add(u.X); obsY.Add(u.Y); obsH.Add(u.Hx); obsV.Add(u.Hy);
+                }
+            }
+            if (obsX.Count > 0) foreach (Person p in people) if (p.Car && p.Held) { obsX.Add(p.X); obsY.Add(p.Y); obsH.Add(p.Hx); obsV.Add(p.Hy); }
+        }
+
+        // how fast they may go this moment (0 to 1 of their pace); cars also pull over to the kerb for a unit coming up behind them
+        float Yield(Person p, double dt)
+        {
+            float f = 1f, pull = 0f;
+            if (p.Car)
+            {
+                if (obsX.Count > 0 || sirX.Count > 0)
+                {
+                    float half = Half(edges[p.E].Cls), band = half * 0.6f + 1.5f;
+                    for (int i = 0; i < obsX.Count; i++)
+                    {
+                        float dx = obsX[i] - p.X, dy = obsY[i] - p.Y, d2 = dx * dx + dy * dy;
+                        if (d2 > 2500f || d2 < 0.25f) continue;
+                        float d = (float)Math.Sqrt(d2);
+                        if ((dx * p.Hx + dy * p.Hy) / d < 0.6f || Math.Abs(-dx * p.Hy + dy * p.Hx) > band || obsH[i] * p.Hx + obsV[i] * p.Hy < 0.3f) continue;      // only what is ahead of it in its own lane and facing the same way (not the oncoming traffic)
+                        f = Math.Min(f, Math.Max(0f, Math.Min(1f, (d - 11f) / 30f)));
+                    }
+                    for (int i = 0; i < sirX.Count; i++)
+                    {
+                        float dx = sirX[i] - p.X, dy = sirY[i] - p.Y, d2 = dx * dx + dy * dy;
+                        if (d2 > 6400f || d2 < 0.25f) continue;
+                        float d = (float)Math.Sqrt(d2);
+                        if (sirH[i] * p.Hx + sirV[i] * p.Hy >= 0.3f)
+                        {
+                            // going the same way and coming up behind it, in its lane: it pulls over to the kerb and slows to let it by
+                            float ac = dx * p.Hx + dy * p.Hy;                                    // how far ahead of the car the unit is (negative: behind it)
+                            if (ac > 8f || ac < -80f || Math.Abs(-dx * p.Hy + dy * p.Hx) > band) continue;
+                            pull = 1f; f = Math.Min(f, 0.8f * Math.Max(0f, Math.Min(1f, (-ac - 18f) / 60f)));       // it stays at the kerb until the unit is clearly past
+                        }
+                        else
+                        {
+                            // oncoming or crossing, and the unit is heading at it (it may swing into this lane to pass): it stops at the kerb until the unit is through
+                            float al = -(dx * sirH[i] + dy * sirV[i]) / d;                       // positive: the car is in front of the unit
+                            if (al < 0.5f || Math.Abs(-dx * sirV[i] + dy * sirH[i]) > half * 1.2f + 3f || d > 60f) continue;
+                            pull = 1f; f = Math.Min(f, Math.Max(0f, Math.Min(1f, (d - 18f) / 40f)));
+                        }
+                    }
+                }
+                p.Held = f < 0.05f;
+            }
+            else if (unX.Count > 0)
+            {
+                for (int i = 0; i < unX.Count; i++)
+                {
+                    float dx = unX[i] - p.X, dy = unY[i] - p.Y, d2 = dx * dx + dy * dy;
+                    if (d2 > 2500f) continue;
+                    f = Math.Min(f, Math.Max(0f, Math.Min(1f, ((float)Math.Sqrt(d2) - 28f) / 22f)));      // they stand back from the assets
+                }
+                for (int i = 0; i < thX.Count && f > 0f; i++)
+                {
+                    float dx = thX[i] - p.X, dy = thY[i] - p.Y, d2 = dx * dx + dy * dy;
+                    if (d2 > 400f || d2 < 0.25f) continue;
+                    float d = (float)Math.Sqrt(d2);
+                    if ((dx * p.Hx + dy * p.Hy) / d > 0.5f) f = 0f;                                        // nor walk into a threat that is being contained
+                }
+            }
+            float k = 1f - (float)Math.Exp(-dt * 4.0);
+            p.Pull += (pull - p.Pull) * k;
+            return f;
         }
 
         void Walk(Person p, float dist) { Advance(p, dist); Place(p); }
@@ -922,7 +1030,8 @@ namespace HackerLock
         {
             t += dt;
             if (edges == null || edges.Length == 0 || mapW == 0 || people.Count == 0) return;
-            foreach (Person p in people) Walk(p, p.Sp * (float)dt);
+            BuildObstacles();
+            foreach (Person p in people) Walk(p, p.Sp * Yield(p, dt) * (float)dt);
             StepCamera(dt);
             Director();
             StepIncidents(dt);
