@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Revolut Chart Max Value
 // @namespace    https://app.revolut.com/
-// @version      2027.01.02
-// @description  Marks the highest point of the Revolut analytics line charts (e.g. Total wealth) and shows its amount, calculated from the y axis labels
+// @version      2027.01.02.1
+// @description  Marks the highest point of the Revolut analytics line charts (e.g. Total wealth) and shows its exact amount, read from the chart's own hover tooltip (estimate from the y axis labels as fallback)
 // @match        https://app.revolut.com/*
 // @run-at       document-idle
 // @grant        none
@@ -18,6 +18,8 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const MARK_ID = 'tm-revolut-max-marker';
   const COLOR = '#ff9f0a';
+  const AMOUNT_RE = /(?:[A-Z]{3}|[\u20ac$\u00a3])[\s\u00a0]*[-\u2212]?\d[\d',.\u2019]*/;
+  const state = new WeakMap(); // svg -> { key, exact, probing, tried }
 
   // "CHF 4.50K" -> { prefix: 'CHF', value: 4500 }; "CHF 55.91" -> { prefix: 'CHF', value: 55.91 }
   function parseAmount(text) {
@@ -42,6 +44,7 @@
     return pts;
   }
 
+  // Linear pixel -> amount mapping from the y axis labels (labels are rounded, so only an estimate)
   function yScale(svg) {
     const ticks = [];
     svg.querySelectorAll('.recharts-yAxis-tick-labels text').forEach((t) => {
@@ -69,18 +72,106 @@
     return e;
   }
 
-  function mark(svg) {
-    const old = svg.querySelector('#' + MARK_ID);
-    if (old) old.remove();
+  // ---- exact value: hover the max point programmatically and read the chart's own tooltip ----
 
+  function injectStyle() {
+    if (document.getElementById('tm-revolut-max-style')) return;
+    const st = document.createElement('style');
+    st.id = 'tm-revolut-max-style';
+    st.textContent = '.tm-revolut-probing .recharts-tooltip-wrapper, .tm-revolut-probing .recharts-tooltip-cursor { visibility: hidden !important; }';
+    document.head.appendChild(st);
+  }
+
+  function findTooltipText(svg) {
+    const scopes = [svg.closest('.recharts-wrapper') || svg.parentElement, document];
+    for (const scope of scopes) {
+      if (!scope) continue;
+      const nodes = scope.querySelectorAll('.recharts-tooltip-wrapper, [role="tooltip"], [class*="ooltip"]');
+      for (const n of nodes) {
+        const t = (n.textContent || '').replace(/\u00a0/g, ' ').trim();
+        if (AMOUNT_RE.test(t)) return t;
+      }
+    }
+    return null;
+  }
+
+  function fire(svg, type, x, y, extra) {
+    svg.dispatchEvent(new MouseEvent(type, Object.assign({ bubbles: true, cancelable: true, view: window, clientX: x, clientY: y }, extra || {})));
+  }
+
+  function probe(svg, best, estimate, key) {
+    const st = state.get(svg);
+    if (!st || st.key !== key || st.probing || st.tried || st.exact) return;
+    if (svg.matches(':hover')) { // do not fight the real mouse, try again shortly
+      setTimeout(() => probe(svg, best, estimate, key), 1500);
+      return;
+    }
+    st.probing = true;
+    injectStyle();
+    const rect = svg.getBoundingClientRect();
+    const vb = svg.viewBox.baseVal;
+    const x = rect.left + best.x * (rect.width / (vb && vb.width ? vb.width : rect.width));
+    const y = rect.top + best.y * (rect.height / (vb && vb.height ? vb.height : rect.height));
+    document.documentElement.classList.add('tm-revolut-probing');
+    fire(svg, 'mouseover', x, y);
+    fire(svg, 'mousemove', x, y);
+
+    let tries = 0;
+    const finish = (text) => {
+      fire(svg, 'mouseout', x, y, { relatedTarget: document.body });
+      fire(svg, 'mouseleave', x, y, { bubbles: false });
+      document.documentElement.classList.remove('tm-revolut-probing');
+      st.probing = false;
+      st.tried = true;
+      if (!text) {
+        console.warn('[revolut-chart-max] tooltip not found, showing the estimate');
+        return;
+      }
+      const m = text.match(AMOUNT_RE);
+      const a = m && parseAmount(m[0]);
+      // sanity check against the axis based estimate (axis labels are rounded, so allow 10%)
+      if (!a || Math.abs(a.value - estimate) > Math.abs(estimate) * 0.1 + 1) {
+        console.warn('[revolut-chart-max] tooltip value rejected:', text, 'estimate', estimate);
+        return;
+      }
+      if (st.key !== key) return;
+      st.exact = { amount: m[0].replace(/\s+/g, ' '), date: text.slice(0, m.index).trim() };
+      run(true);
+    };
+    const poll = () => {
+      const text = findTooltipText(svg);
+      if (text || ++tries > 12) return finish(text);
+      setTimeout(poll, 60);
+    };
+    setTimeout(poll, 60);
+  }
+
+  // ---- marker ----
+
+  function mark(svg, force) {
     const path = svg.querySelector('path.recharts-line-curve');
     const scale = yScale(svg);
     if (!path || !scale) return;
-    const pts = pathPoints(path.getAttribute('d') || '');
-    if (pts.length < 2) return;
+    const d = path.getAttribute('d') || '';
+    const ticks = Array.from(svg.querySelectorAll('.recharts-yAxis-tick-labels text')).map((t) => t.textContent).join('|');
+    const key = d + '#' + ticks;
 
+    let st = state.get(svg);
+    const old = svg.querySelector('#' + MARK_ID);
+    if (st && st.key === key && old && !force) return;
+    if (!st || st.key !== key) {
+      st = { key, exact: null, probing: false, tried: false };
+      state.set(svg, st);
+    }
+    if (old) old.remove();
+
+    const pts = pathPoints(d);
+    if (pts.length < 2) return;
     const best = pts.reduce((a, b) => (b.y < a.y ? b : a));
-    const label = 'Max \u2248 ' + format(scale.prefix, scale.at(best.y));
+    const estimate = scale.at(best.y);
+    const label = st.exact
+      ? 'Max ' + st.exact.amount + (st.exact.date ? ' (' + st.exact.date + ')' : '')
+      : 'Max \u2248 ' + format(scale.prefix, estimate);
     const width = svg.viewBox.baseVal && svg.viewBox.baseVal.width ? svg.viewBox.baseVal.width : 1000;
     const onRight = best.x > width / 2;
 
@@ -105,16 +196,19 @@
     text.textContent = label;
     g.appendChild(text);
     svg.appendChild(g);
+
+    if (!st.exact && !st.tried) setTimeout(() => probe(svg, best, estimate, key), 400);
   }
 
   let timer = null;
-  function run() {
+  function run(force) {
     observer.disconnect();
     try {
       document.querySelectorAll('svg.recharts-surface').forEach((svg) => {
-        if (svg.querySelector('path.recharts-line-curve')) mark(svg);
+        if (svg.querySelector('path.recharts-line-curve')) mark(svg, force === true);
       });
     } finally {
+      observer.takeRecords();
       observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['d'] });
     }
   }
