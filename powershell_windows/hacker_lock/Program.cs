@@ -1,4 +1,4 @@
-// Hacker Lock: a Person of Interest style screensaver, built up one step at a time.
+// Hacker Lock: a wall of terminals that looks like somebody is hard at work.
 // Waking any display locks Windows with the same call Win+L uses (unless the lock is switched off with
 // set-lock.ps1, for testing).
 //
@@ -84,31 +84,6 @@ namespace HackerLock
             if (mode == "/lock")
             {
                 SendMessage(GetDesktopWindow(), WM_SYSCOMMAND, SC_SCREENSAVE, IntPtr.Zero);
-                return 0;
-            }
-
-            if (mode == "/sitemap")          // test only: the made-up places as pictures, /sitemap folder [seeds]
-            {
-                if (args.Length < 2) return 1;
-                int seeds = args.Length > 2 ? int.Parse(args[2]) : 2;
-                System.IO.Directory.CreateDirectory(args[1]);
-                for (int kind = 0; kind < 3; kind++)
-                    for (int sd = 1; sd <= seeds; sd++)
-                    {
-                        CityInfo ci = new CityInfo("T", "", "T", 0, 0); ci.Site = true; ci.Seed = sd * 7919 + kind; ci.Kind = kind;
-                        CityMap m = new CityMap(); m.BuildAsync("", ci);
-                        while (m.Img == null && !m.Failed) System.Threading.Thread.Sleep(50);
-                        if (m.Failed) { Console.WriteLine("failed " + kind + " " + sd); continue; }
-                        System.Threading.Thread.Sleep(100);
-                        using (System.Drawing.Bitmap small = new System.Drawing.Bitmap(1600, 1000))
-                        using (System.Drawing.Graphics sg = System.Drawing.Graphics.FromImage(small))
-                        {
-                            sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                            sg.DrawImage(m.Img, new System.Drawing.Rectangle(0, 0, 1600, 1000), 0, 0, CityMap.MW, CityMap.MH, System.Drawing.GraphicsUnit.Pixel);
-                            small.Save(System.IO.Path.Combine(args[1], "site" + kind + "_" + sd + ".png"), System.Drawing.Imaging.ImageFormat.Png);
-                        }
-                        Console.WriteLine("ok " + kind + " " + sd + " edges " + m.Net.E.Length + " signals " + m.Net.SignalNodes.Count);
-                    }
                 return 0;
             }
 

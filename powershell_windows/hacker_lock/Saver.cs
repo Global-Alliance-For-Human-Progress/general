@@ -35,7 +35,7 @@ namespace HackerLock
             Term = new Font("Consolas", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
             Mid = new Font("Consolas", 20f, FontStyle.Regular, GraphicsUnit.Pixel);
             Big = new Font("Consolas", 54f, FontStyle.Bold, GraphicsUnit.Pixel);
-            Panel = new SolidBrush(Color.FromArgb(185, 0, 10, 0));
+            Panel = new SolidBrush(Color.FromArgb(240, 0, 10, 0));
             Border = new Pen(Color.FromArgb(0, 200, 70), 1f);
         }
     }
@@ -65,7 +65,7 @@ namespace HackerLock
         readonly int forced;
         bool shotDone;
         Graphics gf;
-        Scene scene, shadow;   // shadow: only when a test forces display 2 on its own, to run what display 1 would have run
+        Scene scene;
         System.Windows.Forms.Timer timer;
         Point? startMouse;
 
@@ -93,8 +93,7 @@ namespace HackerLock
             Frame = new Bitmap(W, H, PixelFormat.Format32bppPArgb);
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            scene = (forced >= 0 ? forced : Index) == 0 ? (Scene)new CityScene(this) : new DataScene(this);
-            if (forced >= 1 && !live) shadow = new CityScene(this);
+            scene = new TermScene(this, forced >= 0 ? forced : Index);
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;
@@ -110,7 +109,6 @@ namespace HackerLock
 
         void Advance()
         {
-            if (shadow != null) shadow.Step();
             scene.Step();
             double t = (DateTime.UtcNow - Started).TotalSeconds;
             if (shotPath != null && !shotDone && t > 7)

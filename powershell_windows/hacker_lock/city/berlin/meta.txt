@@ -1,7 +1,0 @@
-name=Berlin
-lat0=52.520000
-lon0=13.405000
-halfw=4200
-halfh=2625
-source=OpenStreetMap contributors (ODbL)
-fetched=2026-12-21
