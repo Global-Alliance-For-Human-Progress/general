@@ -318,28 +318,69 @@ namespace HackerLock
             else AimWide();
         }
 
-        // follow one person: the camera goes in on them and stays on them. The satellite pictures are painted ahead
-        // of them as they move (one new picture whenever the camera is about to leave the last one).
-        void AimFollow(Follow s)
+        // follow one person. The camera keeps changing how close it is: right in on them, a street or two, or the
+        // whole neighbourhood with the assets coming in. The satellite pictures are painted ahead of the camera,
+        // and it only goes to a new distance once the picture for it is there.
+        Follow zoomFor;
+        float curFz, wantFz;
+        DateTime nextZoomPick;
+        readonly Random zr = new Random(Guid.NewGuid().GetHashCode());
+
+        bool HasTile(float z, float fx, float fy, float margin)
         {
             PointF fp = FramePoint();
-            float ahead = Math.Min(s.Speed, 20f) * 3.5f;
-            float lx = s.X + s.Dx * ahead, ly = s.Y + s.Dy * ahead;
-            bool covered = false, here = false;
             foreach (Level l in tiles)
             {
-                if (Math.Abs(l.Z - FollowZoom) > 0.01f) continue;
-                if (SlackAt(l, lx, ly, FollowZoom, fp.X, fp.Y, fp.X, fp.Y) > 90f) covered = true;
-                if (SlackAt(l, s.X, s.Y, FollowZoom, fp.X, fp.Y, fp.X, fp.Y) > 0f) here = true;
+                if (Math.Abs(l.Z - z) > 0.01f) continue;
+                if (SlackAt(l, fx, fy, z, fp.X, fp.Y, fp.X, fp.Y) > margin) return true;
             }
-            if (!covered && bakeQueue.Count == 0)
+            return false;
+        }
+
+        void AimFollow(Follow s)
+        {
+            DateTime now = DateTime.UtcNow;
+            float[] fzs = { FollowZoom, FollowZoom * 0.5f, Math.Max(1.25f, FollowZoom * 0.2f) };
+            if (s != zoomFor)
+            {
+                zoomFor = s; curFz = wantFz = fzs[0];
+                nextZoomPick = now.AddSeconds(5 + zr.NextDouble() * 6);
+            }
+            if (now >= nextZoomPick)
+            {
+                // pick how close to be next: more distant shots while the assets are coming in
+                double r = zr.NextDouble();
+                bool chase = s.Dispatched && s.Stage == 3;
+                int idx = chase ? (r < 0.3 ? 0 : r < 0.65 ? 1 : 2) : (r < 0.55 ? 0 : r < 0.9 ? 1 : 2);
+                wantFz = fzs[idx];
+                nextZoomPick = now.AddSeconds(4 + zr.NextDouble() * 9);
+            }
+            // where to look: on them, or between them and the assets when pulled back
+            float fx = s.X, fy = s.Y;
+            if (wantFz < fzs[0] * 0.9f && s.Assets.Count > 0)
+            {
+                float sx = 0f, sy = 0f; int n = 0;
+                foreach (Asset a in s.Assets)
+                {
+                    float dx = a.R.X - s.X, dy = a.R.Y - s.Y;
+                    if (dx * dx + dy * dy < 700f * 700f) { sx += a.R.X; sy += a.R.Y; n++; }
+                }
+                if (n > 0) { fx = s.X * 0.6f + sx / n * 0.4f; fy = s.Y * 0.6f + sy / n * 0.4f; }
+            }
+            float ahead = Math.Min(s.Speed, 20f) * 3.5f;
+            float lx = fx + s.Dx * ahead, ly = fy + s.Dy * ahead;
+            bool covWant = HasTile(wantFz, lx, ly, 90f), hereWant = HasTile(wantFz, fx, fy, 0f);
+            bool covCur = HasTile(curFz, lx, ly, 90f), hereCur = HasTile(curFz, fx, fy, 0f);
+            if (bakeQueue.Count == 0)
             {
                 haveTiles = true;
-                if (tiles.Count == 0) bakeQueue.Add(new float[] { FollowZooms[0], lx, ly, 0.3f });
-                bakeQueue.Add(new float[] { FollowZoom, lx, ly, 0.3f });
+                if (tiles.Count == 0) bakeQueue.Add(new float[] { 1f + (curFz - 1f) * 0.45f, lx, ly, 0.3f });
+                if (!covCur) bakeQueue.Add(new float[] { curFz, lx, ly, 0.3f });
+                else if (!covWant && wantFz != curFz) bakeQueue.Add(new float[] { wantFz, lx, ly, 0.3f });
             }
-            if (!here && camZ < 1.35f) { AimWide(); return; }   // the first pictures are not painted yet
-            camTz = FollowZoom; camTx = s.X; camTy = s.Y; focusWant = 1f;
+            if (covWant && hereWant) curFz = wantFz;
+            if (!(hereCur || hereWant) && camZ < 1.35f) { AimWide(); return; }   // the first pictures are not painted yet
+            camTz = curFz; camTx = fx; camTy = fy; focusWant = 1f;
         }
 
         // true when the camera is back on the still overview
@@ -359,7 +400,7 @@ namespace HackerLock
             PointF p = FramePoint();
             tiles.Add(Bake(q[1], q[2], q[0], p.X, p.Y, q[3]));
             // keep only the last few pictures
-            while (tiles.Count > 4)
+            while (tiles.Count > 7)
             {
                 int victim = tiles[0] == curLevel ? 1 : 0;
                 tiles[victim].Bmp.Dispose(); tiles.RemoveAt(victim);
@@ -942,7 +983,7 @@ namespace HackerLock
         // traffic lights: each junction with signals shows its two directions, and the ones the Machine has taken over
         void DrawSignals(Graphics g, double now, float ms)
         {
-            if (kk0() < 1.0f) return;
+            if (kk0() < 0.45f) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Color[] col = { Color.FromArgb(255, 80, 255, 120), Color.FromArgb(255, 255, 200, 60), Color.FromArgb(255, 255, 70, 70) };
             float r = Math.Max(2.2f, 1.3f * kk0());
@@ -980,11 +1021,11 @@ namespace HackerLock
                 Hack h = s.Hacks[s.Hacks.Count - n + i];
                 float ry = y + 34f + i * 36f;
                 bool owned = h.State == 2;
-                Color col = owned ? Pal.Green : Pal.Amber;
+                Color col = owned ? Pal.Green : (now < h.RetryUntil ? Pal.Red : Pal.Amber);
                 using (SolidBrush b = new SolidBrush(col))
                 {
                     g.DrawString(h.Name, look.Tiny, b, x + 12f, ry);
-                    string st = owned ? "OWNED" : "BREAKING IN " + (int)(h.Pct(now) * 100f) + "%";
+                    string st = owned ? "OWNED" : now < h.RetryUntil ? "DENIED, RETRYING" : "BREAKING IN " + (int)(h.Pct(now) * 100f) + "%";
                     SizeF sz = g.MeasureString(st, look.Tiny);
                     g.DrawString(st, look.Tiny, b, x + bw - sz.Width - 12f, ry);
                     g.FillRectangle(b, x + 12f, ry + 20f, (bw - 24f) * (owned ? 1f : Math.Max(0.02f, h.Pct(now))), 4f);

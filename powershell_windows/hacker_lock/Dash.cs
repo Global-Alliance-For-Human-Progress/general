@@ -348,7 +348,7 @@ namespace HackerLock
                     using (SolidBrush b = new SolidBrush(owned ? Pal.Green : Pal.Amber))
                     {
                         g.DrawString(hk.Name, look.Small, b, h.X + 14f, ry);
-                        g.DrawString(owned ? "OWNED  " + hk.Detail : "BREAKING IN " + (int)(hk.Pct(now) * 100f) + "%", look.Small, b, h.X + 240f, ry);
+                        g.DrawString(owned ? "OWNED  " + hk.Detail : now < hk.RetryUntil ? "DENIED, RETRYING" : "BREAKING IN " + (int)(hk.Pct(now) * 100f) + "%", look.Small, b, h.X + 240f, ry);
                     }
                 }
             }

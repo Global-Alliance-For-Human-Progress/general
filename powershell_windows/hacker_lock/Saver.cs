@@ -30,6 +30,7 @@ namespace HackerLock
             if (line.StartsWith("[AST]")) return Blue;
             if (line.StartsWith("[WARN]")) return Amber;
             if (line.StartsWith("root@")) return Color.FromArgb(210, 255, 220);
+            if (line.StartsWith("[-]")) return Color.FromArgb(255, 190, 80);
             if (line.StartsWith("[+]")) return Color.FromArgb(120, 255, 150);
             if (line.StartsWith("[*]") || line.StartsWith("0x")) return Color.FromArgb(120, 170, 150);
             if (line.StartsWith("$ ")) return Color.White;

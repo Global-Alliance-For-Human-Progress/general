@@ -16,6 +16,7 @@ namespace HackerLock
         public DateTime Start;
         public float Secs;
         public int State;          // 1 breaking in, 2 owned
+        public DateTime RetryUntil = DateTime.MinValue;   // the first attempt was refused: it is trying another way until then
         public float Pct(DateTime now) { return Math.Min(1f, (float)((now - Start).TotalSeconds / Secs)); }
     }
 
@@ -100,6 +101,7 @@ namespace HackerLock
         public DateTime NextPlan;
         public float StopBefore;       // how far short of the end of its route it stops
         public float Stuck;
+        public float Speed = 19f;
         public string Label { get { return "ASSET " + Id; } }
     }
 
@@ -128,6 +130,10 @@ namespace HackerLock
         public int Seen;                  // cameras that have matched them so far
         public bool SignalsOwned;         // the traffic signals ahead are green for them
         public bool Dispatched;           // assets have been sent
+        public int Scenario;              // 0 chase, 1 tail (no chase, they just go in), 2 diverted and chased
+        bool startInCar;
+        int nInter = 2, nChase = 1;
+        double homeSecs = 3.5, dispatchAfter = 7.0;
 
         readonly Watch w;
         readonly Random rnd;
@@ -142,6 +148,7 @@ namespace HackerLock
         int holdIdx = -1;
         bool holdIsSignal, holdArmed;
         Hack holdHack;
+        bool diverted;
         DateTime nextEvent, nextTrail, nextCam, nextTerm, nextHack;
         List<float[]> drivePts, walk1, walk2;
 
@@ -231,13 +238,32 @@ namespace HackerLock
                 foreach (int n in wp2) f.walk2.Add(new float[] { G.NX[n], G.NY[n] });
                 f.walk2.Add(new float[] { dest.Cx, dest.Cy });
 
+                // every follow is different: how it goes, how many assets, how long each part takes
+                double sc = rnd.NextDouble();
+                f.Scenario = sc < 0.5 ? 0 : sc < 0.78 ? 1 : 2;
+                f.startInCar = rnd.Next(100) < 35;
+                f.nInter = 1 + rnd.Next(3); f.nChase = rnd.Next(3);
+                f.homeSecs = 2.5 + rnd.NextDouble() * 3.5; f.dispatchAfter = 5 + rnd.NextDouble() * 9;
                 f.Started = DateTime.UtcNow; f.StageStart = f.Started;
                 f.X = home.Cx; f.Y = home.Cy; f.Hidden = true;
                 f.nextEvent = f.Started.AddSeconds(6); f.nextCam = f.Started.AddSeconds(2); f.nextTrail = f.Started; f.nextTerm = f.Started;
                 f.Say("SUBJECT " + f.Id + " SELECTED: " + f.Name + ". NUMBER " + f.Number);
-                f.Say("LOCATED INSIDE HOME" + (f.HomeStreet.Length > 0 ? ", " + f.HomeStreet : ""));
-                f.Status = "INSIDE HOME";
                 f.StartHack("HANDSET", 4.5f, "ROOT  IMEI " + f.Imei, "$ ./breach --imei " + f.Imei + " --vector baseband-lte");
+                if (f.startInCar)
+                {
+                    // picked up already on the road
+                    f.Hidden = false; f.InCar = true; f.X = f.CarX; f.Y = f.CarY;
+                    f.Begin(f.drivePts, true); f.Stage = 3; f.StageStart = f.Started;
+                    f.Say("SUBJECT ACQUIRED ON " + (f.HomeStreet.Length > 0 ? f.HomeStreet : "THE ROAD") + ", DRIVING. PLATE " + f.Plate);
+                    f.StartHack("VEHICLE ECU", 5.0f, "CAN BUS, THROTTLE AND BRAKE READ LIVE", "$ ./canbus --plate \"" + f.Plate + "\" --exploit telematics-cve");
+                    f.StartHack("TRAFFIC SIGNALS", 3.5f, f.signals + " SIGNALS ON THE ROUTE, GREEN WAVE", "$ ./signals --override --route " + f.signals + " --phase green");
+                    f.Status = "DRIVING";
+                }
+                else
+                {
+                    f.Say("LOCATED INSIDE HOME" + (f.HomeStreet.Length > 0 ? ", " + f.HomeStreet : ""));
+                    f.Status = "INSIDE HOME";
+                }
                 return f;
             }
             return null;
@@ -274,9 +300,16 @@ namespace HackerLock
         Hack StartHack(string name, float secs, string detail, string command)
         {
             Hack h = new Hack();
-            h.Name = name; h.Secs = secs; h.Detail = detail; h.Start = DateTime.UtcNow; h.State = 1;
+            h.Name = name; h.Secs = secs * (0.8f + (float)rnd.NextDouble() * 0.6f); h.Detail = detail; h.Start = DateTime.UtcNow; h.State = 1;
             Hacks.Add(h);
             T(command);
+            if (rnd.Next(100) < 25)
+            {
+                // the first attempt does not work: it is refused and the Machine tries another way
+                h.Secs *= 1.7f; h.RetryUntil = h.Start.AddSeconds(h.Secs * 0.5);
+                T("[-] " + Pick("ACCESS DENIED: exploit failed", "connection reset by peer", "patched firmware, signature mismatch"));
+                T("[*] retrying through " + Pick("a relay", "a second vector", "the maintenance port"));
+            }
             T("[*] " + Pick("resolving target", "mapping the attack surface", "fingerprinting the firmware", "port scan, 65535 ports"));
             return h;
         }
@@ -444,6 +477,48 @@ namespace HackerLock
             return o;
         }
 
+        // the Machine spoofs their navigation: the route changes and they are sent somewhere else
+        bool Divert(DateTime now)
+        {
+            RoadGraph G = w.G;
+            City city = w.City;
+            int nextI = pi + 1;
+            if (nextI >= pn - 1 || pnode[nextI] < 0) return false;
+            int startNode = pnode[nextI];
+            float odx = DestX - X, ody = DestY - Y, ol = Math.Max(1f, (float)Math.Sqrt(odx * odx + ody * ody));
+            for (int tries = 0; tries < 300; tries++)
+            {
+                Poly b = city.Buildings[rnd.Next(city.Buildings.Count)];
+                if (b.Kind != 1 && b.Kind != 2 && tries < 200) continue;
+                float dx = b.Cx - X, dy = b.Cy - Y, d = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (d < 450f || d > 950f) continue;
+                if ((dx * odx + dy * ody) / (d * ol) > 0.6f) continue;   // somewhere else, not the same way
+                int dn = G.Nearest(b.Cx, b.Cy, 1);
+                if (dn < 0 || (G.NodeModes[dn] & 2) == 0 || Dist(b.Cx, b.Cy, G.NX[dn], G.NY[dn]) > 60f) continue;
+                List<int> path = G.Path(startNode, dn, 1);
+                if (path == null) continue;
+                float len = G.PathLength(path);
+                if (len < 380f || len > 1300f) continue;
+                int dwn = G.Nearest(b.Cx, b.Cy, 2);
+                List<int> wp2 = dwn < 0 ? null : G.Path(dn, dwn, 2);
+                if (wp2 == null) continue;
+                List<float[]> pts = new List<float[]>();
+                pts.Add(new float[] { X, Y, 0f, -1f });
+                foreach (int n in path) pts.Add(new float[] { G.NX[n], G.NY[n], G.Adj[n].Count >= 3 ? 1f : 0f, n });
+                float keep = cur;
+                Begin(pts, true); cur = keep;
+                walk2 = new List<float[]>();
+                foreach (int n in wp2) walk2.Add(new float[] { G.NX[n], G.NY[n] });
+                walk2.Add(new float[] { b.Cx, b.Cy });
+                DestX = b.Cx; DestY = b.Cy; DestStreet = G.StreetAt(dn);
+                DestName = b.Name.Length > 0 ? b.Name.ToUpperInvariant() : Places[rnd.Next(Places.Length)];
+                Say("NAVIGATION SPOOFED. SUBJECT DIVERTED TOWARD " + DestName);
+                StartHack("NAVIGATION", 2.5f, "ROUTE REPLACED OVER THE AIR", "$ ./gps --spoof --target \"" + Plate + "\" --route new");
+                return true;
+            }
+            return false;
+        }
+
         // ------------------------------------------------------------------ the chase
 
         void Dispatch(DateTime now)
@@ -467,15 +542,15 @@ namespace HackerLock
             holdIdx = hold; holdIsSignal = pnode[hold] >= 0 && w.SignalNode[pnode[hold]];
             HoldX = px[hold]; HoldY = py[hold];
             int holdNode = pnode[hold];
-            Say("ASSETS DISPATCHED. INTERCEPT POINT SET");
-            T("$ ./dispatch --assets 3 --target \"" + Plate + "\" --intercept " + (int)DistToIndex(holdIdx) + "m");
+            Say("ASSETS DISPATCHED: " + (nInter + nChase) + " UNITS. INTERCEPT POINT SET");
+            T("$ ./dispatch --assets " + (nInter + nChase) + " --target \"" + Plate + "\" --intercept " + (int)DistToIndex(holdIdx) + "m");
             Banner = "ASSETS DISPATCHED"; BannerAt = now;
             if (holdIsSignal) holdHack = StartHack("SIGNAL " + holdNode, 3.0f, "FORCED RED ON THE SUBJECT'S WAY, CROSS TRAFFIC GREEN", "$ ./signals --force red --node " + holdNode);
             else holdHack = StartHack("IMMOBILISER", 4.0f, "ENGINE CUT OVER THE CAN BUS", "$ ./canbus --inject 0x7e0 --engine off");
 
             // two interceptors that go ahead to the block point, from different directions
             List<float[]> dirs = new List<float[]>();
-            for (int tries = 0; tries < 500 && Assets.Count < 2; tries++)
+            for (int tries = 0; tries < 500 && Assets.Count < nInter; tries++)
             {
                 int n = G.CarNodes[rnd.Next(G.CarNodes.Count)];
                 float d1 = Dist(G.NX[n], G.NY[n], X, Y), d2 = Dist(G.NX[n], G.NY[n], px[hold], py[hold]);
@@ -495,8 +570,9 @@ namespace HackerLock
                 dirs.Add(new float[] { ang });
                 Assets.Add(a2);
             }
-            // a chaser from behind
-            for (int tries = 0; tries < 500; tries++)
+            // chasers from behind
+            int chasers = 0;
+            for (int tries = 0; tries < 800 && chasers < nChase; tries++)
             {
                 int n = G.CarNodes[rnd.Next(G.CarNodes.Count)];
                 float d1 = Dist(G.NX[n], G.NY[n], X, Y);
@@ -505,8 +581,7 @@ namespace HackerLock
                 Asset c = NewAsset(0);
                 c.NextPlan = now;
                 c.R.Start(new List<float[]>(new float[][] { new float[] { G.NX[n], G.NY[n] }, new float[] { G.NX[n] + 1f, G.NY[n] } }));
-                Assets.Add(c);
-                break;
+                Assets.Add(c); chasers++;
             }
             if (Assets.Count == 0) { Dispatched = false; holdIdx = -1; }
         }
@@ -514,7 +589,7 @@ namespace HackerLock
         Asset NewAsset(int role)
         {
             Asset a = new Asset();
-            a.Id = rnd.Next(1000, 9999); a.Role = role;
+            a.Id = rnd.Next(1000, 9999); a.Role = role; a.Speed = 17f + (float)rnd.NextDouble() * 5f;
             a.M.Kind = 1; a.M.Id = 1 + Assets.Count;
             return a;
         }
@@ -524,7 +599,7 @@ namespace HackerLock
             RoadGraph G = w.G;
             foreach (Asset a in Assets)
             {
-                float target = 19f;
+                float target = a.Speed;
                 if (a.Role == 1)
                 {
                     if (!a.OnScene && a.R.Remaining() <= a.StopBefore + 0.5f) { a.OnScene = true; a.R.Cur = Math.Min(a.R.Cur, 2f); }
@@ -564,7 +639,7 @@ namespace HackerLock
 
         public string AssetStatus(Asset a)
         {
-            if (a.Role == 1) return a.OnScene ? "BLOCKING" : "ETA " + Eta(a.R.Remaining() - a.StopBefore, 19f);
+            if (a.Role == 1) return a.OnScene ? "BLOCKING" : "ETA " + Eta(a.R.Remaining() - a.StopBefore, a.Speed);
             return a.OnScene ? "ON THE SUBJECT" : "PURSUING";
         }
 
@@ -595,11 +670,12 @@ namespace HackerLock
                 case 0:
                     Hidden = true; X = HomeX; Y = HomeY;
                     Status = "INSIDE HOME";
-                    if (el > 3.5)
+                    if (el > homeSecs)
                     {
                         Hidden = false; Begin(walk1, false); GoTo(1, now);
                         Say("LEFT THE HOUSE" + (HomeStreet.Length > 0 ? " ON " + HomeStreet : ""));
-                        StartHack("MICROPHONE", 2.0f, "LIVE", "$ ./implant --mic --handset root");
+                        if (rnd.Next(100) < 70) StartHack("MICROPHONE", 2.0f, "LIVE", "$ ./implant --mic --handset root");
+                        if (rnd.Next(100) < 45) StartHack(rnd.Next(2) == 0 ? "SMARTWATCH" : "CLOUD ACCOUNT", 3.0f, "OPEN", "$ ./pivot --account " + Id + " --token stolen");
                         StartHack("VEHICLE ECU", 6.0f, "CAN BUS, THROTTLE AND BRAKE READ LIVE", "$ ./canbus --plate \"" + Plate + "\" --exploit telematics-cve");
                     }
                     break;
@@ -677,7 +753,7 @@ namespace HackerLock
                 int axis = Math.Abs(px[i] - px[i - 1]) > Math.Abs(py[i] - py[i - 1]) ? 0 : 1;
                 w.HackSignal(pnode[i], 1 - axis, 30.0);
             }
-            if (!Dispatched && !Intercepted && el > 7.0 && RouteRemaining() > 330f) Dispatch(now);
+            if (Scenario != 1 && !Dispatched && !Intercepted && el > dispatchAfter && RouteRemaining() > 330f) { if (Scenario == 2 && !diverted) { diverted = true; if (!Divert(now)) { } } if (RouteRemaining() > 330f) Dispatch(now); }
 
             Status = Dispatched ? (cur < 0.5f && holdArmed ? "HELD, ASSETS CLOSING" : "PURSUED  " + (int)(Speed * 3.6f) + " KM/H") : "DRIVING " + (int)(Speed * 3.6f) + " KM/H";
             bool going = StepMove(dt);
