@@ -1,7 +1,7 @@
-// One pane that is not a terminal: a machine watching a made up city, picking people out one by one, putting a number on each, and
-// sorting them (irrelevant, relevant, threat), like the Machine in Person of Interest. All the people, names and numbers are made up.
-// The city is generated each run: an irregular street network (no grid), a river, parks, and buildings along the streets. The
-// camera is a small director: it sweeps across the city in one of eight directions, now and then pulls back to an overview, then
+// One pane that is not a terminal: a machine watching a city, picking people out one by one, putting a number on each, and
+// sorting them (irrelevant, relevant, threat), like the Machine in Person of Interest. The city is real (OpenStreetMap: every street,
+// building, park and river of London, Paris, Berlin, Tokyo, Hong Kong or Sydney, one of them each run); the people, cars, names and
+// numbers on it are made up. The camera is a small director: it sweeps across the city in one of eight directions, now and then pulls back to an overview, then
 // picks somebody, zooms in on them, follows them while they are analysed, and zooms out again.
 using System;
 using System.Collections.Generic;
@@ -33,10 +33,7 @@ namespace HackerLock
             public double ClsT;
         }
 
-        class Nd { public float X, Y; public List<int> E = new List<int>(); }
-        class Ed { public int A, B; public float L, Ux, Uy; public bool Major, Dead; public float X0, Y0, X1, Y1; }
-        class Bd { public PointF[] P; public float Cx, Cy, R; public int Shade; }
-        class Pk { public PointF[] P; public float Cx, Cy, R; }
+        class Ed { public int A, B; public float L, Ux, Uy; public byte Cls; }
 
         static readonly string[] First = { "MARCUS", "ELENA", "DOMINIC", "SOFIA", "KENJI", "AMARA", "LUCAS", "NADIA", "VIKTOR", "IRENE", "TOMAS", "LEILA", "RAFAEL", "MEI", "JONAS", "AIDA", "PETER", "YUKI", "OMAR", "HANNA", "CARLOS", "PRIYA", "DANIEL", "ANNA", "KOFI", "SARAH", "LUKAS", "ZOE", "HASSAN", "INGRID", "ARJUN", "CLAIRE", "MATEO", "FATIMA", "NOAH", "ELISE" };
         static readonly string[] Last = { "VARGA", "OKAFOR", "MORENO", "HALLORAN", "TANAKA", "BRANDT", "SOUZA", "KOVAC", "ADEYEMI", "LINDQVIST", "REYES", "ARDEN", "FISCHER", "NOVAK", "CHEN", "ROSSI", "DUBOIS", "KHAN", "MULLER", "PATEL", "GARCIA", "SMITH", "NASSER", "ANDERSSON", "KIM", "WEBER", "COSTA", "MEYER", "BIANCHI", "OTIENO", "SHARMA", "LOPEZ" };
@@ -45,15 +42,19 @@ namespace HackerLock
         static readonly string[] Rows = { "FACE MATCH", "GAIT", "DEVICE", "SOCIAL GRAPH", "HISTORY" };
         static readonly string[] Compass = { "E", "SE", "S", "SW", "W", "NW", "N", "NE" };
 
-        const float WW = 2800f, WH = 2400f;            // size of the city in world units (one unit is a pixel at zoom 1)
-        const float Cell = 120f;
+        const float Scale = RealCity.Scale;
+        const float Sect = 600f;                       // size of a sector in world units
 
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
         readonly List<Person> people = new List<Person>();
         readonly List<string> log = new List<string>();
         readonly List<int> logCls = new List<int>();
-        List<Nd> nodes; List<Ed> edges; List<Bd> blds; List<Pk> parks; PointF[] river; float riverW = 46f;
-        SolidBrush[] shades;
+        static RealCity city;
+        float WW = 1f, WH = 1f;
+        float[] NX, NY; Ed[] edges; int[][] At; int[] goodNodes;
+        readonly Dictionary<int, List<int>> nodeGrid = new Dictionary<int, List<int>>();
+        const float NCell = 120f;
+        readonly List<int> qa = new List<int>(), qb = new List<int>();
         int mapW, mapH;
         double t, nextAuto = 0.5, scanT0 = -100;
         Person sel; int selCls; double scanDur = 3.2, holdDur = 2.4;
@@ -90,253 +91,168 @@ namespace HackerLock
             big = new Font("Consolas", s * 5 / 2, FontStyle.Bold, GraphicsUnit.Pixel);
         }
 
-        // ------------------------------------------------------------------ the city
+        // ------------------------------------------------------------------ the city: a real one, from OpenStreetMap
 
         static float Dist(float ax, float ay, float bx, float by) { float dx = ax - bx, dy = ay - by; return (float)Math.Sqrt(dx * dx + dy * dy); }
 
-        static float DistSeg(float px, float py, float x0, float y0, float x1, float y1)
+        static readonly float[] RoadM = { 14f, 10f, 8f, 7f, 5.5f, 3.5f, 1.6f };           // width in metres of each class of street
+        static float Half(int cls) { return RoadM[Math.Max(0, Math.Min(6, cls))] * Scale / 2f; }
+
+        void LoadCity()
         {
-            float dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy;
-            float u = l2 < 0.0001f ? 0f : Math.Max(0f, Math.Min(1f, ((px - x0) * dx + (py - y0) * dy) / l2));
-            return Dist(px, py, x0 + dx * u, y0 + dy * u);
+            if (city == null)
+            {
+                List<string> packs = RealCity.Packs();
+                if (packs.Count == 0) return;
+                // a different city each run; if one cannot be read, try the next
+                int start = rnd.Next(packs.Count);
+                for (int k = 0; k < packs.Count && city == null; k++)
+                {
+                    try { city = RealCity.Load(packs[(start + k) % packs.Count]); }
+                    catch (Exception ex) { Program.Log(ex); city = null; }
+                }
+                if (city == null) return;
+            }
+            WW = city.W; WH = city.H;
+            if (edges != null) return;
+            // the street network: a node where polylines meet, an edge for each piece between two points
+            Dictionary<long, int> index = new Dictionary<long, int>();
+            List<float> nx = new List<float>(), ny = new List<float>();
+            List<Ed> list = new List<Ed>();
+            foreach (Poly p in city.Roads)
+            {
+                if (p.Kind > 6) continue;
+                int prev = -1;
+                for (int i = 0; i < p.P.Length; i++)
+                {
+                    long key = ((long)Math.Round(p.P[i].X) << 32) ^ (uint)(int)Math.Round(p.P[i].Y);
+                    int id;
+                    if (!index.TryGetValue(key, out id)) { id = nx.Count; nx.Add(p.P[i].X); ny.Add(p.P[i].Y); index[key] = id; }
+                    if (prev >= 0 && id != prev)
+                    {
+                        float dx = nx[id] - nx[prev], dy = ny[id] - ny[prev], len = (float)Math.Sqrt(dx * dx + dy * dy);
+                        if (len > 0.4f) list.Add(new Ed { A = prev, B = id, L = len, Ux = dx / len, Uy = dy / len, Cls = (byte)p.Kind });
+                    }
+                    prev = id;
+                }
+            }
+            NX = nx.ToArray(); NY = ny.ToArray(); edges = list.ToArray();
+            List<int>[] at = new List<int>[NX.Length];
+            for (int i = 0; i < edges.Length; i++)
+            {
+                if (at[edges[i].A] == null) at[edges[i].A] = new List<int>(); at[edges[i].A].Add(i);
+                if (at[edges[i].B] == null) at[edges[i].B] = new List<int>(); at[edges[i].B].Add(i);
+            }
+            At = new int[NX.Length][];
+            for (int i = 0; i < At.Length; i++) At[i] = at[i] == null ? new int[0] : at[i].ToArray();
+            // the biggest connected part of the streets is where people and cars go
+            int[] comp = new int[NX.Length]; for (int i = 0; i < comp.Length; i++) comp[i] = -1;
+            int best = -1, bestSize = 0, cid = 0; Stack<int> st = new Stack<int>();
+            for (int s = 0; s < comp.Length; s++)
+            {
+                if (comp[s] >= 0 || At[s].Length == 0) continue;
+                int size = 0; comp[s] = cid; st.Push(s);
+                while (st.Count > 0)
+                {
+                    int u = st.Pop(); size++;
+                    foreach (int ei in At[u]) { int v = edges[ei].A == u ? edges[ei].B : edges[ei].A; if (comp[v] < 0) { comp[v] = cid; st.Push(v); } }
+                }
+                if (size > bestSize) { bestSize = size; best = cid; }
+                cid++;
+            }
+            List<int> good = new List<int>();
+            for (int i = 0; i < comp.Length; i++)
+            {
+                if (comp[i] != best) continue;
+                good.Add(i);
+                int key = (int)(NX[i] / NCell) * 4096 + (int)(NY[i] / NCell);
+                List<int> l; if (!nodeGrid.TryGetValue(key, out l)) { l = new List<int>(); nodeGrid[key] = l; }
+                l.Add(i);
+            }
+            goodNodes = good.ToArray();
+            // how built up a place is: the streets in the squares round it; the camera only goes where it is at least this much
+            List<float> ds = new List<float>();
+            for (int i = 0; i < 500 && goodNodes.Length > 0; i++) { int n = goodNodes[rnd.Next(goodNodes.Length)]; ds.Add(Density(NX[n], NY[n])); }
+            ds.Sort();
+            densThresh = ds.Count > 0 ? ds[(int)(ds.Count * 0.35)] * 0.6f : 0f;
         }
 
-        float DistRiver(float x, float y)
+        float densThresh;
+
+        float Density(float x, float y)
         {
-            float best = 1e9f;
-            for (int i = 0; i + 1 < river.Length; i++) best = Math.Min(best, DistSeg(x, y, river[i].X, river[i].Y, river[i + 1].X, river[i + 1].Y));
-            return best;
-        }
-
-        void Generate()
-        {
-            Random r = new Random(rnd.Next());
-            int gw = (int)(WW / Cell) + 1, gh = (int)(WH / Cell) + 1;
-
-            // points: dense in the middle, sparse at the edges, never closer than a street block
-            float mcx = WW * (0.4f + 0.2f * (float)r.NextDouble()), mcy = WH * (0.4f + 0.2f * (float)r.NextDouble());
-            float maxD = (float)Math.Sqrt(WW * WW + WH * WH) * 0.42f;
-            List<int>[,] grid = new List<int>[gw, gh];
-            for (int i = 0; i < gw; i++) for (int j = 0; j < gh; j++) grid[i, j] = new List<int>();
-            List<PointF> pts = new List<PointF>();
-            for (int a = 0; a < 70000; a++)
-            {
-                float x = 8f + (float)r.NextDouble() * (WW - 16f), y = 8f + (float)r.NextDouble() * (WH - 16f);
-                float dd = Math.Min(1f, Dist(x, y, mcx, mcy) / maxD);
-                float rad = 42f + 70f * (float)Math.Pow(dd, 1.25);
-                int gx = (int)(x / Cell), gy = (int)(y / Cell); bool ok = true;
-                for (int i = Math.Max(0, gx - 1); i <= Math.Min(gw - 1, gx + 1) && ok; i++)
-                    for (int j = Math.Max(0, gy - 1); j <= Math.Min(gh - 1, gy + 1) && ok; j++)
-                        foreach (int k in grid[i, j]) { float dx = pts[k].X - x, dy = pts[k].Y - y; if (dx * dx + dy * dy < rad * rad) { ok = false; break; } }
-                if (ok) { grid[gx, gy].Add(pts.Count); pts.Add(new PointF(x, y)); }
-            }
-            nodes = new List<Nd>();
-            foreach (PointF p in pts) nodes.Add(new Nd { X = p.X, Y = p.Y });
-
-            // streets: the Gabriel graph of the points (an edge when no other point lies in the circle on it), which gives the
-            // irregular blocks of a real town instead of a grid
-            List<Ed> raw = new List<Ed>();
-            for (int i = 0; i < pts.Count; i++)
-            {
-                int gx = (int)(pts[i].X / Cell), gy = (int)(pts[i].Y / Cell);
-                for (int ci = Math.Max(0, gx - 2); ci <= Math.Min(gw - 1, gx + 2); ci++)
-                    for (int cj = Math.Max(0, gy - 2); cj <= Math.Min(gh - 1, gy + 2); cj++)
-                        foreach (int j in grid[ci, cj])
-                        {
-                            if (j <= i) continue;
-                            float dx = pts[j].X - pts[i].X, dy = pts[j].Y - pts[i].Y, d2 = dx * dx + dy * dy;
-                            if (d2 > 230f * 230f) continue;
-                            float mx = (pts[i].X + pts[j].X) / 2f, my = (pts[i].Y + pts[j].Y) / 2f, rr2 = d2 / 4f - 0.5f;
-                            int mgx = (int)(mx / Cell), mgy = (int)(my / Cell); bool empty = true;
-                            for (int a = Math.Max(0, mgx - 1); a <= Math.Min(gw - 1, mgx + 1) && empty; a++)
-                                for (int b = Math.Max(0, mgy - 1); b <= Math.Min(gh - 1, mgy + 1) && empty; b++)
-                                    foreach (int k in grid[a, b])
-                                    {
-                                        if (k == i || k == j) continue;
-                                        float ex = pts[k].X - mx, ey = pts[k].Y - my;
-                                        if (ex * ex + ey * ey < rr2) { empty = false; break; }
-                                    }
-                            if (empty) raw.Add(new Ed { A = i, B = j });
-                        }
-            }
-            List<int>[] adj = new List<int>[nodes.Count];
-            for (int i = 0; i < adj.Length; i++) adj[i] = new List<int>();
-            for (int e = 0; e < raw.Count; e++)
-            {
-                Ed ed = raw[e]; ed.L = Dist(nodes[ed.A].X, nodes[ed.A].Y, nodes[ed.B].X, nodes[ed.B].Y);
-                adj[ed.A].Add(e); adj[ed.B].Add(e);
-            }
-
-            // a few main roads: the shortest way across the town between far apart places
-            for (int n = 0; n < 7; n++)
-            {
-                int s = -1, g = -1;
-                for (int tries = 0; tries < 60; tries++)
-                {
-                    int a = r.Next(nodes.Count), b = r.Next(nodes.Count);
-                    if (adj[a].Count == 0 || adj[b].Count == 0) continue;
-                    if (Dist(nodes[a].X, nodes[a].Y, nodes[b].X, nodes[b].Y) > 1300f) { s = a; g = b; break; }
-                }
-                if (s < 0) continue;
-                float[] dist = new float[nodes.Count]; int[] prevE = new int[nodes.Count]; bool[] done = new bool[nodes.Count];
-                for (int i = 0; i < dist.Length; i++) { dist[i] = 1e9f; prevE[i] = -1; }
-                dist[s] = 0;
-                for (int it = 0; it < nodes.Count; it++)
-                {
-                    int u = -1; float bd = 1e9f;
-                    for (int i = 0; i < dist.Length; i++) if (!done[i] && dist[i] < bd) { bd = dist[i]; u = i; }
-                    if (u < 0 || u == g) break;
-                    done[u] = true;
-                    foreach (int e in adj[u])
-                    {
-                        int v = raw[e].A == u ? raw[e].B : raw[e].A;
-                        float nd = dist[u] + raw[e].L * (raw[e].Major ? 0.6f : 1f);
-                        if (nd < dist[v]) { dist[v] = nd; prevE[v] = e; }
-                    }
-                }
-                int cur = g;
-                while (cur != s && prevE[cur] >= 0) { Ed ed = raw[prevE[cur]]; ed.Major = true; cur = ed.A == cur ? ed.B : ed.A; }
-            }
-
-            // some streets are left out (dead ends and bigger blocks), never the main roads and never so that a place is cut off
-            int[] deg = new int[nodes.Count];
-            foreach (Ed ed in raw) { deg[ed.A]++; deg[ed.B]++; }
-            foreach (Ed ed in raw)
-                if (!ed.Major && r.NextDouble() < 0.24 && deg[ed.A] >= 3 && deg[ed.B] >= 3) { ed.Dead = true; deg[ed.A]--; deg[ed.B]--; }
-            edges = new List<Ed>();
-            foreach (Ed ed in raw)
-            {
-                if (ed.Dead) continue;
-                Nd a = nodes[ed.A], b = nodes[ed.B];
-                ed.Ux = (b.X - a.X) / ed.L; ed.Uy = (b.Y - a.Y) / ed.L;
-                ed.X0 = Math.Min(a.X, b.X); ed.X1 = Math.Max(a.X, b.X); ed.Y0 = Math.Min(a.Y, b.Y); ed.Y1 = Math.Max(a.Y, b.Y);
-                a.E.Add(edges.Count); b.E.Add(edges.Count); edges.Add(ed);
-            }
-
-            // a river across the town, in a lazy bend
-            bool vert = r.Next(2) == 0;
-            float ph1 = (float)r.NextDouble() * 6.28f, ph2 = (float)r.NextDouble() * 6.28f, slope = ((float)r.NextDouble() - 0.5f) * 0.5f;
-            float along = vert ? WH : WW, across = vert ? WW : WH, c0 = across * (0.3f + 0.4f * (float)r.NextDouble());
-            List<PointF> rv = new List<PointF>();
-            for (float u = -40f; u < along + 80f; u += 50f)
-            {
-                float v = c0 + (u - along / 2f) * slope + 170f * (float)Math.Sin(u / 540f + ph1) + 70f * (float)Math.Sin(u / 210f + ph2);
-                rv.Add(vert ? new PointF(v, u) : new PointF(u, v));
-            }
-            river = rv.ToArray();
-
-            // parks
-            parks = new List<Pk>();
-            for (int tries = 0; tries < 80 && parks.Count < 7; tries++)
-            {
-                float rad = 60f + (float)r.NextDouble() * 90f, x = rad + (float)r.NextDouble() * (WW - 2 * rad), y = rad + (float)r.NextDouble() * (WH - 2 * rad);
-                if (DistRiver(x, y) < rad + riverW) continue;
-                bool far = true; foreach (Pk o in parks) if (Dist(x, y, o.Cx, o.Cy) < rad + o.R + 40f) far = false;
-                if (!far) continue;
-                Pk pk = new Pk { Cx = x, Cy = y, R = rad, P = new PointF[18] };
-                for (int i = 0; i < 18; i++) { float a = i * 6.2832f / 18f, rr = rad * (0.78f + 0.3f * (float)r.NextDouble()); pk.P[i] = new PointF(x + (float)Math.Cos(a) * rr, y + (float)Math.Sin(a) * rr * 0.8f); }
-                parks.Add(pk);
-            }
-
-            // buildings along the streets, on both sides, where there is room
-            List<int>[,] eg = new List<int>[gw, gh];
-            for (int i = 0; i < gw; i++) for (int j = 0; j < gh; j++) eg[i, j] = new List<int>();
-            for (int e = 0; e < edges.Count; e++)
-            {
-                Ed ed = edges[e];
-                for (int i = Math.Max(0, (int)((ed.X0 - 30f) / Cell)); i <= Math.Min(gw - 1, (int)((ed.X1 + 30f) / Cell)); i++)
-                    for (int j = Math.Max(0, (int)((ed.Y0 - 30f) / Cell)); j <= Math.Min(gh - 1, (int)((ed.Y1 + 30f) / Cell)); j++) eg[i, j].Add(e);
-            }
-            const float bc = 40f;
-            int bgw = (int)(WW / bc) + 1, bgh = (int)(WH / bc) + 1;
-            List<int>[,] bg = new List<int>[bgw, bgh];
-            for (int i = 0; i < bgw; i++) for (int j = 0; j < bgh; j++) bg[i, j] = new List<int>();
-            blds = new List<Bd>();
-            for (int e = 0; e < edges.Count; e++)
-            {
-                Ed ed = edges[e]; Nd a = nodes[ed.A];
-                float half = ed.Major ? 5.5f : 3.6f;
-                for (int side = -1; side <= 1; side += 2)
-                {
-                    float s = 5f + (float)r.NextDouble() * 6f;
-                    while (s < ed.L - 9f)
-                    {
-                        float bw = 11f + (float)r.NextDouble() * 17f, bd = 11f + (float)r.NextDouble() * 18f;
-                        if (s + bw > ed.L - 5f) break;
-                        float off = half + 2.5f + bd / 2f, along2 = s + bw / 2f;
-                        float cx = a.X - ed.Uy * side * off + ed.Ux * along2, cy = a.Y + ed.Ux * side * off + ed.Uy * along2;
-                        s += bw + (r.NextDouble() < 0.25 ? 2f + (float)r.NextDouble() * 8f : 1.5f);
-                        if (r.NextDouble() < 0.1) continue;
-                        float reff = (bw + bd) / 4f * 1.15f;
-                        if (cx < 6 || cy < 6 || cx > WW - 6 || cy > WH - 6) continue;
-                        if (DistRiver(cx, cy) < riverW / 2f + 5f + reff) continue;
-                        bool bad = false;
-                        foreach (Pk pk in parks) if (Dist(cx, cy, pk.Cx, pk.Cy) < pk.R * 0.85f + reff) { bad = true; break; }
-                        if (bad) continue;
-                        int gx = Math.Min(gw - 1, (int)(cx / Cell)), gy = Math.Min(gh - 1, (int)(cy / Cell));
-                        foreach (int o in eg[gx, gy])
-                        {
-                            if (o == e) continue;
-                            Ed oe = edges[o];
-                            if (DistSeg(cx, cy, nodes[oe.A].X, nodes[oe.A].Y, nodes[oe.B].X, nodes[oe.B].Y) < (oe.Major ? 5.5f : 3.6f) + 1.5f + reff) { bad = true; break; }
-                        }
-                        if (bad) continue;
-                        int bx = Math.Min(bgw - 1, (int)(cx / bc)), by = Math.Min(bgh - 1, (int)(cy / bc));
-                        for (int i = Math.Max(0, bx - 1); i <= Math.Min(bgw - 1, bx + 1) && !bad; i++)
-                            for (int j = Math.Max(0, by - 1); j <= Math.Min(bgh - 1, by + 1) && !bad; j++)
-                                foreach (int o in bg[i, j]) if (Dist(cx, cy, blds[o].Cx, blds[o].Cy) < (reff + blds[o].R) * 0.82f) { bad = true; break; }
-                        if (bad) continue;
-                        float hw = bw / 2f, hd = bd / 2f, ux = ed.Ux, uy = ed.Uy, nx = -ed.Uy * side, ny = ed.Ux * side;
-                        Bd b = new Bd { Cx = cx, Cy = cy, R = reff };
-                        b.P = new PointF[] { new PointF(cx - ux * hw - nx * hd, cy - uy * hw - ny * hd), new PointF(cx + ux * hw - nx * hd, cy + uy * hw - ny * hd), new PointF(cx + ux * hw + nx * hd, cy + uy * hw + ny * hd), new PointF(cx - ux * hw + nx * hd, cy - uy * hw + ny * hd) };
-                        float dc = Math.Min(1f, Dist(cx, cy, mcx, mcy) / maxD);
-                        b.Shade = Math.Min(15, r.Next(10) + (int)((1f - dc) * 6f));
-                        bg[bx, by].Add(blds.Count); blds.Add(b);
-                    }
-                }
-            }
-            shades = new SolidBrush[16];
-            for (int i = 0; i < 16; i++) { int c = 24 + i * 2; shades[i] = new SolidBrush(Color.FromArgb(c, c + 7, c + 15)); }
+            int cx = (int)(x / NCell), cy = (int)(y / NCell), n = 0;
+            for (int i = cx - 2; i <= cx + 2; i++)
+                for (int j = cy - 2; j <= cy + 2; j++)
+                { List<int> l; if (nodeGrid.TryGetValue(i * 4096 + j, out l)) n += l.Count; }
+            return n;
         }
 
         void Build(int mw, int mh)
         {
             mapW = mw; mapH = mh;
-            if (nodes == null) Generate();
-            camX = WW * (0.3f + 0.4f * (float)rnd.NextDouble()); camY = WH * (0.3f + 0.4f * (float)rnd.NextDouble()); camZ = 1f;
+            LoadCity();
+            if (edges == null || goodNodes == null || goodNodes.Length == 0) return;
+            float bx, by; SpotOnMap(out bx, out by);
+            camX = bx; camY = by; camZ = 1f; Clamp(ref camX, ref camY, camZ);
             moving = false; mode = Mode.Search; sweeps = 1; sel = null; lastOverview = false;
             StartSweep();
             people.Clear();
-            for (int i = 0; i < 560; i++) people.Add(NewPerson(false, false));
-            for (int i = 0; i < 90; i++) people.Add(NewPerson(true, false));
+            for (int i = 0; i < 640; i++) people.Add(NewPerson(false, false));
+            for (int i = 0; i < 130; i++) people.Add(NewPerson(true, false));
         }
 
         // ------------------------------------------------------------------ people on the streets
 
-        Person NewPerson(bool car, bool awayFromView)
+        // a place on a street near the camera (people and cars only live in the part of the city around it)
+        bool Spot(bool car, bool outOfView, out int edge, out int dir)
+        {
+            edge = 0; dir = 1;
+            float inner = 0.5f * Dist(0f, 0f, mapW, mapH) / camZ + 40f;
+            for (int tries = 0; tries < 30; tries++)
+            {
+                double ang = rnd.NextDouble() * Math.PI * 2.0;
+                float rad = outOfView ? inner + (float)rnd.NextDouble() * 900f : (float)Math.Sqrt(rnd.NextDouble()) * 1400f;
+                float x = camX + (float)Math.Cos(ang) * rad, y = camY + (float)Math.Sin(ang) * rad;
+                if (x < 0 || y < 0 || x >= WW || y >= WH) continue;
+                List<int> l;
+                if (!nodeGrid.TryGetValue((int)(x / NCell) * 4096 + (int)(y / NCell), out l)) continue;
+                int n = l[rnd.Next(l.Count)];
+                int[] opts = At[n];
+                for (int k = 0; k < 4; k++)
+                {
+                    int e = opts[rnd.Next(opts.Length)];
+                    if (!Allowed(car, e)) continue;
+                    edge = e; dir = edges[e].A == n ? 1 : -1; return true;
+                }
+            }
+            return false;
+        }
+
+        // cars keep to streets, people avoid the motorways
+        bool Allowed(bool car, int e) { return car ? edges[e].Cls <= 5 : edges[e].Cls >= 1; }
+
+        Person NewPerson(bool car, bool outOfView)
         {
             Person p = new Person();
-            p.Car = car; p.Sp = car ? 55f + (float)rnd.NextDouble() * 45f : 11f + (float)rnd.NextDouble() * 9f;
-            for (int tries = 0; tries < 12; tries++)
-            {
-                p.E = rnd.Next(edges.Count); Ed ed = edges[p.E];
-                p.Dir = rnd.Next(2) == 0 ? 1 : -1; p.S = (float)rnd.NextDouble() * ed.L; p.Side = rnd.Next(2) == 0 ? 1f : -1f;
-                Place(p);
-                if (!awayFromView || !InView(p.X, p.Y, 60f)) break;
-            }
+            p.Car = car; p.Sp = (car ? 9f + (float)rnd.NextDouble() * 7f : 2.1f + (float)rnd.NextDouble() * 1.4f) * Scale;
+            int e, d;
+            if (!Spot(car, outOfView, out e, out d) && !Spot(car, false, out e, out d)) { e = 0; d = 1; }
+            p.E = e; p.Dir = d; p.S = 0f; p.Side = rnd.Next(2) == 0 ? 1f : -1f;
+            Place(p);
             p.Id = NewId(); p.Name = First[rnd.Next(First.Length)] + " " + Last[rnd.Next(Last.Length)]; p.Age = rnd.Next(18, 83);
             return p;
         }
 
         void Place(Person p)
         {
-            Ed e = edges[p.E]; Nd a = nodes[e.A], b = nodes[e.B];
+            Ed e = edges[p.E];
             float x, y;
-            if (p.Dir > 0) { x = a.X + e.Ux * p.S; y = a.Y + e.Uy * p.S; p.Hx = e.Ux; p.Hy = e.Uy; }
-            else { x = b.X - e.Ux * p.S; y = b.Y - e.Uy * p.S; p.Hx = -e.Ux; p.Hy = -e.Uy; }
-            float half = e.Major ? 5.5f : 3.6f;
+            if (p.Dir > 0) { x = NX[e.A] + e.Ux * p.S; y = NY[e.A] + e.Uy * p.S; p.Hx = e.Ux; p.Hy = e.Uy; }
+            else { x = NX[e.B] - e.Ux * p.S; y = NY[e.B] - e.Uy * p.S; p.Hx = -e.Ux; p.Hy = -e.Uy; }
+            float half = Half(e.Cls);
             if (p.Car) { float k = half * 0.5f; x += -p.Hy * k; y += p.Hx * k; }                 // keeps to the right
-            else { float k = (half + 2.2f) * p.Side; x += -e.Uy * k; y += e.Ux * k; }              // on the pavement
+            else { float k = (half + 1.6f) * p.Side; x += -e.Uy * k; y += e.Ux * k; }              // on the pavement
             p.X = x; p.Y = y;
         }
 
@@ -344,24 +260,23 @@ namespace HackerLock
         {
             p.S += dist;
             int guard = 0;
-            while (guard++ < 4 && p.S >= edges[p.E].L)
+            while (guard++ < 6 && p.S >= edges[p.E].L)
             {
                 Ed ed = edges[p.E];
                 int at = p.Dir > 0 ? ed.B : ed.A;
-                List<int> opt = nodes[at].E;
-                int next = p.E;
-                if (opt.Count > 1)
+                int[] opt = At[at];
+                int next = p.E; float tot = 0f;
+                foreach (int o in opt) if (o != p.E && Allowed(p.Car, o)) tot += p.Car && edges[o].Cls <= 3 ? 3f : 1f;
+                if (tot > 0f)
                 {
-                    float tot = 0f;
-                    foreach (int o in opt) if (o != p.E) tot += p.Car && edges[o].Major ? 3f : 1f;
                     float pick = (float)rnd.NextDouble() * tot;
                     foreach (int o in opt)
                     {
-                        if (o == p.E) continue;
-                        pick -= p.Car && edges[o].Major ? 3f : 1f;
+                        if (o == p.E || !Allowed(p.Car, o)) continue;
+                        pick -= p.Car && edges[o].Cls <= 3 ? 3f : 1f;
                         if (pick <= 0f) { next = o; break; }
                     }
-                    if (next == p.E) foreach (int o in opt) if (o != p.E) next = o;
+                    if (next == p.E) foreach (int o in opt) if (o != p.E && Allowed(p.Car, o)) next = o;
                 }
                 float left = p.S - ed.L;
                 p.E = next; p.Dir = edges[next].A == at ? 1 : -1; p.S = left;
@@ -375,13 +290,25 @@ namespace HackerLock
             return Math.Abs(x - camX) < hw && Math.Abs(y - camY) < hh;
         }
 
-        string Sector(float x, float y) { return ((char)('A' + Math.Max(0, Math.Min(6, (int)(x / 400f))))).ToString() + (1 + Math.Max(0, Math.Min(5, (int)(y / 400f)))); }
+        string Sector(float x, float y) { return ((char)('A' + Math.Max(0, Math.Min(25, (int)(x / Sect))))).ToString() + (1 + Math.Max(0, Math.Min(99, (int)(y / Sect)))); }
+
+        // a place on the map where there are streets (for the camera to go to)
+        void SpotOnMap(out float x, out float y)
+        {
+            x = WW / 2f; y = WH / 2f;
+            for (int i = 0; i < 300; i++)
+            {
+                int n = goodNodes[rnd.Next(goodNodes.Length)];
+                if (Density(NX[n], NY[n]) >= densThresh * 1.3f) { x = NX[n]; y = NY[n]; return; }
+            }
+            int m = goodNodes[rnd.Next(goodNodes.Length)]; x = NX[m]; y = NY[m];
+        }
 
         // ------------------------------------------------------------------ the camera
 
         static double Smoother(double u) { u = Math.Max(0.0, Math.Min(1.0, u)); return u * u * u * (u * (u * 6 - 15) + 10); }
 
-        float MinZoom() { return Math.Max(0.62f, Math.Max(mapW / WW, mapH / WH)); }
+        float MinZoom() { return Math.Max(0.55f, Math.Max(mapW / WW, mapH / WH)); }
 
         void Clamp(ref float x, ref float y, float z)
         {
@@ -403,7 +330,8 @@ namespace HackerLock
             if (rnd.NextDouble() < 0.2 && !lastOverview)
             {
                 lastOverview = true; camNote = "OVERVIEW";
-                MoveTo(WW * (0.25f + 0.5f * (float)rnd.NextDouble()), WH * (0.25f + 0.5f * (float)rnd.NextDouble()), MinZoom() + 0.02f + 0.1f * (float)rnd.NextDouble(), 3.6 + rnd.NextDouble() * 1.4);
+                float ox, oy; SpotOnMap(out ox, out oy);
+                MoveTo(ox, oy, MinZoom() + 0.02f + 0.1f * (float)rnd.NextDouble(), 3.6 + rnd.NextDouble() * 1.4);
                 return;
             }
             float far = lastOverview ? 1.9f : 1f; bool zoomIn = lastOverview;
@@ -416,13 +344,20 @@ namespace HackerLock
                 float tx = camX + (float)Math.Cos(ang) * dist, ty = camY + (float)Math.Sin(ang) * dist;
                 Clamp(ref tx, ref ty, camZ);
                 float moved = Dist(camX, camY, tx, ty);
+                if (Density(tx, ty) < densThresh) continue;
                 if (moved > bestMove) { bestMove = moved; bestK = k; bx = tx; by = ty; }
                 if (moved > dist * 0.75f) break;
+            }
+            if (bestMove < 0f)
+            {
+                // nothing built up that way: go to a street somewhere else
+                SpotOnMap(out bx, out by);
+                bestMove = Dist(camX, camY, bx, by); bestK = (int)(((Math.Atan2(by - camY, bx - camX) / (Math.PI / 4.0)) + 8.5) % 8.0);
             }
             float[] zs = { 0.9f, 1f, 1f, 1.15f, 1.3f };
             float z = zoomIn ? 1.25f + 0.2f * (float)rnd.NextDouble() : zs[rnd.Next(zs.Length)];
             camNote = (zoomIn ? "MOVING IN  " : "SWEEP  ") + Compass[(int)bestK];
-            MoveTo(bx, by, z, 2.6 + bestMove / 150.0);
+            MoveTo(bx, by, z, Math.Min(7.0, 2.6 + bestMove / 150.0));
         }
 
         Person PickSubject()
@@ -500,7 +435,7 @@ namespace HackerLock
         public void Step(double dt)
         {
             t += dt;
-            if (edges == null || edges.Count == 0 || mapW == 0) return;
+            if (edges == null || edges.Length == 0 || mapW == 0 || people.Count == 0) return;
             foreach (Person p in people) Walk(p, p.Sp * (float)dt);
             StepCamera(dt);
             Director();
@@ -513,11 +448,14 @@ namespace HackerLock
                 if (open.Count > 0) { double r = rnd.NextDouble(); Classify(open[rnd.Next(open.Count)], r < 0.9 ? 0 : r < 0.98 ? 1 : 2); }
             }
             classified += (long)(dt * (2200 + rnd.Next(2400)));
-            // people who have been sorted are replaced after a while, out of sight
-            if (rnd.NextDouble() < dt * 3.0)
+            // the people live around the camera: those left far behind (and those that have been sorted) are replaced out of sight, near it
+            for (int k = 0; k < 12; k++)
             {
                 int i = rnd.Next(people.Count);
-                if (people[i].Cls >= 0 && people[i] != sel && !InView(people[i].X, people[i].Y, 80f)) people[i] = NewPerson(people[i].Car, true);
+                Person q = people[i];
+                if (q == sel || InView(q.X, q.Y, 60f)) continue;
+                bool far = Dist(q.X, q.Y, camX, camY) > 1700f;
+                if (far || (q.Cls >= 0 && rnd.NextDouble() < dt * 2.0)) people[i] = NewPerson(q.Car, true);
             }
         }
 
@@ -550,16 +488,20 @@ namespace HackerLock
             int headH = small.Height + 10;
             int mw = (int)(w * 0.62f), mh = h - headH;
             if (mapW != mw || mapH != mh) Build(mw, mh);
-            if (edges == null || edges.Count == 0) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.FromArgb(7, 11, 15));
             StringFormat sf = StringFormat.GenericTypographic;
             // header
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 160))) g.DrawString("THE MACHINE  //  ANALYSIS", small, b, 6, 4, sf);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 160))) g.DrawString("THE MACHINE  //  ANALYSIS" + (city != null ? "  //  " + city.Name.ToUpperInvariant() : ""), small, b, 6, 4, sf);
             string cam = "CAM 0412  " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             SizeF cs = g.MeasureString(cam, small, 10000, sf);
             using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 172, 192))) g.DrawString(cam, small, b, w - cs.Width - 8, 4, sf);
             using (Pen p = new Pen(Color.FromArgb(60, 90, 120, 110), 1f)) g.DrawLine(p, 0, headH - 2, w, headH - 2);
+            if (edges == null || edges.Length == 0 || city == null)
+            {
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 172, 192))) g.DrawString("NO MAP DATA", small, b, 12, headH + 12, sf);
+                return;
+            }
 
             // the city, seen through the camera
             GraphicsState st = g.Save();
@@ -571,53 +513,17 @@ namespace HackerLock
             g.Clear(Color.FromArgb(13, 19, 25));
             GraphicsState wst = g.Save();
             g.TranslateTransform(mw / 2f, mh / 2f); g.ScaleTransform(z, z); g.TranslateTransform(-camX, -camY);
-            // the sector grid
-            using (Pen gp = new Pen(Color.FromArgb(34, 90, 120, 140), 1f / z))
-            {
-                gp.DashStyle = DashStyle.Dash;
-                for (float gxx = (float)Math.Ceiling(vx0 / 400f) * 400f; gxx <= vx1; gxx += 400f) g.DrawLine(gp, gxx, vy0, gxx, vy1);
-                for (float gyy = (float)Math.Ceiling(vy0 / 400f) * 400f; gyy <= vy1; gyy += 400f) g.DrawLine(gp, vx0, gyy, vx1, gyy);
-            }
-            // water and parks
-            using (Pen wp = new Pen(Color.FromArgb(10, 33, 52), riverW))
-            {
-                wp.StartCap = LineCap.Round; wp.EndCap = LineCap.Round; wp.LineJoin = LineJoin.Round;
-                g.DrawCurve(wp, river, 0.5f);
-            }
-            using (SolidBrush pb = new SolidBrush(Color.FromArgb(14, 36, 30)))
-            using (Pen pp = new Pen(Color.FromArgb(40, 70, 52), 1f / z))
-                foreach (Pk pk in parks)
-                {
-                    if (pk.Cx + pk.R < vx0 || pk.Cx - pk.R > vx1 || pk.Cy + pk.R < vy0 || pk.Cy - pk.R > vy1) continue;
-                    g.FillClosedCurve(pb, pk.P, FillMode.Winding, 0.4f); g.DrawClosedCurve(pp, pk.P, 0.4f, FillMode.Winding);
-                }
-            // buildings
-            foreach (Bd b in blds)
-            {
-                if (b.Cx + b.R < vx0 || b.Cx - b.R > vx1 || b.Cy + b.R < vy0 || b.Cy - b.R > vy1) continue;
-                g.FillPolygon(shades[b.Shade], b.P);
-            }
-            // streets: dark edges first, then the surface, main roads on top
-            List<Ed> seen = new List<Ed>();
-            foreach (Ed e in edges) if (!(e.X1 + 8 < vx0 || e.X0 - 8 > vx1 || e.Y1 + 8 < vy0 || e.Y0 - 8 > vy1)) seen.Add(e);
-            using (Pen c1 = new Pen(Color.FromArgb(9, 14, 19), 8.2f)) using (Pen c2 = new Pen(Color.FromArgb(9, 14, 19), 12.2f))
-            using (Pen f1 = new Pen(Color.FromArgb(33, 44, 55), 6f)) using (Pen f2 = new Pen(Color.FromArgb(58, 76, 94), 9.6f))
-            {
-                Pen[] all = { c1, c2, f1, f2 };
-                foreach (Pen p in all) { p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; }
-                foreach (Ed e in seen) g.DrawLine(e.Major ? c2 : c1, nodes[e.A].X, nodes[e.A].Y, nodes[e.B].X, nodes[e.B].Y);
-                foreach (Ed e in seen) if (!e.Major) g.DrawLine(f1, nodes[e.A].X, nodes[e.A].Y, nodes[e.B].X, nodes[e.B].Y);
-                foreach (Ed e in seen) if (e.Major) g.DrawLine(f2, nodes[e.A].X, nodes[e.A].Y, nodes[e.B].X, nodes[e.B].Y);
-            }
+            DrawCity(g, vx0, vy0, vx1, vy1, z);
             g.Restore(wst);
+            DrawNames(g, mw, mh, z, sf);
 
             // sector names
             using (SolidBrush b = new SolidBrush(Color.FromArgb(90, 130, 160, 180)))
-                for (int i = 0; i < 7; i++)
-                    for (int j = 0; j < 6; j++)
+                for (int i = Math.Max(0, (int)(vx0 / Sect)); i <= (int)(vx1 / Sect); i++)
+                    for (int j = Math.Max(0, (int)(vy0 / Sect)); j <= (int)(vy1 / Sect); j++)
                     {
-                        float sx = (i * 400f - camX) * z + mw / 2f + 4f, sy = (j * 400f - camY) * z + mh / 2f + 3f;
-                        if (sx > -30 && sy > -20 && sx < mw - 20 && sy < mh - 14) g.DrawString(((char)('A' + i)).ToString() + (j + 1), small, b, sx, sy, sf);
+                        float sx = (i * Sect - camX) * z + mw / 2f + 4f, sy = (j * Sect - camY) * z + mh / 2f + 3f;
+                        if (sx > -30 && sy > -20 && sx < mw - 20 && sy < mh - 14) g.DrawString(((char)('A' + Math.Min(25, i))).ToString() + (j + 1), small, b, sx, sy, sf);
                     }
             // a slow scan line
             float sly = (float)((t * 70.0) % (mh + 120)) - 60f;
@@ -732,5 +638,105 @@ namespace HackerLock
                 y += small.Height + 1;
             }
         }
+
+        // the layers: water, parks, buildings, streets
+        void DrawCity(Graphics g, float vx0, float vy0, float vx1, float vy1, float z)
+        {
+            float pad = 6f;
+            using (Pen gp = new Pen(Color.FromArgb(30, 90, 120, 140), 1f / z))
+            {
+                gp.DashStyle = DashStyle.Dash;
+                for (float x = (float)Math.Ceiling(vx0 / Sect) * Sect; x <= vx1; x += Sect) g.DrawLine(gp, x, vy0, x, vy1);
+                for (float y = (float)Math.Ceiling(vy0 / Sect) * Sect; y <= vy1; y += Sect) g.DrawLine(gp, vx0, y, vx1, y);
+            }
+            // water and parks
+            city.WaterGrid.Query(vx0 - pad, vy0 - pad, vx1 + pad, vy1 + pad, qa);
+            using (SolidBrush wb = new SolidBrush(Color.FromArgb(10, 33, 52)))
+            using (Pen wp = new Pen(Color.FromArgb(10, 33, 52), 8f * Scale))
+            {
+                wp.LineJoin = LineJoin.Round; wp.StartCap = LineCap.Round; wp.EndCap = LineCap.Round;
+                foreach (int i in qa)
+                {
+                    Poly p = city.Water[i];
+                    if (p.Kind == 1 || p.P.Length < 3) { if (p.P.Length >= 2) g.DrawLines(wp, p.P); }
+                    else g.FillPolygon(wb, p.P);
+                }
+            }
+            city.GreenGrid.Query(vx0 - pad, vy0 - pad, vx1 + pad, vy1 + pad, qa);
+            using (SolidBrush gb = new SolidBrush(Color.FromArgb(14, 36, 30)))
+                foreach (int i in qa) { Poly p = city.Green[i]; if (p.P.Length >= 3) g.FillPolygon(gb, p.P); }
+            // buildings (the small ones are left out when far away)
+            city.BuildingGrid.Query(vx0 - pad, vy0 - pad, vx1 + pad, vy1 + pad, qa);
+            Color[] bc = { Color.FromArgb(30, 38, 48), Color.FromArgb(38, 48, 62), Color.FromArgb(32, 37, 44), Color.FromArgb(24, 30, 38) };
+            SolidBrush[] bb = new SolidBrush[4];
+            for (int i = 0; i < 4; i++) bb[i] = new SolidBrush(bc[i]);
+            float minSize = z < 0.9f ? 10f / z : z < 1.3f ? 4f : 0f;
+            SmoothingMode sm = g.SmoothingMode;
+            if (z < 1.1f) g.SmoothingMode = SmoothingMode.HighSpeed;
+            foreach (int i in qa)
+            {
+                Poly p = city.Buildings[i];
+                if (p.P.Length < 3) continue;
+                if (p.MaxX - p.MinX < minSize && p.MaxY - p.MinY < minSize) continue;
+                if (z < 0.9f && p.Kind == 3) continue;
+                g.FillPolygon(bb[Math.Max(0, Math.Min(3, p.Kind))], p.P);
+            }
+            g.SmoothingMode = sm;
+            foreach (SolidBrush b in bb) b.Dispose();
+            // streets: dark edges first, then the surface, the big roads on top
+            city.RoadGrid.Query(vx0 - pad, vy0 - pad, vx1 + pad, vy1 + pad, qb);
+            List<int>[] byCls = new List<int>[7];
+            for (int i = 0; i < 7; i++) byCls[i] = new List<int>();
+            foreach (int i in qb) { Poly p = city.Roads[i]; if (p.Kind <= 6 && p.P.Length >= 2) byCls[p.Kind].Add(i); }
+            Color[] fc = { Color.FromArgb(78, 96, 116), Color.FromArgb(66, 84, 102), Color.FromArgb(56, 72, 88), Color.FromArgb(46, 60, 74), Color.FromArgb(37, 49, 61), Color.FromArgb(30, 40, 51), Color.FromArgb(34, 46, 52) };
+            int lowest = z < 0.8f ? 4 : z < 1.1f ? 5 : 6;
+            for (int pass = 0; pass < 2; pass++)
+                for (int cls = lowest; cls >= 0; cls--)
+                {
+                    if (byCls[cls].Count == 0) continue;
+                    if (cls == 6 && pass == 0) continue;
+                    float wd = cls == 6 ? 1.2f / z + 0.6f : RoadM[cls] * Scale;
+                    using (Pen pen = new Pen(pass == 0 ? Color.FromArgb(8, 13, 18) : fc[cls], pass == 0 ? wd + 2.4f / z : wd))
+                    {
+                        pen.LineJoin = LineJoin.Round; pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round;
+                        foreach (int i in byCls[cls]) g.DrawLines(pen, city.Roads[i].P);
+                    }
+                }
+        }
+
+        // the names of the bigger streets, along them, when the camera is close enough to read them
+        void DrawNames(Graphics g, int mw, int mh, float z, StringFormat sf)
+        {
+            if (z < 1.25f) return;
+            HashSet<string> done = new HashSet<string>();
+            int shown = 0;
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 150, 172, 192)))
+                foreach (int i in qb)
+                {
+                    if (shown >= 9) break;
+                    Poly p = city.Roads[i];
+                    if (p.Kind > 4 || p.Name.Length == 0 || done.Contains(p.Name)) continue;
+                    SizeF ts = g.MeasureString(p.Name, small, 10000, sf);
+                    if (p.Len * z < ts.Width + 24f) continue;
+                    // the middle of the street
+                    float acc = 0f, half = p.Len / 2f, mx = p.P[0].X, my = p.P[0].Y, ang = 0f; bool ok = false;
+                    for (int k = 1; k < p.P.Length; k++)
+                    {
+                        float dx = p.P[k].X - p.P[k - 1].X, dy = p.P[k].Y - p.P[k - 1].Y, l = (float)Math.Sqrt(dx * dx + dy * dy);
+                        if (acc + l >= half && l > 0.01f) { float u = (half - acc) / l; mx = p.P[k - 1].X + dx * u; my = p.P[k - 1].Y + dy * u; ang = (float)(Math.Atan2(dy, dx) * 180.0 / Math.PI); ok = true; break; }
+                        acc += l;
+                    }
+                    if (!ok) continue;
+                    float sx = (mx - camX) * z + mw / 2f, sy = (my - camY) * z + mh / 2f;
+                    if (sx < 20 || sy < 10 || sx > mw - 20 || sy > mh - 10) continue;
+                    if (ang > 90f) ang -= 180f; else if (ang < -90f) ang += 180f;
+                    GraphicsState gs = g.Save();
+                    g.TranslateTransform(sx, sy); g.RotateTransform(ang);
+                    g.DrawString(p.Name, small, b, -ts.Width / 2f, -ts.Height / 2f, sf);
+                    g.Restore(gs);
+                    done.Add(p.Name); shown++;
+                }
+        }
+
     }
 }

@@ -1,0 +1,7 @@
+name=London
+lat0=51.507400
+lon0=-0.127800
+halfw=4200
+halfh=2625
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-21
