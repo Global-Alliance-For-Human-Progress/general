@@ -21,15 +21,15 @@ in the world.
   withdraw. A card by each threat shows its type, place, confidence, stage and progress, the side list
   shows each number's status, and the feed narrates every step ("ASSET 9608 DISPATCHED TO 6792 NEAR
   ANNECY. ETA 04:24").
-- **A live intelligence map.** The view is a surveillance satellite, not a fixed map. When the Machine
-  flags a threat the camera pulls out to a regional overview (borders, motorways, big cities and
-  airports across several countries), then dives in on the threat down to about 5x, with the map
-  repainted at each scale on the way so it stays sharp (roads, rivers, rail, towns and their names, a
-  finer grid). It pulls back out to watch the assets cross the network, dives in again as they arrive for
-  the net closing in, then out. Between threats it does the same dive on a number, tracks it with a box
-  and runs a short file on it (facial match counting up, place, associates, pattern). While it moves:
-  viewfinder corners, cross hairs with a ruler, a scan line, zoom streaks, a zoom ladder, and a readout
-  of the latitude and longitude it is looking at and the ground metres per pixel.
+- **A still overview, then a satellite zoom.** The map sits still while the Machine watches: a few
+  signals run along the network and numbers come and go. When a threat comes up, the camera zooms in on
+  it like a satellite, so you only see that part of the map (repainted sharp at the closer scale, with
+  viewfinder corners and a readout of the latitude, longitude and ground metres per pixel). Assets from
+  the area are dispatched to it live and you watch them arrive, the net closes, the threat is
+  neutralised, and the camera pulls back out to the overview. Then it is quiet again for a few seconds
+  until the next one.
+- **Calm on purpose.** No rain behind the map, no random glitches or alerts, the feed scrolls slowly,
+  and the "session locked" message stays in the top left corner with the feed in the bottom left.
 - **Status corner.** The place, subjects analyzed, threats active, assets deployed, numbers received
   and threats resolved.
 - **The rest.** The feed carries the Machine's analysis lines with quotes from the show's opening

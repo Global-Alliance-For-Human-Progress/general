@@ -10,6 +10,7 @@ namespace Lock
     partial class Theme
     {
         public bool Ev;
+        public bool Calm;   // a quiet, focused screen: no rain behind the map, a fixed lock message, no random glitches or alerts
         public string Name;
         public Color Accent, Accent2, Accent3;
         public Color[] ClassColors = new Color[4];   // white/yellow/red/blue, or green/yellow/red/blue

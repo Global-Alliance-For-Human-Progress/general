@@ -100,6 +100,7 @@ namespace Lock
         {
             Theme t = new Theme();
             t.Ev = false;
+            t.Calm = true;
             t.Name = "Hacker Lock";
             t.Accent = Yellow; t.Accent2 = Pale; t.Accent3 = Blue;
             t.ClassColors = new[] { Pale, Yellow, Red, Blue };
