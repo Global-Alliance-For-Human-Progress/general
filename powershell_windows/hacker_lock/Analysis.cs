@@ -38,13 +38,13 @@ namespace HackerLock
             public float Fv = 1f;                      // how fast a car is moving off at the moment (0 to 1), so a queue pulls away gradually once the way is clear
         }
 
-        class Ed { public int A, B; public float L, Ux, Uy; public byte Cls; }
+        class Ed { public int A, B; public float L, Ux, Uy; public byte Cls; public sbyte OneWay; }      // OneWay: 0 both ways, 1 cars only A to B, -1 cars only B to A (a roundabout)
 
         static readonly string[] First = { "MARCUS", "ELENA", "DOMINIC", "SOFIA", "KENJI", "AMARA", "LUCAS", "NADIA", "VIKTOR", "IRENE", "TOMAS", "LEILA", "RAFAEL", "MEI", "JONAS", "AIDA", "PETER", "YUKI", "OMAR", "HANNA", "CARLOS", "PRIYA", "DANIEL", "ANNA", "KOFI", "SARAH", "LUKAS", "ZOE", "HASSAN", "INGRID", "ARJUN", "CLAIRE", "MATEO", "FATIMA", "NOAH", "ELISE" };
         static readonly string[] Last = { "VARGA", "OKAFOR", "MORENO", "HALLORAN", "TANAKA", "BRANDT", "SOUZA", "KOVAC", "ADEYEMI", "LINDQVIST", "REYES", "ARDEN", "FISCHER", "NOVAK", "CHEN", "ROSSI", "DUBOIS", "KHAN", "MULLER", "PATEL", "GARCIA", "SMITH", "NASSER", "ANDERSSON", "KIM", "WEBER", "COSTA", "MEYER", "BIANCHI", "OTIENO", "SHARMA", "LOPEZ" };
-        static readonly string[] Flags = { "LINKED TO 2 OPEN CASES", "ON A WATCH LIST", "TRAVEL PATTERN CHANGED", "MEETING A KNOWN THREAT", "CARRYING A WEAPON", "OUTSTANDING WARRANT", "BURNER PHONE SEEN" };
-        static readonly string[] ClsName = { "IRRELEVANT", "RELEVANT", "THREAT", "UNRESOLVED" };
-        static readonly string[] Rows = { "FACE MATCH", "GAIT", "DEVICE", "SOCIAL GRAPH", "HISTORY" };
+        static readonly string[] Flags = { "LINKED TO 2 OPEN CASES", "KNOWN TO POLICE", "MATCHES SUSPECT DESCRIPTION", "ASSOCIATE OF KNOWN OFFENDER", "REPORTED ARMED", "OUTSTANDING WARRANT", "BREACH OF BAIL CONDITIONS" };
+        static readonly string[] ClsName = { "NO RECORD", "OF INTEREST", "WANTED", "UNIDENTIFIED" };
+        static readonly string[] Rows = { "FACE MATCH", "GAIT", "PHONE", "ASSOCIATES", "PRIOR RECORD" };
         static readonly string[] Compass = { "E", "SE", "S", "SW", "W", "NW", "N", "NE" };
 
         const float Scale = RealCity.Scale;
@@ -72,7 +72,7 @@ namespace HackerLock
         enum Mode { Search, Settle, Acquire, Analyse }
 
         // how the machine goes about it: a plain scan, a hunt for one named target, and the things that go wrong (lost, unresolved, not found)
-        static readonly string[] FailMsgs = { "FACE NOT RESOLVED", "SUBJECT LOST", "LOW CONFIDENCE", "OCCLUDED", "NO DATABASE MATCH", "SIGNAL DEGRADED" };
+        static readonly string[] FailMsgs = { "FACE NOT RESOLVED", "SUBJECT LOST", "LOW CONFIDENCE", "OCCLUDED", "NO RECORD FOUND", "FEED DEGRADED" };
         static readonly string[] Jobs = { "NURSE", "COURIER", "ACCOUNTANT", "CHEF", "DRIVER", "STUDENT", "LAWYER", "ENGINEER", "UNEMPLOYED", "SECURITY GUARD", "TEACHER", "BANKER", "PILOT", "DEALER" };
         const float MapShare = 0.66f;        // the share of the pane that is the street map, the rest is the side panel
         static readonly Color Orange = Color.FromArgb(255, 255, 140, 50);
@@ -81,7 +81,7 @@ namespace HackerLock
         class Unit : Person { public int Kind; public List<int> Path = new List<int>(); public int Idx; public bool Direct, OnScene, Leaving, OffRoad, Away; public int Replans; public float StopR, V, Best = 1e9f; public double LeaveT; }
         class Incident { public Person T; public List<Unit> U = new List<Unit>(); public double T0, StateT, Hold; public int State; }      // State: 0 en route, 1 on scene (containing), 2 neutralized
         static readonly string[] UnitKind = { "PATROL", "TACTICAL", "DRONE", "AIR" };
-        static readonly float[] UnitSpeed = { 14f, 13f, 15f, 30f };                    // metres per second
+        static readonly float[] UnitSpeed = { 11f, 10f, 13f, 24f };                    // metres per second (a patrol car in a city: about 40 km/h)
         readonly List<Incident> incidents = new List<Incident>();
         int neutralized = 36;
 
@@ -184,7 +184,7 @@ namespace HackerLock
             foreach (Poly p in city.Roads)
             {
                 if (p.Kind > 6) continue;
-                int prev = -1;
+                int prev = -1, firstEdge = list.Count;
                 for (int i = 0; i < p.P.Length; i++)
                 {
                     long key = ((long)Math.Round(p.P[i].X) << 32) ^ (uint)(int)Math.Round(p.P[i].Y);
@@ -196,6 +196,14 @@ namespace HackerLock
                         if (len > 0.4f) list.Add(new Ed { A = prev, B = id, L = len, Ux = dx / len, Uy = dy / len, Cls = (byte)p.Kind });
                     }
                     prev = id;
+                }
+                // a small closed loop of street that is round is a roundabout: cars go round it one way only, the way traffic goes (anticlockwise, they keep to the right)
+                if (p.Kind <= 5 && p.P.Length >= 5 && list.Count > firstEdge && IsRoundabout(p))
+                {
+                    double sa = 0.0;
+                    for (int i = 0; i + 1 < p.P.Length; i++) sa += (double)p.P[i].X * p.P[i + 1].Y - (double)p.P[i + 1].X * p.P[i].Y;
+                    sbyte ow = (sbyte)(sa < 0.0 ? 1 : -1);
+                    for (int i = firstEdge; i < list.Count; i++) list[i].OneWay = ow;
                 }
             }
             NX = nx.ToArray(); NY = ny.ToArray(); edges = list.ToArray();
@@ -238,6 +246,19 @@ namespace HackerLock
             ds.Sort();
             densThresh = ds.Count > 0 ? ds[(int)(ds.Count * 0.35)] * 0.6f : 0f;
         }
+
+        static bool IsRoundabout(Poly p)
+        {
+            PointF a = p.P[0], b = p.P[p.P.Length - 1];
+            if (Math.Abs(a.X - b.X) > 0.6f || Math.Abs(a.Y - b.Y) > 0.6f || p.Len < 35f || p.Len > 450f) return false;
+            double area = 0.0;
+            for (int i = 0; i + 1 < p.P.Length; i++) area += (double)p.P[i].X * p.P[i + 1].Y - (double)p.P[i + 1].X * p.P[i].Y;
+            return Math.Abs(area) / 2.0 / ((double)p.Len * p.Len) > 0.06;         // a circle is 0.08
+        }
+
+        // cars may only go the way round a roundabout; everything else goes both ways
+        bool CanGo(bool car, int e, int dir) { return !car || edges[e].OneWay == 0 || edges[e].OneWay == dir; }
+        int FixDir(bool car, int e, int dir) { return car && edges[e].OneWay != 0 ? edges[e].OneWay : dir; }
 
         float densThresh;
 
@@ -297,7 +318,7 @@ namespace HackerLock
                 foreach (int e in At[n])
                 {
                     Ed ed = edges[e]; int m = ed.A == n ? ed.B : ed.A;
-                    if (done.Contains(m) || !Allowed(true, e)) continue;                  // never a footpath or anything else a car may not use
+                    if (done.Contains(m) || !Allowed(true, e) || !CanGo(true, e, ed.A == n ? 1 : -1)) continue;                  // never a footpath or anything else a car may not use, nor the wrong way round a roundabout
                     float ng = g[n] + ed.L / SpeedOn(ed.Cls), og;
                     if (g.TryGetValue(m, out og) && og <= ng) continue;
                     g[m] = ng; pe[m] = e; open.Add(RKey(ng + Dist(NX[m], NY[m], NX[to], NY[to]) / SpeedF[0], m));
@@ -324,7 +345,7 @@ namespace HackerLock
                 {
                     int e = opts[rnd.Next(opts.Length)];
                     if (!Allowed(car, e)) continue;
-                    edge = e; dir = edges[e].A == n ? 1 : -1; return true;
+                    edge = e; dir = FixDir(car, e, edges[e].A == n ? 1 : -1); return true;
                 }
             }
             return false;
@@ -478,7 +499,7 @@ namespace HackerLock
         {
             if (t < u.LeaveT) return false;
             bool ground = u.Kind < 2 && !u.OffRoad;
-            float vt = ground ? 11f * Scale : u.Sp * 0.8f;
+            float vt = ground ? 8f * Scale : u.Sp * 0.8f;
             u.V += (vt - u.V) * (1f - (float)Math.Exp(-dt * 0.8));
             float m = u.V * (float)dt;
             if (ground)
@@ -508,7 +529,7 @@ namespace HackerLock
         void ToTraffic(Unit u)
         {
             Person p = new Person();
-            p.Car = true; p.E = u.E; p.Dir = u.Dir; p.S = u.S; p.Side = 1f; p.Sp = (9f + (float)rnd.NextDouble() * 7f) * Scale;
+            p.Car = true; p.E = u.E; p.Dir = u.Dir; p.S = u.S; p.Side = 1f; p.Sp = (5.5f + (float)rnd.NextDouble() * 4.5f) * Scale;
             p.X = u.X; p.Y = u.Y; p.Hx = u.Hx; p.Hy = u.Hy;
             p.Id = NewId(); p.Name = First[rnd.Next(First.Length)] + " " + Last[rnd.Next(Last.Length)]; p.Age = rnd.Next(18, 83);
             for (int tries = 0; tries < 40; tries++)
@@ -528,7 +549,7 @@ namespace HackerLock
                 if (inc.State == 0)
                 {
                     bool any = false; foreach (Unit u in inc.U) if (u.OnScene) any = true;
-                    if (any) { inc.State = 1; inc.StateT = t; inc.T.Sp = 0f; AddLog(inc.T.Id + "  CONTAINED", 1); }
+                    if (any) { inc.State = 1; inc.StateT = t; inc.T.Sp = 0f; AddLog(inc.T.Id + "  SCENE SECURED", 1); }
                 }
                 else if (inc.State == 1)
                 {
@@ -536,7 +557,7 @@ namespace HackerLock
                     if ((all && t - inc.StateT > inc.Hold) || t - inc.StateT > 20.0)
                     {
                         inc.State = 2; inc.StateT = t; inc.T.Neut = true; neutralized++;
-                        AddLog(inc.T.Id + "  NEUTRALIZED", 4);
+                        AddLog(inc.T.Id + "  IN CUSTODY", 4);
                     }
                 }
                 else if (inc.State == 2)
@@ -576,7 +597,7 @@ namespace HackerLock
                 {
                     int e = opts[rnd.Next(opts.Length)];
                     if (!Allowed(car, e)) continue;
-                    edge = e; dir = edges[e].A == n ? 1 : -1; return true;
+                    edge = e; dir = FixDir(car, e, edges[e].A == n ? 1 : -1); return true;
                 }
             }
             return false;
@@ -594,7 +615,7 @@ namespace HackerLock
         Person NewPerson(bool car, bool outOfView)
         {
             Person p = new Person();
-            p.Car = car; p.Sp = (car ? 9f + (float)rnd.NextDouble() * 7f : 2.1f + (float)rnd.NextDouble() * 1.4f) * Scale;
+            p.Car = car; p.Sp = (car ? 5.5f + (float)rnd.NextDouble() * 4.5f : 2.1f + (float)rnd.NextDouble() * 1.4f) * Scale;
             int e, d;
             if (!Spot(car, outOfView, out e, out d) && !Spot(car, false, out e, out d)) { e = 0; d = 1; }
             p.E = e; p.Dir = d; p.S = (float)rnd.NextDouble() * edges[e].L * 0.98f; p.Side = rnd.Next(2) == 0 ? 1f : -1f;
@@ -620,14 +641,14 @@ namespace HackerLock
         {
             int[] opt = At[at];
             float tot = 0f;
-            foreach (int o in opt) if (o != cur && Allowed(p.Car, o)) tot += p.Car && edges[o].Cls <= 3 ? 3f : 1f;
+            foreach (int o in opt) if (o != cur && Allowed(p.Car, o) && CanGo(p.Car, o, edges[o].A == at ? 1 : -1)) tot += p.Car && edges[o].Cls <= 3 ? 3f : 1f;
             if (tot <= 0f) return cur;
             if (p.Seed == 0) p.Seed = (p.Id ?? p.Name ?? "x").GetHashCode() | 1;
             float pick = (float)new Random(p.Seed ^ (at * 7919) ^ (cur * 104729)).NextDouble() * tot;
             int next = cur;
             foreach (int o in opt)
             {
-                if (o == cur || !Allowed(p.Car, o)) continue;
+                if (o == cur || !Allowed(p.Car, o) || !CanGo(p.Car, o, edges[o].A == at ? 1 : -1)) continue;
                 next = o; pick -= p.Car && edges[o].Cls <= 3 ? 3f : 1f;
                 if (pick <= 0f) break;
             }
@@ -680,6 +701,7 @@ namespace HackerLock
             float f = 1f, pull = 0f;
             if (p.Car)
             {
+                f = Math.Min(1f, SpeedOn(edges[p.E].Cls) * 1.15f) * (edges[p.E].OneWay != 0 ? 0.6f : 1f);        // keeps to the speed of the street, and goes slowly round a roundabout
                 if (obsX.Count > 0 || sirX.Count > 0 || zoX.Count > 0)
                 {
                     float half = Half(edges[p.E].Cls), band = half * 0.6f + 1.5f;
@@ -922,7 +944,7 @@ namespace HackerLock
         {
             hunting = true; huntId = NewId(); huntFound = rnd.NextDouble() < 0.4; huntT0 = t; huntBanner = "";
             float hx, hy; SpotOnMap(out hx, out hy); huntSector = Sector(hx, hy);
-            sweeps = 2 + rnd.Next(3); camNote = "HUNTING"; lastOverview = false;
+            sweeps = 2 + rnd.Next(3); camNote = "BOLO SEARCH"; lastOverview = false;
             StartSweep();
         }
 
@@ -947,12 +969,12 @@ namespace HackerLock
 
         void LockOn(Person s)
         {
-            sel = s; mode = Mode.Acquire; camNote = "LOCKING ON"; acqT0 = t; progSeed = rnd.Next();
+            sel = s; mode = Mode.Acquire; camNote = "IDENTIFYING"; acqT0 = t; progSeed = rnd.Next();
             double r = rnd.NextDouble();
             if (hunting && huntFound)
             {
                 huntLock = true; selCls = rnd.NextDouble() < 0.55 ? 2 : 1; huntPct = rnd.Next(88, 100);
-                camNote = "TARGET MATCHED"; huntBanner = "TARGET MATCHED  " + huntId + "  " + huntPct + "%"; bannerUntil = t + 7.0;
+                camNote = "SUBJECT LOCATED"; huntBanner = "SUBJECT LOCATED  " + huntId + "  " + huntPct + "%"; bannerUntil = t + 7.0;
             }
             else { huntLock = false; selCls = r < 0.86 ? 0 : r < 0.96 ? 1 : 2; }
             hunting = false;
@@ -968,7 +990,7 @@ namespace HackerLock
             style = rnd.Next(4); attempt = 0; failed = false; lost = false; failAt = -1;
             holdDur = 1.4 + rnd.NextDouble() * 2.2;
             for (int i = 0; i < jit.Length; i++) jit[i] = (float)(rnd.NextDouble() * 2.0 - 1.0);
-            string[] pool = { "OCCUPATION  " + Jobs[rnd.Next(Jobs.Length)], "ASSOCIATES  " + rnd.Next(1, 15), "LAST SEEN  " + DateTime.Now.AddMinutes(-rnd.Next(2, 600)).ToString("HH:mm", CultureInfo.InvariantCulture) + "  " + Sector(sel.X - rnd.Next(-900, 900), sel.Y - rnd.Next(-900, 900)), "DEVICE  " + rnd.Next(0x1000, 0xFFFF).ToString("X4") + "-" + rnd.Next(0x1000, 0xFFFF).ToString("X4"), "FLAGGED  " + rnd.Next(0, 9) + " TIMES" };
+            string[] pool = { "OCCUPATION  " + Jobs[rnd.Next(Jobs.Length)], "ASSOCIATES  " + rnd.Next(1, 15), "LAST SEEN  " + DateTime.Now.AddMinutes(-rnd.Next(2, 600)).ToString("HH:mm", CultureInfo.InvariantCulture) + "  " + Sector(sel.X - rnd.Next(-900, 900), sel.Y - rnd.Next(-900, 900)), "PHONE  " + rnd.Next(0x1000, 0xFFFF).ToString("X4") + "-" + rnd.Next(0x1000, 0xFFFF).ToString("X4"), "PRIOR STOPS  " + rnd.Next(0, 9) };
             for (int i = 0; i < 3; i++) { int j = i + rnd.Next(pool.Length - i); string tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp; callouts[i] = pool[i]; }
             trail.Clear();
             for (int i = 24; i >= 1; i--) trail.Add(new PointF(sel.X - sel.Hx * i * 0.9f, sel.Y - sel.Hy * i * 0.9f));
@@ -985,7 +1007,7 @@ namespace HackerLock
             pendingThreat = null;
             sel = p; selCls = 2; hunting = false; huntLock = false; huntBanner = ""; cands.Clear();
             BuildFile();
-            mode = Mode.Acquire; camNote = "THREAT FOUND"; acqT0 = t; progSeed = rnd.Next();
+            mode = Mode.Acquire; camNote = "WARRANT HIT"; acqT0 = t; progSeed = rnd.Next();
             MoveTo(sel.X, sel.Y, 1.3f + 0.6f * (float)rnd.NextDouble(), 1.4 + rnd.NextDouble() * 1.2);
         }
 
@@ -1000,9 +1022,9 @@ namespace HackerLock
                         else if (hunting && !huntFound)
                         {
                             // the search ends with nothing
-                            hunting = false; huntBanner = "TARGET NOT FOUND  " + huntId; bannerUntil = t + 3.4;
+                            hunting = false; huntBanner = "SUBJECT NOT LOCATED  " + huntId; bannerUntil = t + 3.4;
                             AddLog(huntId + "  NOT FOUND", 3);
-                            mode = Mode.Settle; settleUntil = t + 2.6; camNote = "NOT FOUND";
+                            mode = Mode.Settle; settleUntil = t + 2.6; camNote = "NOT LOCATED";
                         }
                         else { mode = Mode.Settle; settleUntil = t + 0.5 + rnd.NextDouble() * 1.1; camNote = hunting ? "CANDIDATE" : "SCANNING"; }
                     }
@@ -1126,7 +1148,7 @@ namespace HackerLock
             g.Clear(Color.FromArgb(7, 11, 15));
             StringFormat sf = StringFormat.GenericTypographic;
             // header
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 160))) g.DrawString("THE MACHINE  //  ANALYSIS" + (city != null ? "  //  " + city.Name.ToUpperInvariant() : ""), small, b, 6, 4, sf);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 160))) g.DrawString("REAL TIME CRIME CENTER  //  LIVE CAMERAS" + (city != null ? "  //  " + city.Name.ToUpperInvariant() : ""), small, b, 6, 4, sf);
             string cam = "CAM 0412  " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             SizeF cs = g.MeasureString(cam, small, 10000, sf);
             using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 172, 192))) g.DrawString(cam, small, b, w - cs.Width - 8, 4, sf);
@@ -1187,7 +1209,7 @@ namespace HackerLock
                     int cls = p.Cls;
                     Brackets(g, bp[p.Neut ? 5 : cls + 1], sx, sy, bh);
                     if (cls >= 1 && p != sel && (t - p.ClsT < 7.0 || (cls == 2 && (p.Neut || IncidentOf(p) != null))))
-                        using (SolidBrush b = new SolidBrush(ColorOf(p.Neut ? 4 : cls, 220))) g.DrawString(p.Id + "  " + (p.Neut ? "NEUTRALIZED" : ClsName[cls]), small, b, sx + 11, sy - small.Height / 2f, sf);
+                        using (SolidBrush b = new SolidBrush(ColorOf(p.Neut ? 4 : cls, 220))) g.DrawString(p.Id + "  " + (p.Neut ? "IN CUSTODY" : ClsName[cls]), small, b, sx + 11, sy - small.Height / 2f, sf);
                 }
                 foreach (Pen pp in bp) pp.Dispose();
             }
@@ -1208,12 +1230,12 @@ namespace HackerLock
             // the right column: the file on the one being looked at, counters, and what has been sorted
             float cx = mw + 14, cw = w - cx - 8, y = headH + 6;
             using (Pen p = new Pen(Color.FromArgb(60, 90, 120, 110), 1f)) g.DrawLine(p, mw + 4, headH, mw + 4, h);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 172, 192))) g.DrawString("IN VIEW " + inView + "    CLASSIFIED " + classified.ToString("N0", CultureInfo.InvariantCulture), small, b, cx, y, sf);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 172, 192))) g.DrawString("IN VIEW " + inView + "    CHECKED " + classified.ToString("N0", CultureInfo.InvariantCulture), small, b, cx, y, sf);
             y += small.Height + 4;
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 206, 40))) g.DrawString("RELEVANT " + relevant.ToString("N0", CultureInfo.InvariantCulture), small, b, cx, y, sf);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 58, 58))) g.DrawString("THREATS " + threats, small, b, cx + cw * 0.55f, y, sf);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 206, 40))) g.DrawString("OF INTEREST " + relevant.ToString("N0", CultureInfo.InvariantCulture), small, b, cx, y, sf);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 58, 58))) g.DrawString("WANTED " + threats, small, b, cx + cw * 0.55f, y, sf);
             y += small.Height + 4;
-            using (SolidBrush b = new SolidBrush(ColorOf(4, 255))) g.DrawString("NEUTRALIZED " + neutralized + "    ACTIVE " + incidents.Count, small, b, cx, y, sf);
+            using (SolidBrush b = new SolidBrush(ColorOf(4, 255))) g.DrawString("ARRESTS " + neutralized + "    ACTIVE CALLS " + incidents.Count, small, b, cx, y, sf);
             y += small.Height + 10;
             if (sel != null)
             {
@@ -1243,12 +1265,12 @@ namespace HackerLock
                     string extra = sel.Cls >= 1 ? sel.Flag : "NO RECORD";
                     using (SolidBrush b = new SolidBrush(Color.FromArgb(222, 228, 234))) g.DrawString(extra, small, b, cx, y, sf);
                     y += small.Height + 4;
-                    using (SolidBrush b = new SolidBrush(c)) g.DrawString(sel.Neut ? "NEUTRALIZED" : ClsName[sel.Cls], mid, b, cx, y, sf);
+                    using (SolidBrush b = new SolidBrush(c)) g.DrawString(sel.Neut ? "IN CUSTODY" : ClsName[sel.Cls], mid, b, cx, y, sf);
                     y += mid.Height + 4;
                     Incident dinc = IncidentOf(sel);
                     if (dinc != null)
                     {
-                        string dst = dinc.State == 0 ? "UNITS DISPATCHED" : dinc.State == 1 ? "CONTAINING" : dinc.State == 2 ? "THREAT NEUTRALIZED" : "UNITS STANDING DOWN";
+                        string dst = dinc.State == 0 ? "UNITS DISPATCHED" : dinc.State == 1 ? "SCENE SECURED" : dinc.State == 2 ? "SUSPECT IN CUSTODY" : "UNITS CLEARING";
                         using (SolidBrush b = new SolidBrush(dinc.State >= 2 ? ColorOf(4, 255) : Color.FromArgb(255, 84, 163, 255))) g.DrawString(dst, small, b, cx, y, sf);
                         y += small.Height + 2;
                         foreach (Unit u in dinc.U)
@@ -1266,18 +1288,18 @@ namespace HackerLock
                 }
                 else
                 {
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 170))) g.DrawString((attempt > 1 ? "RETRY " + attempt + "  " : "") + "COMPARING  " + new string('.', 1 + (int)(t * 4) % 4), small, b, cx, y, sf);
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 170))) g.DrawString((attempt > 1 ? "RETRY " + attempt + "  " : "") + "CHECKING RECORDS  " + new string('.', 1 + (int)(t * 4) % 4), small, b, cx, y, sf);
                     y += small.Height + mid.Height + 8;
                 }
             }
             else
             {
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 172, 192))) g.DrawString(hunting ? "SEARCHING FOR " + huntId : "SCANNING THE STREET", small, b, cx, y, sf);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 172, 192))) g.DrawString(hunting ? "BOLO ACTIVE  " + huntId : "WATCHING THE STREET", small, b, cx, y, sf);
                 y += small.Height * 6;
             }
             // what has been sorted, newest on top
             y += 6;
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 160))) g.DrawString("SORTED", small, b, cx, y, sf);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 160))) g.DrawString("CHECKED", small, b, cx, y, sf);
             y += small.Height + 3;
             for (int i = log.Count - 1; i >= 0 && y < h - small.Height; i--)
             {
@@ -1312,8 +1334,8 @@ namespace HackerLock
         void DrawBanner(Graphics g, StringFormat sf, int mw)
         {
             string s = null; Color col = Color.FromArgb(255, 206, 40);
-            if (hunting) { s = "SEARCHING  TARGET " + huntId + "  LAST SEEN " + huntSector + "  T+" + (int)(t - huntT0) + "S"; if (((int)(t * 2.5)) % 2 == 1) col = Color.FromArgb(150, 255, 206, 40); }
-            else if (t < bannerUntil) { s = huntBanner; col = huntBanner.StartsWith("TARGET NOT", StringComparison.Ordinal) ? Orange : Color.FromArgb(255, 235, 58, 58); }
+            if (hunting) { s = "BOLO  SUBJECT " + huntId + "  LAST SEEN " + huntSector + "  T+" + (int)(t - huntT0) + "S"; if (((int)(t * 2.5)) % 2 == 1) col = Color.FromArgb(150, 255, 206, 40); }
+            else if (t < bannerUntil) { s = huntBanner; col = huntBanner.StartsWith("SUBJECT NOT", StringComparison.Ordinal) ? Orange : Color.FromArgb(255, 235, 58, 58); }
             if (s == null) return;
             SizeF ss = g.MeasureString(s, small, 10000, sf);
             float x = (mw - ss.Width) / 2f;
@@ -1388,7 +1410,7 @@ namespace HackerLock
                         pen.DashStyle = DashStyle.Solid;
                         g.DrawPolygon(pen, new PointF[] { new PointF(ex, ey - 6), new PointF(ex + 6, ey), new PointF(ex, ey + 6), new PointF(ex - 6, ey) });
                     }
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(220, c))) g.DrawString("PROJECTED  +" + (int)secs + "S", small, b, ex + 9, ey - small.Height / 2f, sf);
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(220, c))) g.DrawString("LIKELY ROUTE  +" + (int)secs + "S", small, b, ex + 9, ey - small.Height / 2f, sf);
                 }
             }
             if (style == 3 && !lostNow)
@@ -1418,15 +1440,31 @@ namespace HackerLock
             if (sel.Cls >= 0)
             {
                 Incident ti = IncidentOf(sel);
-                tag = sel.Id + "  " + (sel.Neut ? "NEUTRALIZED" : ClsName[sel.Cls]) + (ti == null ? "" : ti.State == 0 ? "  UNITS EN ROUTE" : ti.State == 1 ? "  CONTAINING" : "");
+                tag = sel.Id + "  " + (sel.Neut ? "IN CUSTODY" : ClsName[sel.Cls]) + (ti == null ? "" : ti.State == 0 ? "  UNITS EN ROUTE" : ti.State == 1 ? "  SCENE SECURED" : "");
             }
-            else if (failed) tag = (lost ? "SIGNAL LOST" : failMsg) + "  RETRY " + (attempt + 1);
-            else if (mode == Mode.Acquire) tag = huntLock ? "TARGET MATCH " + (int)(huntPct * Ragged(Math.Min(1.0, (t - acqT0) / 1.5), progSeed, 0.92, 1.0)) + "%" : "LOCKING ON";
-            else tag = (attempt > 1 ? "RETRY " + attempt + "  " : "") + "ANALYSING  " + (int)Math.Min(99.0, Ragged(frac, progSeed, 0.82, 0.99) * 100.0) + "%";
+            else if (failed) tag = (lost ? "FEED LOST" : failMsg) + "  RETRY " + (attempt + 1);
+            else if (mode == Mode.Acquire) tag = huntLock ? "ID MATCH " + (int)(huntPct * Ragged(Math.Min(1.0, (t - acqT0) / 1.5), progSeed, 0.92, 1.0)) + "%" : "IDENTIFYING";
+            else tag = (attempt > 1 ? "RETRY " + attempt + "  " : "") + "CHECKING RECORDS  " + (int)Math.Min(99.0, Ragged(frac, progSeed, 0.82, 0.99) * 100.0) + "%";
             SizeF tsz = g.MeasureString(tag, small, 10000, sf);
             float tx = Math.Max(2f, Math.Min(sx + ext + 8, mw - tsz.Width - 4)), ty = Math.Max(2f, Math.Min(mh - small.Height - 2, sy - ext - small.Height - 2));
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(bg, tx - 2, ty - 1, tsz.Width + 4, small.Height + 2);
             using (SolidBrush b = new SolidBrush(c)) g.DrawString(tag, small, b, tx, ty, sf);
+        }
+
+        // where a patrol car goes from here: to the end of the street it is on, along the rest of its route, and on to the subject
+        List<PointF> UnitRoute(Unit u, Person tg)
+        {
+            List<PointF> pts = new List<PointF>(); pts.Add(new PointF(u.X, u.Y));
+            int at = u.Dir > 0 ? edges[u.E].B : edges[u.E].A;
+            pts.Add(new PointF(NX[at], NY[at]));
+            for (int i = u.Idx; i < u.Path.Count; i++)
+            {
+                Ed ed = edges[u.Path[i]];
+                at = ed.A == at ? ed.B : ed.A;
+                pts.Add(new PointF(NX[at], NY[at]));
+            }
+            pts.Add(new PointF(tg.X, tg.Y));
+            return pts;
         }
 
         // the assets: cars with flashing lights, drones, a helicopter; the ones out of view are shown at the edge with their time to go
@@ -1441,7 +1479,16 @@ namespace HackerLock
                 {
                     float sx = (u.X - camX) * z + mw / 2f, sy = (u.Y - camY) * z + mh / 2f;
                     string label = u.Name + (u.OnScene ? "  ON SCENE" : "  " + Eta(u, inc.T) + "S");
-                    if (inc.State < 2 && !u.OnScene && inc.T == sel)
+                    if (inc.State < 2 && !u.OnScene && u.Kind < 2 && !u.Direct)
+                    {
+                        // the projected path: along the streets the car will take from where it is to the subject
+                        List<PointF> rt = UnitRoute(u, inc.T);
+                        PointF[] rp = new PointF[rt.Count];
+                        for (int i = 0; i < rp.Length; i++) rp[i] = new PointF((rt[i].X - camX) * z + mw / 2f, (rt[i].Y - camY) * z + mh / 2f);
+                        if (rp.Length > 1)
+                            using (Pen lp = new Pen(Color.FromArgb(185, 84, 163, 255), 2f)) { lp.DashStyle = DashStyle.Dash; lp.LineJoin = LineJoin.Round; g.DrawLines(lp, rp); }
+                    }
+                    else if (inc.State < 2 && !u.OnScene && inc.T == sel)
                         using (Pen lp = new Pen(Color.FromArgb(70, 84, 163, 255), 1f)) { lp.DashStyle = DashStyle.Dot; g.DrawLine(lp, sx, sy, tx, ty); }
                     if (sx < 6 || sy < 6 || sx > mw - 6 || sy > mh - 6)
                     {
