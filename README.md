@@ -13,7 +13,7 @@ General repo for hosting useful tools and scripts.
 
 ## Windows utilities
 
-- **powershell_windows/hacker_lock/** - Two live hacking screensavers (Matrix rain, fake terminal, Person of Interest touches, a different scene on each display, a real Windows lock on wake): Hacker Lock (Ctrl+Alt+H) and Charge Lock (Ctrl+Alt+E), which adds Ampeco, Chargebee and Odoo. See its README.
+- **powershell_windows/hacker_lock/** - Two live hacking screensavers, Hacker Lock (Ctrl+Alt+H) and Charge Lock (Ctrl+Alt+E, adds Ampeco, Chargebee and Odoo), both with Person of Interest touches. Every display runs its own random scene director (graph, radar, oscilloscope, hex wall, typing terminal and more) with glitches and alerts, and waking it locks Windows. See its README.
 
 ## Tamper Monkey Scripts
 
