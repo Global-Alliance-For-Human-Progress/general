@@ -29,6 +29,14 @@ Real stations stand where the map says they do, the rest of the network on real 
 them, the other cars parked in the free bays and along the kerb, roofs with shadows, trees and water; the charging bays
 are green. Cars drive in from the street, along the aisle and into their bay, and out again.
 
+Cars only drive where a street is. The street is cut at the spot nearest to the car park (or to the first bay at the
+kerb) and the cars turn in right there, never from some far corner across the map: a car park that is more than 30 m
+from a street cars can use gets no charging bays. A car park that does not touch the street gets a driveway (painted
+as asphalt with a kerb), the line of waiting cars forms along it and spills into the street, the bays the way in
+crosses are left empty, and the cars in a car park use the aisle that starts at the gate. On the street they keep to
+the right lane, come back to the middle at junctions and turn their nose smoothly round corners; driving in and out of
+a bay takes as long as the way is long.
+
 ## The drivers and the day
 
 A day runs in 20 minutes of real time (72 times faster than the clock). It starts at a random hour, after the

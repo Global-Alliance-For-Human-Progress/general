@@ -102,6 +102,23 @@ namespace ChargeLock
                     foreach (Poly p in c.Roads) if (p.Kind == cls && Hit(p, x0, y0, x1, y1) && p.X.Length >= 2) g.DrawLines(pen, Pts(p, fx, fy, ax, ay, kk));
                 }
 
+            // driveways: the way in from the street to a car park that does not touch it
+            if (real > 0.2f)
+                foreach (Site st in s.Sites)
+                {
+                    if (!st.OnLot || st.Gap < 1.5f || st.Node < 0) continue;
+                    float dnx = s.G.NX[st.Node], dny = s.G.NY[st.Node];
+                    if (Math.Max(dnx, st.Gx) < x0 - 4f || Math.Min(dnx, st.Gx) > x1 + 4f || Math.Max(dny, st.Gy) < y0 - 4f || Math.Min(dny, st.Gy) > y1 + 4f) continue;
+                    PointF dpa = S2(dnx, dny, fx, fy, ax, ay, kk), dpb = S2(st.Gx, st.Gy, fx, fy, ax, ay, kk);
+                    using (Pen kerbPen = new Pen(Color.FromArgb((int)(255 * Pal.Smooth((real - 0.2f) / 0.5f)), 118, 117, 111), Math.Max(2f, 5.4f * kk)))
+                    using (Pen road = new Pen(Art.Lerp(Bg, Color.FromArgb(66, 67, 70), real), Math.Max(2f, 3.8f * kk)))
+                    {
+                        kerbPen.StartCap = LineCap.Flat; kerbPen.EndCap = LineCap.Flat;
+                        road.StartCap = LineCap.Flat; road.EndCap = LineCap.Round;
+                        g.DrawLine(kerbPen, dpa, dpb); g.DrawLine(road, dpa, dpb);
+                    }
+                }
+
             if (real > 0.4f && kk > 0.9f)
             {
                 PaintMarkings(g, fx, fy, ax, ay, kk, x0, y0, x1, y1, real);

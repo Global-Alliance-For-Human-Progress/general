@@ -81,6 +81,77 @@ namespace ChargeLock
 
         static long CellKey(float x, float y) { return ((long)Math.Floor(x / Cell) << 32) ^ (uint)(int)Math.Floor(y / Cell); }
 
+        // the nearest stretch of street a car can use (in the biggest connected part): its two ends, the nearest point on it
+        // and how far away that is
+        public bool NearestEdge(float x, float y, float maxD, out int ea, out int eb, out float fx, out float fy, out float dist)
+        {
+            ea = -1; eb = -1; fx = x; fy = y; dist = float.MaxValue;
+            int cx = (int)Math.Floor(x / Cell), cy = (int)Math.Floor(y / Cell);
+            int R = (int)Math.Ceiling((maxD + 160f) / Cell);
+            for (int gx = cx - R; gx <= cx + R; gx++)
+                for (int gy = cy - R; gy <= cy + R; gy++)
+                {
+                    List<int> l;
+                    if (!grid.TryGetValue(((long)gx << 32) ^ (uint)gy, out l)) continue;
+                    foreach (int a in l)
+                    {
+                        if ((NodeModes[a] & 1) == 0 || (InBig != null && a < InBig.Length && !InBig[a])) continue;
+                        foreach (Edge e in Adj[a])
+                        {
+                            if ((e.Mode & 1) == 0) continue;
+                            int b = e.To;
+                            float ax = NX[a], ay = NY[a], sx = NX[b] - ax, sy = NY[b] - ay, L2 = sx * sx + sy * sy;
+                            if (L2 < 0.01f) continue;
+                            float t = Math.Max(0f, Math.Min(1f, ((x - ax) * sx + (y - ay) * sy) / L2));
+                            float qx = ax + sx * t, qy = ay + sy * t;
+                            float d = (float)Math.Sqrt((qx - x) * (qx - x) + (qy - y) * (qy - y));
+                            if (d < dist) { dist = d; ea = a; eb = b; fx = qx; fy = qy; }
+                        }
+                    }
+                }
+            return ea >= 0 && dist <= maxD;
+        }
+
+        // a node on the street at a place (the nearest point of the street ea-eb): the street is cut in two there, so that
+        // cars drive along the real street to exactly that spot. Near an end of the street the end itself is used.
+        public int SplitAt(int ea, int eb, float fx, float fy)
+        {
+            float da = (float)Math.Sqrt((NX[ea] - fx) * (NX[ea] - fx) + (NY[ea] - fy) * (NY[ea] - fy));
+            float db = (float)Math.Sqrt((NX[eb] - fx) * (NX[eb] - fx) + (NY[eb] - fy) * (NY[eb] - fy));
+            if (da < 1.5f) return ea;
+            if (db < 1.5f) return eb;
+            Edge fwd = null;
+            foreach (Edge e in Adj[ea]) if (e.To == eb && (e.Mode & 1) != 0) { fwd = e; break; }
+            if (fwd == null) return da < db ? ea : eb;
+            Edge back = null;
+            foreach (Edge e in Adj[eb]) if (e.To == ea && e.Road == fwd.Road && (e.Mode & 1) != 0) { back = e; break; }
+            int n = NX.Count;
+            NX.Add(fx); NY.Add(fy); Adj.Add(new List<Edge>()); NodeModes.Add(0);
+            Adj[ea].Remove(fwd);
+            if (back != null) Adj[eb].Remove(back);
+            Link(ea, n, da, fwd.Cls, fwd.Mode, fwd.Road);
+            Link(n, eb, db, fwd.Cls, fwd.Mode, fwd.Road);
+            if (InBig != null) { Array.Resize(ref InBig, n + 1); InBig[n] = true; }
+            CarNodes.Add(n); AllNodes.Add(n);
+            long key = CellKey(fx, fy);
+            List<int> cell;
+            if (!grid.TryGetValue(key, out cell)) { cell = new List<int>(); grid[key] = cell; }
+            cell.Add(n);
+            return n;
+        }
+
+        // which way the street runs at a node (a unit vector along the first street that leaves it)
+        public void Tangent(int node, out float tx, out float ty)
+        {
+            tx = 1f; ty = 0f;
+            foreach (Edge e in Adj[node])
+            {
+                if ((e.Mode & 1) == 0) continue;
+                float dx = NX[e.To] - NX[node], dy = NY[e.To] - NY[node], l = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (l > 0.01f) { tx = dx / l; ty = dy / l; return; }
+            }
+        }
+
         // the nodes of the biggest connected part for one mode (so nobody is placed on an island)
         void BigComponent(byte mode, List<int> into)
         {

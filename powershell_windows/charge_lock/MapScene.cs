@@ -869,9 +869,9 @@ namespace ChargeLock
                     default: col = Pal.Free; al = 0.9f; break;
                 }
                 if (detail && kk * 4.2f > 16f && (m.State == 0 || m.State == 1 || m.State == 5))
-                    Art.Car(g, p.X, p.Y, (float)(Math.Atan2(-m.Dy, m.Dx) * 180.0 / Math.PI), carLen, carW, Art.CarColours[Math.Abs(m.Paint * 3 + m.Id) % Art.CarColours.Length], 1f);
+                    Art.Car(g, p.X, p.Y, (float)(Math.Atan2(m.State == 5 ? -m.Hy : -m.Vy, m.State == 5 ? m.Hx : m.Vx) * 180.0 / Math.PI), carLen, carW, Art.CarColours[Math.Abs(m.Paint * 3 + m.Id) % Art.CarColours.Length], 1f);
                 else if (detail && (m.State == 0 || m.State == 1 || m.State == 5))
-                    g.DrawLine(Ink.P(Pal.Af(al, col), carW), p.X - m.Dx * carLen / 2f, p.Y + m.Dy * carLen / 2f, p.X + m.Dx * carLen / 2f, p.Y - m.Dy * carLen / 2f);
+                    g.DrawLine(Ink.P(Pal.Af(al, col), carW), p.X - (m.State == 5 ? m.Hx : m.Vx) * carLen / 2f, p.Y + (m.State == 5 ? m.Hy : m.Vy) * carLen / 2f, p.X + (m.State == 5 ? m.Hx : m.Vx) * carLen / 2f, p.Y - (m.State == 5 ? m.Hy : m.Vy) * carLen / 2f);
                 else
                 {
                     float sz = m.State == 1 ? 5.4f : m.State == 0 ? 3.2f : 4f;

@@ -58,6 +58,8 @@ namespace ChargeLock
         public float T, Len, Spd, Fac;
         public float Cur, Wait;           // the speed it is doing now, and how long it stands still
         public float X, Y, Dx = 1f, Dy;
+        public float Vx = 1f, Vy;          // the way it points on screen: eases round corners instead of snapping
+        public float Lane;                 // how far right of the middle of the street it drives (traffic keeps right)
         public bool Frozen, Arrived;
         public List<int> Path;
         public int PathI;
@@ -107,6 +109,8 @@ namespace ChargeLock
         public float Hw, Hh;              // half size of the layout in metres
         public float Qx, Qy, Qdx = -1f, Qdy;   // where the line of waiting cars starts and which way it runs
         public bool OnLot;                // in a car park (else on the kerb of a street)
+        public float Gx, Gy, Gap;         // where the way in meets the car park, and how long the driveway from the street is
+        public float Tx = 1f, Ty;         // which way the street runs where the cars turn in
         public int Busy, Faults, Charging, Plugging;
         public int DcCount;
         public double LastLimitMsg;
@@ -238,7 +242,8 @@ namespace ChargeLock
                 if (s.Node < 0) continue;
                 // on the real car park it stands in, or on the kerb of the street
                 Placement pl = Geo.ForReal(s.X, s.Y, s.Cap, G.NX[s.Node], G.NY[s.Node]);
-                if (pl == null || pl.Bays.Count == 0) continue;
+                if (pl == null || pl.Bays.Count == 0 || pl.Node < 0) continue;
+                s.Node = pl.Node;
                 s.Plc = pl; s.Cap = pl.Bays.Count; Geo.Reserve(pl);
                 ok.Add(s); have += s.Cap;
             }
@@ -250,14 +255,13 @@ namespace ChargeLock
             {
                 int want = Math.Min(need, sizes[rnd.Next(sizes.Length)]);
                 Placement pl = Geo.ForMade(want, 0f, 0f);
-                if (pl == null || pl.Bays.Count == 0) continue;
+                if (pl == null || pl.Bays.Count == 0 || pl.Node < 0) continue;
                 Site s = new Site();
                 s.Gen = true; s.Plc = pl; s.Cap = pl.Bays.Count;
                 float cx = 0f, cy = 0f;
                 foreach (Bay b in pl.Bays) { cx += b.X; cy += b.Y; }
                 s.X = cx / pl.Bays.Count; s.Y = cy / pl.Bays.Count;
-                s.Node = pl.Node >= 0 ? pl.Node : G.Nearest(s.X, s.Y, 1, true);
-                if (s.Node < 0) continue;
+                s.Node = pl.Node;
                 Geo.Reserve(pl);
                 s.Name = rnd.Next(100) < 30 ? "" : Brands[rnd.Next(Brands.Length)];
                 s.Pop = 0.4f + 1.3f * (float)Math.Pow(rnd.NextDouble(), 1.5);
@@ -303,12 +307,19 @@ namespace ChargeLock
             s.X = (x0 + x1) / 2f; s.Y = (y0 + y1) / 2f;
             s.Hw = (x1 - x0) / 2f + 4f; s.Hh = (y1 - y0) / 2f + 4f;
             s.Qx = pl.Qx; s.Qy = pl.Qy; s.Qdx = pl.Qdx; s.Qdy = pl.Qdy; s.OnLot = pl.OnLot;
+            s.Gx = pl.GateX; s.Gy = pl.GateY; s.Gap = pl.Gap;
+            if (pl.Node >= 0) G.Tangent(pl.Node, out s.Tx, out s.Ty);
         }
 
         // where the nth car in the queue waits: in a line out of the entrance, in the street
         public void QueuePos(Site s, int i, out float x, out float y)
         {
-            x = s.Qx + s.Qdx * i * 5.0f; y = s.Qy + s.Qdy * i * 5.0f;
+            if (!s.OnLot || s.Gap <= 4f) { x = s.Qx + s.Qdx * i * 5.0f; y = s.Qy + s.Qdy * i * 5.0f; return; }
+            // a car park with a driveway: the line forms along the driveway, and what does not fit waits in the street
+            float d = 3.5f + i * 5.0f;
+            if (d <= s.Gap - 1f) { x = s.Gx + s.Qdx * d; y = s.Gy + s.Qdy * d; return; }
+            float r = d - s.Gap + 3f;
+            x = G.NX[s.Node] + s.Tx * r; y = G.NY[s.Node] + s.Ty * r;
         }
 
         // ------------------------------------------------------------------ cars
@@ -342,6 +353,7 @@ namespace ChargeLock
             m.A = start; m.B = b < 0 ? start : b;
             SetSegment(m, start, m.B, true);
             m.T = (float)rnd.NextDouble() * m.Len;
+            m.Vx = m.Dx; m.Vy = m.Dy;
             Place(m);
             Profile(m);
             m.Soc = 0.3f + (float)rnd.NextDouble() * 0.62f;
@@ -382,9 +394,10 @@ namespace ChargeLock
             float dx = G.NX[b] - G.NX[a], dy = G.NY[b] - G.NY[a];
             m.Len = (float)Math.Sqrt(dx * dx + dy * dy);
             if (m.Len > 0.01f) { m.Dx = dx / m.Len; m.Dy = dy / m.Len; }
-            if (!setSpeed) return;
             byte cls = 4;
             foreach (Edge e in G.Adj[a]) if (e.To == b) { cls = e.Cls; break; }
+            m.Lane = Geo.HalfRoad[Math.Min(6, (int)cls)] * 0.45f;
+            if (!setSpeed) return;
             m.Spd = CarSpeed[Math.Min(6, (int)cls)] * m.Fac;
         }
 
@@ -393,6 +406,14 @@ namespace ChargeLock
             float f = m.Len > 0.01f ? m.T / m.Len : 0f;
             m.X = G.NX[m.A] + (G.NX[m.B] - G.NX[m.A]) * f;
             m.Y = G.NY[m.A] + (G.NY[m.B] - G.NY[m.A]) * f;
+            // it drives in its own lane, on the right, and comes back to the middle at a junction
+            if (m.Len > 3f && m.Lane > 0f)
+            {
+                float w = 1f;
+                if (G.Adj[m.A].Count != 2) w *= Pal.Smooth(Math.Min(1f, m.T / 5f));
+                if (G.Adj[m.B].Count != 2) w *= Pal.Smooth(Math.Min(1f, (m.Len - m.T) / 5f));
+                m.X += m.Dy * m.Lane * w; m.Y -= m.Dx * m.Lane * w;
+            }
         }
 
         void MoveCar(Car m, float dt, double dSim)
@@ -429,6 +450,10 @@ namespace ChargeLock
                 }
             }
             Place(m);
+            float ease = Math.Min(1f, dt * 7f);
+            m.Vx += (m.Dx - m.Vx) * ease; m.Vy += (m.Dy - m.Vy) * ease;
+            float vl = (float)Math.Sqrt(m.Vx * m.Vx + m.Vy * m.Vy);
+            if (vl > 0.01f) { m.Vx /= vl; m.Vy /= vl; } else { m.Vx = m.Dx; m.Vy = m.Dy; }
         }
 
         // ------------------------------------------------------------------ the day's demand for charging
@@ -574,7 +599,7 @@ namespace ChargeLock
                     Conn c = s.Cn[cj];
                     Car m = c.Car;
                     if (m == null || m.State != 3) continue;
-                    m.Move = Math.Min(1f, m.Move + dt / 2.4f);
+                    m.Move = Math.Min(1f, m.Move + dt / RouteSecs(m, 2.4f));
                     MoveAlong(m);
                     if (m.Move >= 1f)
                     {
@@ -601,7 +626,7 @@ namespace ChargeLock
                 for (int qi = 0; qi < s.Queue.Count; qi++)
                 {
                     Car m = s.Queue[qi];
-                    if (m.Move < 1f) m.Move = Math.Min(1f, m.Move + dt / 1.8f);
+                    if (m.Move < 1f) m.Move = Math.Min(1f, m.Move + dt / RouteSecs(m, 1.8f));
                     // keep its place in the line
                     float qx, qy; QueuePos(s, qi, out qx, out qy);
                     if (m.Rn < 2 || Math.Abs(m.R[2 * m.Rn - 2] - qx) > 0.2f || Math.Abs(m.R[2 * m.Rn - 1] - qy) > 0.2f) GoTo(m, qx, qy);
@@ -690,6 +715,19 @@ namespace ChargeLock
             }
         }
 
+        // how long a drive at a station takes: the length of the way over a walking-pace-for-a-car speed, so a long driveway
+        // is not covered in the time of a short one
+        static float RouteSecs(Car m, float least)
+        {
+            float total = 0f;
+            for (int i = 1; i < m.Rn; i++)
+            {
+                float dx = m.R[2 * i] - m.R[2 * i - 2], dy = m.R[2 * i + 1] - m.R[2 * i - 1];
+                total += (float)Math.Sqrt(dx * dx + dy * dy);
+            }
+            return Math.Max(least, Math.Min(16f, total / 4.5f));
+        }
+
         void GoTo(Car m, float x, float y)
         {
             m.R[0] = m.X; m.R[1] = m.Y; m.R[2] = x; m.R[3] = y; m.Rn = 2; m.Move = 0f;
@@ -703,7 +741,7 @@ namespace ChargeLock
             for (int i = leaving.Count - 1; i >= 0; i--)
             {
                 Car m = leaving[i];
-                m.Move = Math.Min(1f, m.Move + dt / 2.2f);
+                m.Move = Math.Min(1f, m.Move + dt / RouteSecs(m, 2.2f));
                 MoveAlong(m);
                 if (m.Move >= 1f)
                 {
@@ -712,6 +750,7 @@ namespace ChargeLock
                     m.State = 0; m.Site = -1; m.Conn = -1; m.Frozen = false; m.Arrived = false; m.Path = null; m.Cur = 0f; m.Wait = 0f;
                     int next = PickCar(m.A, -1);
                     SetSegment(m, m.A, next < 0 ? m.A : next, true);
+                    m.Vx = m.Hx; m.Vy = m.Hy;
                     m.T = 0f; Place(m);
                 }
             }

@@ -22,7 +22,9 @@ namespace ChargeLock
         public readonly List<Bay> Bays = new List<Bay>();
         public float Qx, Qy, Qdx = -1f, Qdy;
         public bool OnLot;
-        public int Node = -1;         // the street corner the cars come to (when the placement chose it)
+        public int Node = -1;         // the spot on the real street where the cars turn in (the street is cut there)
+        public float GateX, GateY;    // where the way in meets the edge of the car park (or the kerb)
+        public float Gap;             // how far it is from the street to the gate, in metres (a driveway); 0 on the kerb
     }
 
     class LotBay { public float X, Y, Fx, Fy, AisleU, AisleV; public bool Used; public byte Kind; }
@@ -243,6 +245,24 @@ namespace ChargeLock
             return best;
         }
 
+        // where a car park meets a street: the point of its edge that is nearest a street cars can use, the spot on that
+        // street, and how far apart they are (a car park with no street within 30 m cannot be reached)
+        bool Mouth(Lot l, out float ex, out float ey, out int ea, out int eb, out float fx, out float fy, out float gap)
+        {
+            ex = ey = fx = fy = 0f; ea = eb = -1; gap = float.MaxValue;
+            Poly p = l.P; int n = p.X.Length, step = Math.Max(1, n / 48);
+            for (int i = 0; i < n; i += step)
+                for (int h = 0; h < 2; h++)
+                {
+                    int j = (i + 1) % n;
+                    float x = h == 0 ? p.X[i] : (p.X[i] + p.X[j]) / 2f, y = h == 0 ? p.Y[i] : (p.Y[i] + p.Y[j]) / 2f;
+                    int a, b; float qx, qy, d;
+                    if (!g.NearestEdge(x, y, 40f, out a, out b, out qx, out qy, out d)) continue;
+                    if (d < gap) { gap = d; ex = x; ey = y; ea = a; eb = b; fx = qx; fy = qy; }
+                }
+            return ea >= 0 && gap <= 30f;
+        }
+
         // bays for n connectors in a car park, the ones nearest to (x, y) first; fewer if the car park is smaller
         Placement InLot(Lot l, float x, float y, int n, float nodeX, float nodeY)
         {
@@ -250,12 +270,27 @@ namespace ChargeLock
             List<LotBay> free = new List<LotBay>();
             foreach (LotBay b in all) if (!b.Used && b.Kind == 0) free.Add(b);
             if (free.Count == 0) return null;
-            // the way in: where the car park's edge is nearest to the street the cars come by
-            float ex, ey; EdgeDist(l.P, nodeX, nodeY, out ex, out ey);
+            // the way in: where the car park's edge is nearest to a street cars can use (a real street, not a straight line
+            // from some far away corner), and the spot on that street
+            float ex, ey, fx, fy, gap; int ea, eb;
+            if (!Mouth(l, out ex, out ey, out ea, out eb, out fx, out fy, out gap)) return null;
             float cdx = l.Cx - ex, cdy = l.Cy - ey, cl = (float)Math.Sqrt(cdx * cdx + cdy * cdy);
             if (cl < 0.1f) cl = 1f;
             float inx = ex + cdx / cl * 2f, iny = ey + cdy / cl * 2f;
             if (!Inside(l.P, inx, iny)) { inx = ex; iny = ey; }
+            float ux0 = l.Ux, uy0 = l.Uy, vx0 = -l.Uy, vy0 = l.Ux;
+            // rows of bays: the cars use the aisle nearest to the gate, and the bays that the way in crosses are left empty
+            bool rows = all.Count > 0 && (all[0].AisleU != 0f || all[0].AisleV != 0f);
+            float aisleStar = 0f;
+            if (rows)
+            {
+                float ev = inx * vx0 + iny * vy0, bd = float.MaxValue;
+                foreach (LotBay b in free) { float dd = Math.Abs(b.AisleV - ev); if (dd < bd) { bd = dd; aisleStar = b.AisleV; } }
+                List<LotBay> same = new List<LotBay>();
+                foreach (LotBay b in free) if (Math.Abs(b.AisleV - aisleStar) < 0.5f) same.Add(b);
+                if (same.Count >= Math.Min(n, 3)) free = same;
+                else rows = false;
+            }
             // the bays nearest to the entrance, but together (a growing patch round the first one)
             LotBay first = null; float fd = float.MaxValue;
             foreach (LotBay b in free) { float d = (b.X - x) * (b.X - x) + (b.Y - y) * (b.Y - y); if (d < fd) { fd = d; first = b; } }
@@ -268,6 +303,18 @@ namespace ChargeLock
             for (int i = 0; i < free.Count && picked.Count < n; i++) picked.Add(free[i]);
             Placement pl = new Placement(); pl.OnLot = true;
             float ux = l.Ux, uy = l.Uy, vx = -l.Uy, vy = l.Ux;
+            if (rows)
+            {
+                // bays in the way of the way in (between the gate and the aisle) are left empty
+                float eu0 = inx * ux + iny * uy, ev0 = inx * vx + iny * vy;
+                float vlo = Math.Min(ev0, aisleStar), vhi = Math.Max(ev0, aisleStar);
+                foreach (LotBay b in all)
+                {
+                    if (b.Used) continue;
+                    float bu = b.X * ux + b.Y * uy, bv = b.X * vx + b.Y * vy;
+                    if (Math.Abs(bu - eu0) < BayW * 0.9f + 0.6f && bv > vlo - BayL / 2f && bv < vhi + BayL / 2f && Math.Abs(b.AisleV - aisleStar) > 0.5f) b.Used = true;
+                }
+            }
             foreach (LotBay b in picked)
             {
                 b.Used = true;
@@ -277,13 +324,15 @@ namespace ChargeLock
                 by.Ax = b.X - b.Fx * (BayL / 2f + Aisle / 2f); by.Ay = b.Y - b.Fy * (BayL / 2f + Aisle / 2f);
                 by.Lot = l.Index;
                 // in from the street: to the aisle in front of the bay along the aisle, then in
-                float eu = inx * ux + iny * uy, av = by.Ax * vx + by.Ay * vy;
+                float eu = inx * ux + iny * uy, av = rows ? aisleStar : by.Ax * vx + by.Ay * vy;
                 float mx = eu * ux + av * vx, my = eu * uy + av * vy;
                 by.Rt = new float[] { inx, iny, mx, my, by.Ax, by.Ay, by.X, by.Y };
                 pl.Bays.Add(by);
             }
-            // the line of waiting cars forms in the street outside the entrance
-            float qdx = nodeX - ex, qdy = nodeY - ey, ql = (float)Math.Sqrt(qdx * qdx + qdy * qdy);
+            // the way in is a driveway from the street to the gate; the line of waiting cars forms along it
+            pl.GateX = ex; pl.GateY = ey; pl.Gap = gap;
+            pl.Node = g.SplitAt(ea, eb, fx, fy);
+            float qdx = g.NX[pl.Node] - ex, qdy = g.NY[pl.Node] - ey, ql = (float)Math.Sqrt(qdx * qdx + qdy * qdy);
             if (ql < 1f) { qdx = -cdx; qdy = -cdy; ql = (float)Math.Sqrt(qdx * qdx + qdy * qdy); if (ql < 0.1f) { qdx = 1f; ql = 1f; } }
             pl.Qdx = qdx / ql; pl.Qdy = qdy / ql;
             pl.Qx = ex + pl.Qdx * 3.5f; pl.Qy = ey + pl.Qdy * 3.5f;
@@ -306,7 +355,7 @@ namespace ChargeLock
                     foreach (int ri in l)
                     {
                         Poly p = c.Roads[ri];
-                        if (p.Kind < 3) continue;
+                        if (p.Kind < 3 || p.Kind > 5) continue;
                         float acc = 0f, total = 0f;
                         for (int i = 1; i < p.X.Length; i++) total += Dist(p.X[i - 1], p.Y[i - 1], p.X[i], p.Y[i]);
                         if (total < 24f) continue;
@@ -381,6 +430,11 @@ namespace ChargeLock
             Bay f0 = pl.Bays[0];
             pl.Qdx = -f0.Fx; pl.Qdy = -f0.Fy;
             pl.Qx = f0.Ax + pl.Qdx * 2f; pl.Qy = f0.Ay + pl.Qdy * 2f;
+            // the cars turn in from the street itself, right where the line of waiting cars starts
+            int ka, kb; float kfx, kfy, kd;
+            if (!g.NearestEdge(pl.Qx, pl.Qy, 25f, out ka, out kb, out kfx, out kfy, out kd)) return null;
+            pl.Node = g.SplitAt(ka, kb, kfx, kfy);
+            pl.GateX = pl.Qx; pl.GateY = pl.Qy; pl.Gap = 0f;
             return pl;
         }
 
