@@ -395,11 +395,20 @@ namespace HackerLock
         DateTime last = DateTime.UtcNow, nextTrail = DateTime.UtcNow;
         double age;
         float vx0, vy0, vw, vh;        // the part of the map on the screen
-        // following one person: 0 drifting, 1 going to them, 2 following, 3 letting go
-        int phase;
-        double phaseT0;
-        float follow;
-        Walker subject;
+        // what the Machine is doing: 0 surveying the whole city, 1 and 2 analysing a candidate that turns out not to be the one,
+        // 3 the target is found, 4 breaking into their phone, 5 pulling back out; then it starts again somewhere else
+        int stage = -1;
+        double stageT0;
+        float tx, ty, tz = 0.5f;       // where the camera is going
+        float logz = (float)Math.Log(1.2);
+        readonly PointF[] cand = new PointF[3];
+        Walker subject, probe;
+        float probeScore, probeFinal;
+        string[] hackText = new string[0]; float[] hackAt = new float[0];
+        readonly List<string> hackShown = new List<string>();
+        int hackNext;
+        float hackP;
+        const double DSurvey = 8.0, DCand = 8.5, DFound = 4.0, DHack = 24.0, DOut = 5.0;
 
         static CityMap shared;
         static readonly object gate = new object();
@@ -429,7 +438,7 @@ namespace HackerLock
         }
 
         // a new walker on a street near the camera
-        bool Spawn(Walker w, float nearX, float nearY, float spread)
+        bool Spawn(Walker w, float nearX, float nearY, float spread, bool checkCrowd)
         {
             for (int tries = 0; tries < 12; tries++)
             {
@@ -452,7 +461,7 @@ namespace HackerLock
                 Place(w);
                 if (!map.OnStreet(d, w.CX, w.CY)) continue;
                 bool crowded = false;
-                foreach (Walker o in walkers)
+                if (checkCrowd) foreach (Walker o in walkers)
                 {
                     if (o == w) continue;
                     float ox = o.X - w.X, oy = o.Y - w.Y;
@@ -537,36 +546,32 @@ namespace HackerLock
             }
         }
 
-        readonly Dictionary<long, List<Walker>> junctions = new Dictionary<long, List<Walker>>();
-
-        // at a crossing the one that is nearer to it goes first and the other waits (the one that has been standing a long time goes anyway, so nothing locks up)
-        void GiveWay(float dt)
+        // the traffic lights: every crossing has one, two phases of a 30 second round (one street green while the other is red),
+        // each crossing a little out of step with the next
+        int LightState(int d, int a, int c, int dir)
         {
-            foreach (List<Walker> l in junctions.Values) l.Clear();
+            double t = (age + ((d * 131 + a * 17 + c * 29) & 31)) % 30.0;
+            int dir0 = t < 13.0 ? 0 : t < 15.0 ? 1 : 2, dir1 = t < 15.0 ? 2 : t < 28.0 ? 0 : 1;      // 0 green, 1 amber, 2 red
+            return dir == 0 ? dir0 : dir1;
+        }
+
+        // cars stop at a red light (and an amber one they cannot get through), people wait at the kerb for the green
+        void Signals()
+        {
             foreach (Walker w in walkers)
             {
-                if (!w.Car) continue;
                 float b = map.Block(w.D);
                 int m = w.V >= 0f ? (int)Math.Ceiling(w.T / b + 1e-4f) : (int)Math.Floor(w.T / b - 1e-4f);
                 w.JDist = Math.Abs(m * b - w.T);
-                if (w.JDist > 15f) continue;
                 int a = w.Dir == 0 ? m : w.K, c = w.Dir == 0 ? w.K : m;
-                long key = ((long)w.D << 48) | ((long)(a + 20000) << 24) | (long)(c + 20000);
-                List<Walker> l;
-                if (!junctions.TryGetValue(key, out l)) { l = new List<Walker>(); junctions[key] = l; }
-                l.Add(w);
+                int ls = LightState(w.D, a, c, w.Dir);
+                if (ls == 0) continue;
+                if (w.Car)
+                {
+                    if (w.JDist < 14f && (ls == 2 || w.JDist > 5f)) w.Slow = Math.Min(w.Slow, w.JDist > 3.5f ? (w.JDist - 3.5f) / 10.5f : 0f);
+                }
+                else if (w.JDist < 2.6f && w.JDist > 0.4f) w.Slow = Math.Min(w.Slow, (w.JDist - 0.4f) / 2.2f < 0.15f ? 0f : (w.JDist - 0.4f) / 2.2f);
             }
-            foreach (List<Walker> l in junctions.Values)
-            {
-                if (l.Count < 2) continue;
-                foreach (Walker a in l)
-                    foreach (Walker o in l)
-                    {
-                        if (a == o || a.Dir == o.Dir) continue;
-                        if (o.JDist < a.JDist - 0.5f || (Math.Abs(o.JDist - a.JDist) <= 0.5f && o.Id < a.Id)) { if (a.StopT < 9f) a.Slow = 0f; break; }
-                    }
-            }
-            foreach (Walker w in walkers) w.StopT = w.Slow < 0.05f ? w.StopT + dt : 0f;
         }
 
         // test only (HL_CRASH): how many pairs of cars overlap right now
@@ -592,6 +597,63 @@ namespace HackerLock
             Overlaps = n; OverlapSum += n; OverlapFrames++;
         }
 
+        // ------------------------------------------------------------------ what the Machine does
+
+        // everybody near a place is given a place near it (while the camera is too far out to show them)
+        void Repopulate(float x, float y, float spread)
+        {
+            foreach (Walker w in walkers) Spawn(w, x, y, spread, false);
+        }
+
+        void EnterStage(int next)
+        {
+            stage = next; stageT0 = age;
+            Intel.Phase = new string[] { "SURVEYING THE CITY", "ANALYSING A CANDIDATE", "ANALYSING A CANDIDATE", "TARGET FOUND", "BREAKING INTO THE PHONE", "ACCESS COMPLETE" }[next];
+            if (next == 0)
+            {
+                subject = null; probe = null; Intel.Tracking = false; trail.Clear();
+                // three places that need a look, a good way apart
+                int got = 0;
+                for (int tries = 0; tries < 400 && got < 3; tries++)
+                {
+                    Walker tmp = new Walker();
+                    if (!Spawn(tmp, 400f + (float)rnd.NextDouble() * (CityMap.MW - 800f), 400f + (float)rnd.NextDouble() * (CityMap.MH - 800f), 10f, false)) continue;
+                    bool ok = true;
+                    for (int i = 0; i < got; i++) { float dx = cand[i].X - tmp.CX, dy = cand[i].Y - tmp.CY; if (dx * dx + dy * dy < 1000f * 1000f) ok = false; }
+                    if (ok) cand[got++] = new PointF(tmp.CX, tmp.CY);
+                }
+                while (got < 3) { cand[got] = new PointF(CityMap.MW * (0.3f + 0.2f * got), CityMap.MH * 0.5f); got++; }
+            }
+            else if (next == 1 || next == 2) { Repopulate(cand[next - 1].X, cand[next - 1].Y, 1300f); probe = null; probeScore = 0f; probeFinal = 0.18f + (float)rnd.NextDouble() * 0.3f; }
+            else if (next == 3)
+            {
+                Repopulate(cand[2].X, cand[2].Y, 1300f);
+                Walker best = NearestPerson(cand[2].X, cand[2].Y);
+                subject = best;
+                if (subject != null)
+                {
+                    subject.Cls = rnd.Next(100) < 70 ? 1 : 2; subject.Seen = true;
+                    Intel.Report(subject.Num, subject.Name, "DISTRICT " + (subject.D + 1).ToString("00", CultureInfo.InvariantCulture), subject.Cls);
+                    Intel.Tracking = true; Intel.SubNumber = subject.Num; Intel.SubName = subject.Name; Intel.SubClass = subject.Cls; Intel.SubSince = DataScene.Now();
+                    trail.Clear(); trail.Add(new PointF(subject.X, subject.Y));
+                }
+                MakeHack();
+            }
+        }
+
+        void MakeHack()
+        {
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            string imei = ""; for (int i = 0; i < 15; i++) imei += rnd.Next(10);
+            string[] t = {
+                "[*] TARGET " + (subject != null ? subject.Num : "?"), "[*] LOCATING THE PHONE ON CELL TOWER " + rnd.Next(1000, 9999), "[+] PHONE FOUND  IMEI " + imei,
+                "[*] SENDING A SILENT MESSAGE", "[+] HANDSHAKE ESTABLISHED", "[*] EXPLOIT 3 OF 12", "[-] REFUSED, TRYING ANOTHER WAY", "[*] EXPLOIT 7 OF 12",
+                "[+] SANDBOX ESCAPED", "[+] ROOT ACCESS", "[*] COPYING CONTACTS", "[+] CONTACTS  " + rnd.Next(140, 420), "[+] MESSAGES  " + rnd.Next(2000, 9000).ToString("N0", ci),
+                "[+] LOCATION HISTORY  90 DAYS", "[+] MICROPHONE ON", "[+] TARGET COMPROMISED" };
+            float[] at = { 0f, 0.04f, 0.10f, 0.16f, 0.22f, 0.28f, 0.36f, 0.44f, 0.52f, 0.60f, 0.66f, 0.72f, 0.78f, 0.84f, 0.90f, 0.96f };
+            hackText = t; hackAt = at; hackNext = 0; hackP = 0f; hackShown.Clear(); Intel.HackLines.Clear(); Intel.HackProgress = 0f;
+        }
+
         public override void Step()
         {
             DateTime now = DateTime.UtcNow;
@@ -599,65 +661,84 @@ namespace HackerLock
             last = now;
             age = (now - start).TotalSeconds;
             Intel.Tick();
-            // the slow wandering path of the camera when it is not following anyone
-            double t = age;
-            float dxp = CityMap.MW / 2f + 1500f * (float)Math.Sin(t * 0.021) + 500f * (float)Math.Sin(t * 0.047 + 1.0);
-            float dyp = CityMap.MH / 2f + 800f * (float)Math.Sin(t * 0.015 + 0.8) + 300f * (float)Math.Sin(t * 0.039);
-            float dz = 1.25f + 0.22f * (float)Math.Sin(t * 0.011 + 2.0);
-            if (map.Img == null) { cx = dxp; cy = dyp; zoom = dz; return; }
+            if (map.Img == null) { cx = CityMap.MW / 2f; cy = CityMap.MH / 2f; zoom = 0.5f; logz = (float)Math.Log(0.5); return; }
+            if (stage < 0) { cx = CityMap.MW / 2f; cy = CityMap.MH / 2f; logz = (float)Math.Log(0.5); EnterStage(0); }
 
-            // following one person for a while, then letting go
-            if (phase == 0 && age - phaseT0 > 12.0) PickSubject(dxp, dyp, dz);
-            if (phase == 1) { follow += dt / 3.2f; if (follow >= 1f) { follow = 1f; phase = 2; phaseT0 = age; } }
-            else if (phase == 2 && age - phaseT0 > 26.0) { phase = 3; }
-            else if (phase == 3) { follow -= dt / 3.2f; if (follow <= 0f) { follow = 0f; phase = 0; phaseT0 = age; subject = null; Intel.Tracking = false; trail.Clear(); } }
-            float sm = Smooth(follow);
-            if (subject != null && follow > 0f)
+            double st = age - stageT0;
+            float zoomWide = 0.5f;
+            switch (stage)
             {
-                cx = dxp + (subject.X - dxp) * sm; cy = dyp + (subject.Y - dyp) * sm; zoom = dz + (2.6f - dz) * sm;
-                if (now >= nextTrail) { nextTrail = now.AddMilliseconds(250); trail.Add(new PointF(subject.X, subject.Y)); if (trail.Count > 90) trail.RemoveAt(0); }
-                Intel.SubSpeed = Math.Abs(subject.V * subject.Slow); Intel.SubWhere = "DISTRICT " + (subject.D + 1).ToString("00", CultureInfo.InvariantCulture);
+                case 0:
+                    tx = CityMap.MW / 2f + 500f * (float)Math.Sin(age * 0.05); ty = CityMap.MH / 2f + 300f * (float)Math.Cos(age * 0.04); tz = zoomWide;
+                    if (st > DSurvey) EnterStage(1);
+                    break;
+                case 1:
+                case 2:
+                    {
+                        PointF c = cand[stage - 1];
+                        tx = c.X; ty = c.Y; tz = st < 0.9 || st > DCand - 1.6 ? zoomWide : 1.7f;
+                        if (probe == null && st > 2.4) probe = NearestPerson(c.X, c.Y);
+                        probeScore = (float)Math.Max(0.0, Math.Min(1.0, (st - 3.0) / 3.3)) * probeFinal;
+                        if (st > DCand) EnterStage(stage + 1);
+                    }
+                    break;
+                case 3:
+                    if (subject != null) { tx = subject.X; ty = subject.Y; }
+                    tz = st < 0.8 ? zoomWide : 2.6f;
+                    if (st > DFound) EnterStage(4);
+                    break;
+                case 4:
+                    if (subject != null) { tx = subject.X; ty = subject.Y; }
+                    tz = 2.6f;
+                    hackP = (float)Math.Min(1.0, st / DHack);
+                    while (hackNext < hackText.Length && hackP >= hackAt[hackNext])
+                    {
+                        hackShown.Add(hackText[hackNext]); Intel.HackLines.Add(hackText[hackNext]);
+                        if (Intel.HackLines.Count > 14) Intel.HackLines.RemoveAt(0);
+                        if (hackShown.Count > 22) hackShown.RemoveAt(0);
+                        hackNext++;
+                    }
+                    Intel.HackProgress = hackP > 0.36f && hackP < 0.5f ? 0.34f : hackP;
+                    if (st > DHack) EnterStage(5);
+                    break;
+                case 5:
+                    tx = CityMap.MW / 2f; ty = CityMap.MH / 2f; tz = zoomWide;
+                    if (st > DOut) EnterStage(0);
+                    break;
             }
-            else { cx = dxp; cy = dyp; zoom = dz; }
+            // the camera glides to where it is told: position and zoom each ease in and out
+            float kp = (stage == 4 || stage == 3) && tz > 2f ? 5f : 1.5f;
+            cx += (tx - cx) * (1f - (float)Math.Exp(-kp * dt)); cy += (ty - cy) * (1f - (float)Math.Exp(-kp * dt));
+            logz += ((float)Math.Log(tz) - logz) * (1f - (float)Math.Exp(-1.7f * dt));
+            zoom = (float)Math.Exp(logz);
+            if (subject != null && stage >= 3 && now >= nextTrail) { nextTrail = now.AddMilliseconds(250); trail.Add(new PointF(subject.X, subject.Y)); if (trail.Count > 90) trail.RemoveAt(0); }
+            if (subject != null) { Intel.SubSpeed = Math.Abs(subject.V * subject.Slow); Intel.SubWhere = "DISTRICT " + (subject.D + 1).ToString("00", CultureInfo.InvariantCulture); }
 
-            float spread = Math.Max(f.W, f.H) / zoom * 0.95f;
-            // the walkers: people and cars come up near the camera, and the ones that have fallen far behind are given a new place
+            // the people and cars: the ones that have fallen far behind are given a new place near the camera
+            float spread = Math.Max(f.W, f.H) / Math.Max(zoom, 1f) * 0.95f;
             int budget = 60;
             while (walkers.Count < Count && budget-- > 0)
             {
                 Walker w = new Walker();
-                if (Spawn(w, cx, cy, spread)) walkers.Add(w);
+                if (Spawn(w, cx, cy, spread, true)) walkers.Add(w);
             }
             KeepApart();
-            GiveWay(dt);
+            Signals();
             if (Environment.GetEnvironmentVariable("HL_CRASH") != null) CountOverlaps();
             for (int i = 0; i < walkers.Count; i++)
             {
                 Walker w = walkers[i];
                 Move(w, dt);
                 float dx = w.X - cx, dy = w.Y - cy;
-                if (w != subject && (dx * dx + dy * dy > spread * spread * 1.6f) && budget-- > 0) Spawn(w, cx, cy, spread);
+                if (w != subject && w != probe && zoom > 1f && (dx * dx + dy * dy > spread * spread * 1.6f) && budget-- > 0) Spawn(w, cx, cy, spread, true);
             }
         }
 
-        // the Machine picks a person near the middle of the screen who matters, and follows them
-        void PickSubject(float px, float py, float pz)
+        Walker NearestPerson(float x, float y)
         {
             Walker best = null; float bd = float.MaxValue;
-            foreach (Walker w in walkers)
-            {
-                if (w.Car) continue;
-                float dx = w.X - px, dy = w.Y - py, d = dx * dx + dy * dy;
-                if (d < bd && d > 80f * 80f && rnd.NextDouble() < 0.5) { bd = d; best = w; }
-            }
-            if (best == null) { phaseT0 = age - 8.0; return; }
-            subject = best;
-            subject.Cls = rnd.Next(100) < 70 ? 1 : 2;
-            subject.Seen = true;
-            Intel.Report(subject.Num, subject.Name, "DISTRICT " + (subject.D + 1).ToString("00", CultureInfo.InvariantCulture), subject.Cls);
-            Intel.Tracking = true; Intel.SubNumber = subject.Num; Intel.SubName = subject.Name; Intel.SubClass = subject.Cls; Intel.SubSince = DataScene.Now();
-            trail.Clear(); trail.Add(new PointF(subject.X, subject.Y));
-            phase = 1; phaseT0 = age;
+            foreach (Walker w in walkers) { if (w.Car) continue; float dx = w.X - x, dy = w.Y - y, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = w; } }
+            return best;
         }
 
         static void Brackets(Graphics g, Pen p, float x, float y, float h)
@@ -671,6 +752,52 @@ namespace HackerLock
 
         static Color ClassColor(int c) { return c == 2 ? Pal.Red : c == 1 ? Pal.Yellow : Pal.Pale; }
 
+        PointF ToScreen(float x, float y) { return new PointF((x - vx0) * zoom, (y - vy0) * zoom); }
+
+        // the traffic light heads at every crossing on the screen: a dot on each of the four sides, in the colour of the street it faces
+        void DrawLights(Graphics g)
+        {
+            float rad = Math.Max(1.4f, 1.5f * zoom);
+            Color[] lc = { Color.FromArgb(60, 255, 110), Color.FromArgb(255, 190, 40), Color.FromArgb(255, 60, 50) };
+            for (int d = 0; d < map.Districts; d++)
+            {
+                float e1x, e1y; map.Axes(d, out e1x, out e1y);
+                float e2x = -e1y, e2y = e1x, b = map.Block(d), sx = map.Sx(d), sy = map.Sy(d);
+                float amin = 1e9f, amax = -1e9f, bmin = 1e9f, bmax = -1e9f;
+                for (int c = 0; c < 4; c++)
+                {
+                    float px = (c % 2 == 0 ? vx0 : vx0 + vw) - sx, py = (c < 2 ? vy0 : vy0 + vh) - sy;
+                    float a = (px * e1x + py * e1y) / b, bb = (px * e2x + py * e2y) / b;
+                    amin = Math.Min(amin, a); amax = Math.Max(amax, a); bmin = Math.Min(bmin, bb); bmax = Math.Max(bmax, bb);
+                }
+                for (int a = (int)Math.Floor(amin); a <= (int)Math.Ceiling(amax); a++)
+                    for (int c = (int)Math.Floor(bmin); c <= (int)Math.Ceiling(bmax); c++)
+                    {
+                        float x = sx + e1x * a * b + e2x * c * b, y = sy + e1y * a * b + e2y * c * b;
+                        if (x < vx0 - 10f || x > vx0 + vw + 10f || y < vy0 - 10f || y > vy0 + vh + 10f || !map.OnStreet(d, x, y)) continue;
+                        float t0, t1;
+                        if (!map.LineRange(d, 0, c, out t0, out t1) || a * b < t0 || a * b > t1) continue;
+                        if (!map.LineRange(d, 1, a, out t0, out t1) || c * b < t0 || c * b > t1) continue;
+                        PointF p = ToScreen(x, y);
+                        int s0 = LightState(d, a, c, 0), s1 = LightState(d, a, c, 1);
+                        float o = 4.8f * zoom;
+                        using (SolidBrush b0 = new SolidBrush(lc[s0])) { g.FillEllipse(b0, p.X + e1x * o - rad, p.Y + e1y * o - rad, rad * 2f, rad * 2f); g.FillEllipse(b0, p.X - e1x * o - rad, p.Y - e1y * o - rad, rad * 2f, rad * 2f); }
+                        using (SolidBrush b1 = new SolidBrush(lc[s1])) { g.FillEllipse(b1, p.X + e2x * o - rad, p.Y + e2y * o - rad, rad * 2f, rad * 2f); g.FillEllipse(b1, p.X - e2x * o - rad, p.Y - e2y * o - rad, rad * 2f, rad * 2f); }
+                    }
+            }
+        }
+
+        // a banner at the top: what the Machine is doing now
+        void DrawBanner(Graphics g, Look look, string l1, string l2, Color col)
+        {
+            float x0 = 640f, x1 = f.W - 480f, w = Math.Min(x1 - x0, 760f), x = (x0 + x1) / 2f - w / 2f, y = 36f;
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(185, 0, 10, 16))) g.FillRectangle(bg, x, y, w, 66f);
+            using (Pen e = new Pen(Color.FromArgb(220, col), 1.4f)) g.DrawRectangle(e, x, y, w, 66f);
+            using (SolidBrush b = new SolidBrush(col)) g.FillRectangle(b, x, y, 5f, 66f);
+            using (SolidBrush b = new SolidBrush(col)) g.DrawString(l1, look.Mid, b, x + 18f, y + 8f);
+            using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(l2, look.Small, b, x + 18f, y + 38f);
+        }
+
         public override void Draw(Graphics g)
         {
             g.Clear(Color.Black);
@@ -678,52 +805,58 @@ namespace HackerLock
             if (img == null) return;
             vw = f.W / zoom; vh = f.H / zoom;
             vx0 = Math.Max(0f, Math.Min(CityMap.MW - vw, cx - vw / 2f)); vy0 = Math.Max(0f, Math.Min(CityMap.MH - vh, cy - vh / 2f));
-            GraphicsState st = g.Save();
+            GraphicsState st0 = g.Save();
             g.InterpolationMode = InterpolationMode.HighQualityBilinear;
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.SmoothingMode = SmoothingMode.None;
             g.CompositingMode = CompositingMode.SourceCopy;
             g.DrawImage(img, new RectangleF(0, 0, f.W, f.H), new RectangleF(vx0, vy0, vw, vh), GraphicsUnit.Pixel);
-            g.Restore(st);
+            g.Restore(st0);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float sc = zoom;
             Look look = f.Look;
+            double st = age - stageT0;
+
+            if (sc >= 0.95f) DrawLights(g);
 
             // where the one being followed has been
-            if (subject != null && trail.Count > 1)
+            if (subject != null && trail.Count > 1 && stage >= 3)
             {
                 PointF[] tp = new PointF[trail.Count];
-                for (int i = 0; i < tp.Length; i++) tp[i] = new PointF((trail[i].X - vx0) * sc, (trail[i].Y - vy0) * sc);
+                for (int i = 0; i < tp.Length; i++) tp[i] = ToScreen(trail[i].X, trail[i].Y);
                 using (Pen tr = new Pen(Color.FromArgb(150, ClassColor(subject.Cls)), 1.6f)) g.DrawLines(tr, tp);
             }
 
-            // the people and cars, and the box the Machine puts round each
+            // the people and cars, and the box the Machine puts round each (not from far out, where they would be specks)
             int people = 0, cars = 0;
             List<Walker> labelled = new List<Walker>();
-            using (SolidBrush person = new SolidBrush(Color.FromArgb(235, 232, 240, 255)))
-            using (SolidBrush carB = new SolidBrush(Color.FromArgb(235, 255, 214, 120)))
-            using (Pen irr = new Pen(Color.FromArgb(120, 222, 228, 234), 1f))
-            using (Pen rel = new Pen(Color.FromArgb(230, 255, 206, 40), 1.4f))
-            using (Pen thr = new Pen(Color.FromArgb(240, 235, 58, 58), 1.6f))
-                foreach (Walker w in walkers)
-                {
-                    float sx = (w.X - vx0) * sc, sy = (w.Y - vy0) * sc;
-                    if (sx < -10f || sy < -10f || sx > f.W + 10f || sy > f.H + 10f) continue;
-                    if (w.Car) cars++; else people++;
-                    if (!w.Seen) { w.Seen = true; Intel.Report(w.Num, w.Name, "DISTRICT " + (w.D + 1).ToString("00", CultureInfo.InvariantCulture), w.Cls); }
-                    if (!w.Car) g.FillEllipse(person, sx - 1.8f, sy - 1.8f, 3.6f, 3.6f);
-                    else
+            if (sc >= 0.95f)
+            {
+                using (SolidBrush person = new SolidBrush(Color.FromArgb(235, 232, 240, 255)))
+                using (SolidBrush carB = new SolidBrush(Color.FromArgb(235, 255, 214, 120)))
+                using (Pen irr = new Pen(Color.FromArgb(120, 222, 228, 234), 1f))
+                using (Pen rel = new Pen(Color.FromArgb(230, 255, 206, 40), 1.4f))
+                using (Pen thr = new Pen(Color.FromArgb(240, 235, 58, 58), 1.6f))
+                    foreach (Walker w in walkers)
                     {
-                        float hl = 4.2f * sc, hw = 1.3f * sc;
-                        PointF[] q = { new PointF(sx - w.Hx * hl - w.Hy * hw, sy - w.Hy * hl + w.Hx * hw), new PointF(sx + w.Hx * hl - w.Hy * hw, sy + w.Hy * hl + w.Hx * hw), new PointF(sx + w.Hx * hl + w.Hy * hw, sy + w.Hy * hl - w.Hx * hw), new PointF(sx - w.Hx * hl + w.Hy * hw, sy - w.Hy * hl - w.Hx * hw) };
-                        g.FillPolygon(carB, q);
+                        float sx = (w.X - vx0) * sc, sy = (w.Y - vy0) * sc;
+                        if (sx < -10f || sy < -10f || sx > f.W + 10f || sy > f.H + 10f) continue;
+                        if (w.Car) cars++; else people++;
+                        if (!w.Seen) { w.Seen = true; Intel.Report(w.Num, w.Name, "DISTRICT " + (w.D + 1).ToString("00", CultureInfo.InvariantCulture), w.Cls); }
+                        if (!w.Car) g.FillEllipse(person, sx - 1.8f, sy - 1.8f, 3.6f, 3.6f);
+                        else
+                        {
+                            float hl = 4.2f * sc, hw = 1.3f * sc;
+                            PointF[] q = { new PointF(sx - w.Hx * hl - w.Hy * hw, sy - w.Hy * hl + w.Hx * hw), new PointF(sx + w.Hx * hl - w.Hy * hw, sy + w.Hy * hl + w.Hx * hw), new PointF(sx + w.Hx * hl + w.Hy * hw, sy + w.Hy * hl - w.Hx * hw), new PointF(sx - w.Hx * hl + w.Hy * hw, sy - w.Hy * hl - w.Hx * hw) };
+                            g.FillPolygon(carB, q);
+                        }
+                        if (w == subject || w == probe) continue;
+                        float h = (w.Car ? 8.5f : 6f) * Math.Min(2.2f, 0.7f + 0.55f * sc);
+                        Brackets(g, w.Cls == 2 ? thr : w.Cls == 1 ? rel : irr, sx, sy, h);
+                        if (w.Cls > 0 && labelled.Count < 7) labelled.Add(w);
                     }
-                    if (w == subject) continue;
-                    float h = (w.Car ? 8.5f : 6f) * Math.Min(2.2f, 0.7f + 0.55f * sc);
-                    Brackets(g, w.Cls == 2 ? thr : w.Cls == 1 ? rel : irr, sx, sy, h);
-                    if (w.Cls > 0 && labelled.Count < 7) labelled.Add(w);
-                }
-            Intel.PeopleInView = people; Intel.CarsInView = cars;
+                Intel.PeopleInView = people; Intel.CarsInView = cars;
+            }
             using (SolidBrush plate = new SolidBrush(Color.FromArgb(140, 0, 0, 0)))
                 foreach (Walker w in labelled)
                 {
@@ -734,26 +867,120 @@ namespace HackerLock
                     using (SolidBrush b = new SolidBrush(ClassColor(w.Cls))) g.DrawString(t, look.Tiny, b, sx + 10f, sy - 19f);
                 }
 
-            // the subject: a big box, closing in, and the file on them
-            if (subject != null && follow > 0f)
+            switch (stage)
             {
-                float sx = (subject.X - vx0) * sc, sy = (subject.Y - vy0) * sc;
-                Color c = ClassColor(subject.Cls);
-                float closing = 1f - Smooth(follow);
-                float h = 15f + 60f * closing + 2.5f * (float)Math.Sin(age * 5.0);
-                using (Pen p = new Pen(Color.FromArgb(240, c), 2.2f)) Brackets(g, p, sx, sy, h);
-                using (Pen p = new Pen(Color.FromArgb((int)(120 * Smooth(follow)), c), 1f)) { g.DrawLine(p, sx - h - 24f, sy, sx - h - 4f, sy); g.DrawLine(p, sx + h + 4f, sy, sx + h + 24f, sy); g.DrawLine(p, sx, sy - h - 24f, sx, sy - h - 4f); g.DrawLine(p, sx, sy + h + 4f, sx, sy + h + 24f); }
-                float a = Smooth(follow * 1.5f);
+                case 0: DrawSurvey(g, look, st); break;
+                case 1:
+                case 2: DrawProbe(g, look, st); break;
+                case 3:
+                case 4:
+                case 5: DrawTarget(g, look, st); break;
+            }
+        }
+
+        // the whole city from far out: a sweep, and the places that need a look turning up one by one
+        void DrawSurvey(Graphics g, Look look, double st)
+        {
+            float w = f.W, h = f.H;
+            PointF c = new PointF(w / 2f, h / 2f);
+            float ang = (float)(age * 1.2);
+            float rmax = (float)Math.Sqrt(w * w + h * h) / 2f;
+            using (Pen ring = new Pen(Color.FromArgb(50, 90, 230, 255), 1f))
+                for (int i = 1; i <= 5; i++) g.DrawEllipse(ring, c.X - rmax * i / 5f, c.Y - rmax * i / 5f, rmax * 2f * i / 5f, rmax * 2f * i / 5f);
+            for (int k = 0; k < 22; k++)
+            {
+                float a = ang - k * 0.035f;
+                using (Pen p = new Pen(Color.FromArgb(Math.Max(0, 120 - k * 5), 90, 230, 255), 2f)) g.DrawLine(p, c.X, c.Y, c.X + (float)Math.Cos(a) * rmax, c.Y + (float)Math.Sin(a) * rmax);
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                double born = 2.0 + i * 1.7;
+                if (st < born) continue;
+                PointF p = ToScreen(cand[i].X, cand[i].Y);
+                float a = Math.Min(1f, (float)((st - born) / 0.6));
+                float r = 16f + (float)((st - born) * 22.0 % 30.0);
+                using (Pen e = new Pen(Color.FromArgb((int)(220 * a), Pal.Yellow), 2f)) { g.DrawEllipse(e, p.X - 14f, p.Y - 14f, 28f, 28f); }
+                using (Pen e = new Pen(Color.FromArgb((int)(110 * a * (1f - (r - 16f) / 30f)), Pal.Yellow), 1.4f)) g.DrawEllipse(e, p.X - r, p.Y - r, r * 2f, r * 2f);
+                using (SolidBrush plate = new SolidBrush(Color.FromArgb((int)(170 * a), 0, 0, 0))) g.FillRectangle(plate, p.X + 18f, p.Y - 10f, 150f, 18f);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Yellow))) g.DrawString("CANDIDATE " + (i + 1) + "  //  " + (int)(30 + 40 * (0.5 + 0.5 * Math.Sin(age * 3 + i))) + "%", look.Tiny, b, p.X + 22f, p.Y - 8f);
+            }
+            long scanned = (long)(Intel.Classified % 1000000000L + st * 3200000.0);
+            DrawBanner(g, look, "SURVEYING THE CITY", "SCANNING " + scanned.ToString("N0", CultureInfo.InvariantCulture) + " NUMBERS  //  LOOKING FOR A MATCH", Pal.Green);
+        }
+
+        // one candidate looked at closely: a person is picked out, compared, and dismissed
+        void DrawProbe(Graphics g, Look look, double st)
+        {
+            int n = stage;
+            if (probe != null && zoom > 1.2f)
+            {
+                PointF p = ToScreen(probe.X, probe.Y);
+                float close = 1f - Smooth((float)((st - 2.4) / 0.8));
+                float h = 14f + 50f * close;
+                bool done = st > DCand - 2.1;
+                Color col = done ? Pal.Red : Pal.Yellow;
+                using (Pen pen = new Pen(Color.FromArgb(240, col), 2f)) Brackets(g, pen, p.X, p.Y, h);
+                string t1 = (done ? "NO MATCH  " : "COMPARING  ") + (int)(probeScore * 100f) + "%";
+                SizeF sz = g.MeasureString(t1, look.Small);
+                using (SolidBrush plate = new SolidBrush(Color.FromArgb(180, 0, 0, 0))) g.FillRectangle(plate, p.X + h + 8f, p.Y - 22f, Math.Max(sz.Width, 170f) + 6f, 40f);
+                using (SolidBrush b = new SolidBrush(col)) g.DrawString(t1, look.Small, b, p.X + h + 10f, p.Y - 21f);
+                using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(probe.Num, look.Tiny, b, p.X + h + 10f, p.Y - 2f);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 255, 255, 255))) g.FillRectangle(b, p.X + h + 10f, p.Y + 12f, 150f, 4f);
+                using (SolidBrush b = new SolidBrush(col)) g.FillRectangle(b, p.X + h + 10f, p.Y + 12f, 150f * Math.Min(1f, probeScore / Math.Max(0.01f, probeFinal)), 4f);
+            }
+            DrawBanner(g, look, "ANALYSING  //  CANDIDATE " + n + " OF 3", probe != null && st > 2.4 ? "COMPARING " + probe.Num + " AGAINST THE TARGET" : "GOING IN ON THE PLACE", Pal.Yellow);
+        }
+
+        // the target found, then their phone broken into
+        void DrawTarget(Graphics g, Look look, double st)
+        {
+            if (subject == null) return;
+            float a = stage == 5 ? 1f - Smooth((float)(st / 1.6)) : Smooth((float)(st / 0.8));
+            if (a < 0.02f) { if (stage == 5) DrawBanner(g, look, "ACCESS COMPLETE", "EVERYTHING ON THE PHONE IS COPIED  //  BACK TO THE CITY", Pal.Green); return; }
+            PointF p = ToScreen(subject.X, subject.Y);
+            Color c = ClassColor(subject.Cls);
+            float closing = stage == 3 ? 1f - Smooth((float)(st / 3.5)) : 0f;
+            float h = 15f + 60f * closing + 2.5f * (float)Math.Sin(age * 5.0);
+            if (zoom > 1.2f)
+            {
+                using (Pen pen = new Pen(Color.FromArgb((int)(240 * a), c), 2.2f)) Brackets(g, pen, p.X, p.Y, h);
+                using (Pen pen = new Pen(Color.FromArgb((int)(120 * a), c), 1f)) { g.DrawLine(pen, p.X - h - 24f, p.Y, p.X - h - 4f, p.Y); g.DrawLine(pen, p.X + h + 4f, p.Y, p.X + h + 24f, p.Y); g.DrawLine(pen, p.X, p.Y - h - 24f, p.X, p.Y - h - 4f); g.DrawLine(pen, p.X, p.Y + h + 4f, p.X, p.Y + h + 24f); }
                 using (SolidBrush plate = new SolidBrush(Color.FromArgb((int)(170 * a), 0, 0, 0)))
                 using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), c)))
                 {
-                    string t1 = (subject.Cls == 2 ? "THREAT  " : "RELEVANT  ") + subject.Num;
+                    string t1 = (stage == 3 ? "MATCH 98.7%  " : subject.Cls == 2 ? "THREAT  " : "RELEVANT  ") + subject.Num;
                     SizeF sz = g.MeasureString(t1, look.Small);
-                    g.FillRectangle(plate, sx + h + 8f, sy - 22f, sz.Width + 6f, 18f);
-                    g.DrawString(t1, look.Small, b, sx + h + 10f, sy - 21f);
+                    g.FillRectangle(plate, p.X + h + 8f, p.Y - 22f, sz.Width + 6f, 18f);
+                    g.DrawString(t1, look.Small, b, p.X + h + 10f, p.Y - 21f);
                 }
-                DrawFile(g, look, a);
             }
+            DrawFile(g, look, a);
+            if (stage == 3) DrawBanner(g, look, "TARGET FOUND", "MATCH 98.7%  //  " + subject.Name, Pal.Red);
+            else if (stage == 4) DrawBanner(g, look, "BREAKING INTO THE PHONE", ((int)(Intel.HackProgress * 100f)) + "%  //  " + subject.Num, Pal.Red);
+            else DrawBanner(g, look, "ACCESS COMPLETE", "EVERYTHING ON THE PHONE IS COPIED  //  BACK TO THE CITY", Pal.Green);
+            if (stage >= 4) DrawHack(g, look, a);
+        }
+
+        // the terminal that breaks into the phone, step by step
+        void DrawHack(Graphics g, Look look, float a)
+        {
+            float x = f.W - 460f, y = 290f, w = 424f, h = 372f;
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb((int)(190 * a), 0, 8, 6))) g.FillRectangle(bg, x, y, w, h);
+            using (Pen e = new Pen(Color.FromArgb((int)(200 * a), Pal.Green), 1f)) g.DrawRectangle(e, x, y, w, h);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Green))) g.DrawString("ROOT@MACHINE  //  PHONE", look.Tiny, b, x + 14f, y + 10f);
+            int rows = 15;
+            int from = Math.Max(0, hackShown.Count - rows);
+            for (int i = from; i < hackShown.Count; i++)
+            {
+                Color col = Color.FromArgb(150, 200, 180);
+                string line = hackShown[i];
+                if (line.StartsWith("[+]")) col = Color.FromArgb(120, 255, 150); else if (line.StartsWith("[-]")) col = Color.FromArgb(255, 190, 80);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), col))) g.DrawString(line.Length > 52 ? line.Substring(0, 52) : line, look.Term, b, x + 14f, y + 34f + (i - from) * 20f);
+            }
+            float p = Intel.HackProgress;
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(70 * a), 255, 255, 255))) g.FillRectangle(b, x + 14f, y + h - 30f, w - 28f, 8f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), p >= 0.99f ? Pal.Green : Pal.Red))) g.FillRectangle(b, x + 14f, y + h - 30f, (w - 28f) * Math.Max(0f, Math.Min(1f, p)), 8f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Pale))) g.DrawString("BREACH " + (int)(p * 100f) + "%", look.Tiny, b, x + 14f, y + h - 50f);
         }
 
         // the subject's file, top right

@@ -31,6 +31,9 @@ namespace HackerLock
         public static int SubClass;
         public static double SubSince;
         public static float SubSpeed;
+        public static string Phase = "";
+        public static readonly List<string> HackLines = new List<string>();
+        public static float HackProgress;
 
         public static string NewNumber() { return rnd.Next(100, 900).ToString(CultureInfo.InvariantCulture) + "-" + rnd.Next(10, 99).ToString(CultureInfo.InvariantCulture) + "-" + rnd.Next(1000, 9999).ToString(CultureInfo.InvariantCulture); }
         public static string NewName() { return First[rnd.Next(First.Length)] + " " + Last[rnd.Next(Last.Length)]; }
@@ -152,6 +155,21 @@ namespace HackerLock
                     "NAME      " + Intel.SubName, "CLASS     " + Intel.ClassName[Intel.SubClass], "WHERE     " + Intel.SubWhere,
                     "SPEED     " + (Intel.SubSpeed * 1.3f).ToString("0.0", ci) + " M/S", "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
                 for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(lines[i], look.Term, b, sx + 14f, sy + 120f + i * 24f);
+            }
+            // what the Machine is doing now, and the break-in as it goes
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("NOW", look.Tiny, b, sx + 14f, sy + 270f);
+            using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(Intel.Phase, look.Mid, b, sx + 14f, sy + 288f);
+            if (Intel.HackLines.Count > 0)
+            {
+                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("PHONE  //  BREACH " + (int)(Intel.HackProgress * 100f) + "%", look.Tiny, b, sx + 14f, sy + 330f);
+                for (int i = 0; i < Intel.HackLines.Count; i++)
+                {
+                    string line = Intel.HackLines[i];
+                    Color col = line.StartsWith("[+]") ? Color.FromArgb(120, 255, 150) : line.StartsWith("[-]") ? Color.FromArgb(255, 190, 80) : Color.FromArgb(150, 200, 180);
+                    using (SolidBrush b = new SolidBrush(col)) g.DrawString(line.Length > 48 ? line.Substring(0, 48) : line, look.Small, b, sx + 14f, sy + 352f + i * 19f);
+                }
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 255, 255, 255))) g.FillRectangle(b, sx + 14f, sy + 352f + 14 * 19f + 6f, sw - 28f, 6f);
+                using (SolidBrush b = new SolidBrush(Intel.HackProgress >= 0.99f ? Pal.Green : Pal.Red)) g.FillRectangle(b, sx + 14f, sy + 352f + 14 * 19f + 6f, (sw - 28f) * Math.Min(1f, Intel.HackProgress), 6f);
             }
         }
 
