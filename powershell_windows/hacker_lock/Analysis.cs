@@ -79,7 +79,7 @@ namespace HackerLock
 
         // law enforcement assets sent to a threat: ground units follow the real streets to them, air units fly straight in
         class Unit : Person { public int Kind; public List<int> Path = new List<int>(); public int Idx; public bool Direct, OnScene, Leaving, OffRoad, Away; public int Replans; public float StopR, V, Best = 1e9f; public double LeaveT; }
-        class Incident { public Person T; public List<Unit> U = new List<Unit>(); public double T0, StateT, Hold; public int State; }      // State: 0 en route, 1 on scene (containing), 2 neutralized
+        class Incident { public Person T; public List<Unit> U = new List<Unit>(); public double T0, StateT, Hold, DriveT; public int State; public float TSp; public bool Driver; }      // State: 0 en route, 1 on scene (containing), 2 neutralized
         static readonly string[] UnitKind = { "PATROL", "TACTICAL", "DRONE", "AIR" };
         static readonly float[] UnitSpeed = { 11f, 10f, 13f, 24f };                    // metres per second (a patrol car in a city: about 40 km/h)
         readonly List<Incident> incidents = new List<Incident>();
@@ -549,7 +549,7 @@ namespace HackerLock
                 if (inc.State == 0)
                 {
                     bool any = false; foreach (Unit u in inc.U) if (u.OnScene) any = true;
-                    if (any) { inc.State = 1; inc.StateT = t; inc.T.Sp = 0f; AddLog(inc.T.Id + "  SCENE SECURED", 1); }
+                    if (any) { inc.State = 1; inc.StateT = t; inc.TSp = inc.T.Sp; inc.T.Sp = 0f; AddLog(inc.T.Id + "  SCENE SECURED", 1); }
                 }
                 else if (inc.State == 1)
                 {
@@ -566,12 +566,21 @@ namespace HackerLock
                     {
                         inc.State = 3; inc.StateT = t;
                         foreach (Unit u in inc.U) { u.OnScene = true; u.Leaving = true; u.V = 0f; u.LeaveT = t + rnd.NextDouble() * 2.0; }
+                        if (inc.T.Car)
+                        {
+                            // the suspect's car is not left in the street: an officer drives it away (one from the helicopter, which sets down and waits for him, if there is one)
+                            inc.Driver = true; inc.DriveT = t + 3.0 + rnd.NextDouble() * 2.0;
+                            Unit heli = null; foreach (Unit u in inc.U) if (u.Kind == 3) heli = u;
+                            if (heli != null) heli.LeaveT = inc.DriveT + 6.0;
+                            AddLog(inc.T.Id + (heli != null ? "  OFFICER FROM " + heli.Name + " DRIVES VEHICLE AWAY" : "  OFFICER DRIVES VEHICLE AWAY"), 4);
+                        }
                     }
                 }
                 else
                 {
+                    if (inc.Driver && t >= inc.DriveT) { inc.Driver = false; inc.T.Sp = inc.TSp > 0f ? inc.TSp * 0.8f : 7f * Scale; }       // the officer pulls away in the suspect's car
                     for (int j = inc.U.Count - 1; j >= 0; j--) if (LeaveStep(inc.U[j], inc, dt)) inc.U.RemoveAt(j);
-                    if (inc.U.Count == 0) incidents.RemoveAt(i);
+                    if (inc.U.Count == 0) { if (inc.T.Car) { inc.T.Cls = 0; inc.T.Neut = false; } incidents.RemoveAt(i); }
                 }
             }
         }
@@ -1275,7 +1284,7 @@ namespace HackerLock
                         y += small.Height + 2;
                         foreach (Unit u in dinc.U)
                         {
-                            using (SolidBrush b = new SolidBrush(Color.FromArgb(222, 228, 234))) g.DrawString(u.Name.PadRight(12) + (u.Leaving ? (t < u.LeaveT ? "ON SCENE" : u.Kind < 2 && !u.OffRoad ? "BACK TO PATROL" : "RETURNING") : u.OnScene ? "ON SCENE" : "ETA " + Eta(u, sel) + "S"), small, b, cx, y, sf);
+                            using (SolidBrush b = new SolidBrush(Color.FromArgb(222, 228, 234))) g.DrawString(u.Name.PadRight(12) + (u.Leaving ? (t < u.LeaveT ? (u.Kind == 3 && dinc.T.Car ? "LANDED" : "ON SCENE") : u.Kind < 2 && !u.OffRoad ? "BACK TO PATROL" : "RETURNING") : u.OnScene ? "ON SCENE" : "ETA " + Eta(u, sel) + "S"), small, b, cx, y, sf);
                             y += small.Height + 1;
                         }
                         y += 3;
@@ -1536,7 +1545,7 @@ namespace HackerLock
                     {
                         if (inc.State < 2) using (Pen sp = new Pen(Color.FromArgb(55, 255, 255, 255), 1.2f)) g.DrawLine(sp, sx, sy, tx, ty);
                         if (inc.State < 2) using (SolidBrush sb = new SolidBrush(Color.FromArgb(34, 255, 255, 255))) g.FillEllipse(sb, tx - 16f * k, ty - 16f * k, 32f * k, 32f * k);
-                        float r = 6.5f * k, ang = (float)(t * 14.0);
+                        float r = 6.5f * k, ang = (float)(t * (u.Leaving && t < u.LeaveT && inc.T.Car ? 2.5 : 14.0));
                         using (SolidBrush b = new SolidBrush(Color.FromArgb(240, 84, 163, 255))) g.FillEllipse(b, sx - r, sy - r, 2 * r, 2 * r);
                         using (Pen pen = new Pen(Color.FromArgb(200, 222, 228, 234), 1.4f))
                             for (int q = 0; q < 2; q++) { float a = ang + q * 1.5708f; g.DrawLine(pen, sx - (float)Math.Cos(a) * 2f * r, sy - (float)Math.Sin(a) * 2f * r, sx + (float)Math.Cos(a) * 2f * r, sy + (float)Math.Sin(a) * 2f * r); }
