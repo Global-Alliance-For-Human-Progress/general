@@ -1,6 +1,6 @@
 # Hacker Lock
 
-A live screensaver for the world's best hacker: a hacker map that follows one person, or one aircraft, from
+A live screensaver for the world's best hacker: a hacker map that follows one person, on foot or in a car, from
 orbit down to the street, tracks them for a while and breaks into their phone.
 
 - **One look.** The globe, the flat world map and the city are all the same dark blue and teal: the same sea, land,
@@ -8,8 +8,8 @@ orbit down to the street, tracks them for a while and breaks into their phone.
 - **The globe.** Display 1 starts on a globe turning slowly (Natural Earth: countries, borders, lakes, 7,000
   cities) with a counter of everyone on Earth. The count runs on with the clock (about 2.2 more people a second
   from 8,250,000,000 at the start of 2026), so it is never the same number twice, and so are the other big
-  counters. The Machine looks at some places, close and from afar, and picks one subject: someone on foot, someone
-  in a car, or an aircraft on a long flight.
+  counters. The Machine looks at some places, close and from afar, and picks one subject: someone on foot or someone
+  in a car.
 - **One continuous zoom.** The globe turns to the subject and zooms in until it is nearly flat. Then the flat
   world map fades in at exactly the same scale and the zoom carries on through the map of the world, the region,
   the city and right down to the street (about 0.15 to 0.2 metres a pixel on foot). All the pictures for the zoom
@@ -20,8 +20,7 @@ orbit down to the street, tracks them for a while and breaks into their phone.
   Machine is breaking into (routers, air traffic radar, SCADA, CCTV hubs). In the city: thousands of cars and
   people (more than half in the middle of the city), every house a device, every traffic light live.
 - **Tracking and hacking.** The subject is locked on, a satellite beam comes down on them, a terminal runs
-  commands and hex dumps, and a ring fills while their phone (or the aircraft's transponder, ACARS and flight
-  systems) is attacked in steps, sometimes refused and retried. Then they are classified (irrelevant, relevant,
+  commands and hex dumps, and a ring fills while their phone is attacked in steps, sometimes refused and retried. Then they are classified (irrelevant, relevant,
   possible victim, possible perpetrator, unknown) with a score and what was found. Everything about them is made up.
 - **Other displays.** Display 2: population by region, what the Machine controls (also running on the clock), live
   intrusions by city, live graphs, a 24 hour activity heat map and how many were classified as what. Display 3:
@@ -55,7 +54,7 @@ overpass-api.de. The saver itself never connects to anything. Map data (c) OpenS
 | `Saver.cs` | The window, one per display, and the parts every scene shares |
 | `WorldScene.cs`, `GlobeRender.cs` | Display 1: the globe, choosing the subject, and the fade from the globe to the flat map and back |
 | `WorldSim.cs`, `WorldData.cs` | The world: population, live graphs, pings; Natural Earth data |
-| `SatScene.cs` | The flat map from the world down to the street: the painted pictures, the zoom, the people, cars and the one aircraft that is followed (drawn as an airliner with engines, tail and lights), the target card |
+| `SatScene.cs` | The flat map from the world down to the street: the painted pictures, the zoom, the people and cars, the target card |
 | `Targets.cs` | The subject: detect, track, break into, classify |
 | `Overlay.cs` | What moves over the world: satellites, ships, bases, data tunnels and the intrusion list |
 | `Dash.cs` | The other displays: registry and subject file |
