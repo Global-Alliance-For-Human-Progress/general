@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WhatsApp Web Keep Alive, Emoji Triple Click, Chat List Scroll Lock and Hidden Chats Search
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.31.4
-// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar
+// @version      2026.12.31.5
+// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar. Both buttons can be dragged anywhere and remember their position
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
 // @grant        none
@@ -238,26 +238,97 @@
     onSearchChanged(input ? input.value : '');
   }, 100);
 
+  // Positions the user dragged the buttons to, remembered per button
+  const POS_KEY = 'tm-wa-button-positions';
+  function loadPositions() {
+    try { return JSON.parse(localStorage.getItem(POS_KEY)) || {}; } catch (e) { return {}; }
+  }
+  function savePosition(id, left, top) {
+    try {
+      const all = loadPositions();
+      all[id] = { left, top };
+      localStorage.setItem(POS_KEY, JSON.stringify(all));
+    } catch (e) { /* ignore */ }
+  }
+  function placeButton(btn, left, top) {
+    const maxLeft = Math.max(0, window.innerWidth - btn.offsetWidth);
+    const maxTop = Math.max(0, window.innerHeight - btn.offsetHeight);
+    btn.style.left = Math.min(Math.max(0, left), maxLeft) + 'px';
+    btn.style.top = Math.min(Math.max(0, top), maxTop) + 'px';
+    btn.style.bottom = 'auto';
+  }
+
+  // Drag a button anywhere; a press that barely moves still counts as a click
+  function makeDraggable(btn, id) {
+    let startX, startY, startLeft, startTop, pressed = false, dragging = false;
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const r = btn.getBoundingClientRect();
+      startX = e.clientX; startY = e.clientY; startLeft = r.left; startTop = r.top;
+      pressed = true; dragging = false;
+      btn.setPointerCapture(e.pointerId);
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!pressed) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!dragging && Math.hypot(dx, dy) < 5) return;
+      dragging = true;
+      btn.style.cursor = 'grabbing';
+      placeButton(btn, startLeft + dx, startTop + dy);
+    });
+    const end = (e) => {
+      if (!pressed) return;
+      pressed = false;
+      btn.style.cursor = 'pointer';
+      if (btn.hasPointerCapture(e.pointerId)) btn.releasePointerCapture(e.pointerId);
+      if (dragging) {
+        const r = btn.getBoundingClientRect();
+        savePosition(id, r.left, r.top);
+        // swallow the click that follows a drag so it does not toggle the option
+        btn.dataset.justDragged = '1';
+        setTimeout(() => { delete btn.dataset.justDragged; }, 0);
+      }
+    };
+    btn.addEventListener('pointerup', end);
+    btn.addEventListener('pointercancel', end);
+  }
+
+  // keep dragged buttons on screen if the window shrinks
+  origAdd.call(window, 'resize', () => {
+    document.querySelectorAll('.tm-wa-btn').forEach((btn) => {
+      if (btn.style.bottom === 'auto') {
+        const r = btn.getBoundingClientRect();
+        placeButton(btn, r.left, r.top);
+      }
+    });
+  });
+
   function makeToggleButton(id, bottom, title, labelOn, labelOff, isOn, setOn) {
     if (!document.body || document.getElementById(id)) return;
     const btn = document.createElement('button');
     btn.id = id;
+    btn.className = 'tm-wa-btn';
     btn.type = 'button';
     btn.title = title;
     btn.style.cssText = 'position:fixed;left:76px;bottom:' + bottom + 'px;z-index:2147483647;color:#fff;border:0;' +
       'padding:6px 12px;border-radius:16px;font-size:12px;font-weight:600;cursor:pointer;' +
-      'box-shadow:0 2px 8px rgba(0,0,0,.35);opacity:.85;';
+      'box-shadow:0 2px 8px rgba(0,0,0,.35);opacity:.85;touch-action:none;user-select:none;';
     const paint = () => {
       btn.textContent = isOn() ? labelOn : labelOff;
       btn.style.background = isOn() ? '#00a884' : '#667781';
     };
     paint();
+    makeDraggable(btn, id);
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (btn.dataset.justDragged) return;
       setOn(!isOn());
       paint();
     });
     document.body.appendChild(btn);
+    const saved = loadPositions()[id];
+    if (saved) placeButton(btn, saved.left, saved.top);
   }
 
   function ensureButtons() {
