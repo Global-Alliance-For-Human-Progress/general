@@ -69,14 +69,16 @@ namespace HackerLock
         // how the machine goes about it: a plain scan, a hunt for one named target, and the things that go wrong (lost, unresolved, not found)
         static readonly string[] FailMsgs = { "FACE NOT RESOLVED", "SUBJECT LOST", "LOW CONFIDENCE", "OCCLUDED", "NO DATABASE MATCH", "SIGNAL DEGRADED" };
         static readonly string[] Jobs = { "NURSE", "COURIER", "ACCOUNTANT", "CHEF", "DRIVER", "STUDENT", "LAWYER", "ENGINEER", "UNEMPLOYED", "SECURITY GUARD", "TEACHER", "BANKER", "PILOT", "DEALER" };
+        const float MapShare = 0.66f;        // the share of the pane that is the street map, the rest is the side panel
         static readonly Color Orange = Color.FromArgb(255, 255, 140, 50);
 
-        class Cand { public Person P; public double T0, Dur; public int Pct; }
+        class Cand { public Person P; public double T0, Dur; public int Pct, Seed; }
         readonly List<Cand> cands = new List<Cand>();
         readonly List<PointF> trail = new List<PointF>();
         double nextCand, trailT;
         int style, attempt, maxAttempt;
-        double failAt = -1, failT, retryAfter, huntT0, bannerUntil;
+        double failAt = -1, failT, retryAfter, huntT0, bannerUntil, acqT0;
+        int progSeed;
         bool failed, lost, hunting, huntFound, huntLock;
         string failMsg = "", huntId = "", huntSector = "", huntBanner = "";
         int huntPct;
@@ -94,7 +96,7 @@ namespace HackerLock
         public void Size(int w, int h)
         {
             Fonts(h);
-            Build((int)(w * 0.62f), h - (small.Height + 10));
+            Build((int)(w * MapShare), h - (small.Height + 10));
         }
 
         string NewId() { return rnd.Next(1000, 9999) + " " + rnd.Next(1000, 9999) + " " + rnd.Next(1000, 9999); }
@@ -110,6 +112,35 @@ namespace HackerLock
         }
 
         // ------------------------------------------------------------------ the city: a real one, from OpenStreetMap
+
+        // A progress that never climbs evenly: it holds, jumps, creeps, now and then slips back, and settles somewhere
+        // near the end value. The same seed gives the same course, so it does not shake from frame to frame.
+        static double Ragged(double x, int seed, double lo, double hi)
+        {
+            x = Math.Max(0.0, Math.Min(1.0, x));
+            Random r = new Random(seed);
+            int n = 6 + r.Next(8);
+            double[] ts = new double[n];
+            for (int i = 0; i < n; i++) ts[i] = 0.03 + r.NextDouble() * 0.85;
+            Array.Sort(ts);
+            double v = r.NextDouble() * 0.05, shown = v;
+            for (int i = 0; i <= n; i++)
+            {
+                double at, nv, len;
+                if (i < n)
+                {
+                    at = ts[i]; double roll = r.NextDouble();
+                    nv = roll < 0.15 ? v : roll < 0.3 ? v - (0.03 + r.NextDouble() * 0.1) : v + 0.02 + r.NextDouble() * r.NextDouble() * 0.4;
+                    nv = Math.Max(0.01, Math.Min(0.95, nv));
+                    len = r.NextDouble() < 0.5 ? 0.004 + r.NextDouble() * 0.012 : 0.04 + r.NextDouble() * 0.15;
+                }
+                else { at = 0.88; nv = lo + r.NextDouble() * (hi - lo); len = 0.12; }
+                if (x < at) break;
+                double k = Math.Min(1.0, (x - at) / len); k = k * k * (3.0 - 2.0 * k);
+                shown = v + (nv - v) * k; v = nv;
+            }
+            return shown;
+        }
 
         static float Dist(float ax, float ay, float bx, float by) { float dx = ax - bx, dy = ay - by; return (float)Math.Sqrt(dx * dx + dy * dy); }
 
@@ -428,7 +459,7 @@ namespace HackerLock
                 if (!dup) pool.Add(p);
             }
             if (pool.Count == 0) return;
-            Cand n = new Cand(); n.P = pool[rnd.Next(pool.Count)]; n.T0 = t; n.Dur = 1.0 + rnd.NextDouble() * 0.9; n.Pct = rnd.Next(lo, hi);
+            Cand n = new Cand(); n.P = pool[rnd.Next(pool.Count)]; n.T0 = t; n.Dur = 1.0 + rnd.NextDouble() * 0.9; n.Pct = rnd.Next(lo, hi); n.Seed = rnd.Next();
             cands.Add(n);
         }
 
@@ -450,7 +481,7 @@ namespace HackerLock
         // one go at analysing the subject: it may work, or fail at a random moment
         void BeginAttempt()
         {
-            attempt++; failed = false; lost = false; scanT0 = t;
+            attempt++; failed = false; lost = false; scanT0 = t; progSeed = rnd.Next();
             scanDur = 2.4 + rnd.NextDouble() * 3.4;
             if (rnd.NextDouble() < (huntLock ? 0.15 : 0.45)) { failAt = scanDur * (0.25 + 0.7 * rnd.NextDouble()); failMsg = FailMsgs[rnd.Next(FailMsgs.Length)]; }
             else failAt = -1;
@@ -459,7 +490,7 @@ namespace HackerLock
 
         void LockOn(Person s)
         {
-            sel = s; mode = Mode.Acquire; camNote = "LOCKING ON";
+            sel = s; mode = Mode.Acquire; camNote = "LOCKING ON"; acqT0 = t; progSeed = rnd.Next();
             double r = rnd.NextDouble();
             if (hunting && huntFound)
             {
@@ -598,7 +629,7 @@ namespace HackerLock
         {
             Fonts(h);
             int headH = small.Height + 10;
-            int mw = (int)(w * 0.62f), mh = h - headH;
+            int mw = (int)(w * MapShare), mh = h - headH;
             if (mapW != mw || mapH != mh) Build(mw, mh);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Color.FromArgb(7, 11, 15));
@@ -698,7 +729,8 @@ namespace HackerLock
                 foreach (string line in kv) { using (SolidBrush b = new SolidBrush(Color.FromArgb(222, 228, 234))) g.DrawString(line, small, b, cx, y, sf); y += small.Height + 3; }
                 for (int i = 0; i < 5; i++)
                 {
-                    double fi = Math.Max(0.0, Math.Min(1.0, (a - 0.25 - i * 0.12) / 0.2));
+                    double fr = Math.Max(0.0, Math.Min(1.0, (a - 0.2 - i * 0.1 - 0.05 * jit[10 + i]) / (0.3 + 0.1 * jit[20 + i])));
+                    double fi = fr >= 1.0 ? 1.0 : Ragged(fr, progSeed + 1 + i, 1.0, 1.0);
                     using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 172, 192))) g.DrawString(Rows[i], small, b, cx, y, sf);
                     float bx = cx + cw * 0.46f, bw = cw * 0.38f, v = sel.Score[i] * (float)fi;
                     using (SolidBrush b = new SolidBrush(Color.FromArgb(50, 255, 255, 255))) g.FillRectangle(b, bx, y + 2, bw, small.Height - 4);
@@ -761,7 +793,7 @@ namespace HackerLock
                     if (rej) { g.DrawLine(pen, sx - 7, sy - 7, sx + 7, sy + 7); g.DrawLine(pen, sx - 7, sy + 7, sx + 7, sy - 7); }
                     else Brackets(g, pen, sx, sy, hs);
                 }
-                string s = rej ? "REJECTED" : "MATCH " + (int)(cd.Pct * Math.Min(1.0, u / 0.4)) + "%";
+                string s = rej ? "REJECTED" : "MATCH " + (int)(cd.Pct * Ragged(Math.Min(1.0, u / 0.4), cd.Seed, 0.9, 1.0)) + "%";
                 using (SolidBrush b = new SolidBrush(col)) g.DrawString(s, small, b, sx + hs + 4, sy - small.Height / 2f, sf);
             }
         }
@@ -866,8 +898,8 @@ namespace HackerLock
             string tag;
             if (sel.Cls >= 0) tag = sel.Id + "  " + ClsName[sel.Cls];
             else if (failed) tag = (lost ? "SIGNAL LOST" : failMsg) + (attempt < maxAttempt ? "  RETRY " + (attempt + 1) + "/" + maxAttempt : "  GIVING UP");
-            else if (mode == Mode.Acquire) tag = huntLock ? "TARGET MATCH " + huntPct + "%" : "LOCKING ON";
-            else tag = (attempt > 1 ? "RETRY " + attempt + "/" + maxAttempt + "  " : "") + "ANALYSING  " + (int)Math.Min(99.0, frac * 100.0) + "%";
+            else if (mode == Mode.Acquire) tag = huntLock ? "TARGET MATCH " + (int)(huntPct * Ragged(Math.Min(1.0, (t - acqT0) / 1.5), progSeed, 0.92, 1.0)) + "%" : "LOCKING ON";
+            else tag = (attempt > 1 ? "RETRY " + attempt + "/" + maxAttempt + "  " : "") + "ANALYSING  " + (int)Math.Min(99.0, Ragged(frac, progSeed, 0.82, 0.99) * 100.0) + "%";
             SizeF tsz = g.MeasureString(tag, small, 10000, sf);
             float tx = Math.Max(2f, Math.Min(sx + ext + 8, mw - tsz.Width - 4)), ty = Math.Max(2f, Math.Min(mh - small.Height - 2, sy - ext - small.Height - 2));
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(bg, tx - 2, ty - 1, tsz.Width + 4, small.Height + 2);
