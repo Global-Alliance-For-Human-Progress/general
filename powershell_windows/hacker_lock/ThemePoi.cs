@@ -45,8 +45,12 @@ namespace Lock
 
         static string PoiLine(Random rnd)
         {
-            switch (rnd.Next(24))
+            switch (rnd.Next(28))
             {
+                case 24: return "[AST] ASSET " + rnd.Next(1000, 9999) + " STANDING BY";
+                case 25: return "[SYS] PREDICTING " + rnd.Next(2, 9) + " VIOLENT EVENTS IN THE NEXT HOUR";
+                case 26: return "[SYS] CORRELATING " + rnd.Next(120, 9000) + " PATTERNS ACROSS " + rnd.Next(3, 9) + " SOURCES";
+                case 27: return "[SYS] RELEVANT NUMBER " + rnd.Next(1000, 9999) + " QUEUED FOR ASSET REVIEW";
                 case 0: case 1: case 2: return "root@node-" + rnd.Next(1, 99).ToString("00") + ":~# " + Pick(rnd, PoiCommands);
                 case 3: case 4: return "[ OK ] " + Pick(rnd, PoiOks);
                 case 5: return "[ .. ] scanning " + Ip(rnd) + ":" + new[] { 22, 80, 443, 3389, 8080, 5432 }[rnd.Next(6)];
@@ -60,10 +64,10 @@ namespace Lock
                 case 14: return "[SYS] ANALYZING " + rnd.Next(120, 900) + " SUBJECTS IN VIEW";
                 case 15: return "[NET] " + Pick(rnd, PoiSources) + ": " + rnd.Next(2, 90) + " MATCHES";
                 case 16: return "[SYS] NUMBER RECEIVED " + Ssn(rnd);
-                case 17: return "[SYS] SUBJECT " + rnd.Next(1000, 9999) + " DOWNGRADED. IRRELEVANT";
-                case 18: return "[REL] SUBJECT " + rnd.Next(1000, 9999) + " FLAGGED RELEVANT";
-                case 19: return "[AST] SUBJECT " + rnd.Next(1000, 9999) + " CLASSIFIED ASSET";
-                case 20: return "[THR] SUBJECT " + rnd.Next(1000, 9999) + " ASSESSED THREAT. PRIORITY HIGH";
+                case 17: return "[SYS] ANOMALY SCORE " + (rnd.Next(1, 90) / 100.0).ToString("0.00") + " ON " + Pick(rnd, PoiSources);
+                case 18: return "[SYS] " + rnd.Next(2, 40) + " NUMBERS UNDER OBSERVATION IN SECTOR " + rnd.Next(1, 40).ToString("00");
+                case 19: return "[SYS] NEURAL LINKS RECALCULATED, " + rnd.Next(100, 9000) + " SYNAPSES";
+                case 20: return "[SYS] THREAT MODEL UPDATED, " + rnd.Next(2, 60) + " NEW INDICATORS";
                 case 21: return "[NET] TRIANGULATING " + Ip(rnd);
                 case 22: return "[SYS] BEHAVIOUR MODEL UPDATED, " + rnd.Next(2, 400) + " NEW PATTERNS";
                 default: return "[ OK ] " + Pick(rnd, PoiOks);
@@ -110,7 +114,7 @@ namespace Lock
             t.Channels = new[] { "CAM FEED", "CELL TOWERS", "TRANSIT", "FACIAL MATCH", "NETWORK", "SATELLITE", "LICENSE PLATES", "VOICE", "EMAIL", "FINANCIAL" };
             t.Cities = new string[0];
             t.FeedTitle = "THE MACHINE  //  SURVEILLANCE FEED";
-            t.GraphTitle = "RELATIONSHIP GRAPH";
+            t.GraphTitle = "THE MACHINE  //  NUMBERS UNDER WATCH";
             t.BackendTitle = "NETWORK TRACE";
             t.StatLabel = "SUBJECTS TRACKED";
             t.Line = PoiLine;

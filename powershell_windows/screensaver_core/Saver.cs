@@ -384,27 +384,7 @@ namespace Lock
         void BuildGraph(bool main)
         {
             subjects.Clear(); edges.Clear();
-            float cx = (gx0 + gx1) / 2f, cy = Height / 2f;
-            float rx = gx1 - gx0, ry2 = Height - 220;
-            if (!theme.Ev)
-            {
-                int n = main ? rnd.Next(12, 22) : rnd.Next(26, 48);
-                for (int i = 0; i < n; i++) subjects.Add(NewLeaf(gx0 + (float)rnd.NextDouble() * rx, 100 + (float)rnd.NextDouble() * ry2));
-                // each person tied to the nearest earlier one (a connected web), plus a few long links
-                for (int i = 1; i < n; i++)
-                {
-                    int best = 0; float bd = float.MaxValue;
-                    for (int j = 0; j < i; j++)
-                    {
-                        float dx = subjects[i].X - subjects[j].X, dy = subjects[i].Y - subjects[j].Y, d = dx * dx + dy * dy;
-                        if (d < bd) { bd = d; best = j; }
-                    }
-                    AddEdge(i, best);
-                }
-                for (int k = 0; k < n / 2; k++) AddEdge(rnd.Next(n), rnd.Next(n));
-                return;
-            }
-            BuildEvMap(main);
+            if (theme.Ev) BuildEvMap(main); else BuildBrain(main);
         }
 
         // Charge Lock's map of Switzerland is implemented in charge_lock/SaverMap.cs. Hacker Lock has no
@@ -413,58 +393,17 @@ namespace Lock
         partial void StepMap();
         partial void DrawMap(Graphics g, float dim);
         partial void NewOrbit(Subject s);
+        // Hacker Lock's brain (the Machine's network, threats and the agents sent after them) is implemented in
+        // hacker_lock/SaverBrain.cs. Charge Lock has no such file, so these calls compile away and are never reached.
+        partial void BuildBrain(bool main);
+        partial void StepBrain();
+        partial void DrawBrain(Graphics g, float dim);
+        partial void BrainStatus(Subject s, ref string text);
 
         void StepNetwork()
         {
-            int n = subjects.Count;
-            if (n == 0) return;
-            if (theme.Ev) { StepMap(); return; }
-            float area = Math.Max(1f, (gx1 - gx0) * (Height - 190));
-            float L = 0.42f * (float)Math.Sqrt(area / Math.Max(1, n)) * 1.25f;
-            float cx = (gx0 + gx1) / 2f, cy = Height / 2f;
-            float[] fx = new float[n], fy = new float[n];
-            for (int i = 0; i < n; i++)
-                for (int j = i + 1; j < n; j++)
-                {
-                    float dx = subjects[i].X - subjects[j].X, dy = subjects[i].Y - subjects[j].Y;
-                    float d = (float)Math.Sqrt(dx * dx + dy * dy) + 0.5f;
-                    float f = (L * L * 0.22f) / d;
-                    fx[i] += dx / d * f; fy[i] += dy / d * f;
-                    fx[j] -= dx / d * f; fy[j] -= dy / d * f;
-                }
-            foreach (int[] e in edges)
-            {
-                Subject a = subjects[e[0]], b = subjects[e[1]];
-                float rest = (theme.Ev && (a.Kind == 0 || b.Kind == 0)) ? L * 0.6f : L * (theme.Ev ? 1.5f : 1f);
-                float dx = b.X - a.X, dy = b.Y - a.Y;
-                float d = (float)Math.Sqrt(dx * dx + dy * dy) + 0.5f;
-                float f = (d - rest) * 0.5f;
-                fx[e[0]] += dx / d * f; fy[e[0]] += dy / d * f;
-                fx[e[1]] -= dx / d * f; fy[e[1]] -= dy / d * f;
-            }
-            for (int i = 0; i < n; i++)
-            {
-                Subject s = subjects[i];
-                fx[i] += (cx - s.X) * 0.012f + ((float)rnd.NextDouble() - 0.5f) * 1.6f;
-                fy[i] += (cy - s.Y) * 0.012f + ((float)rnd.NextDouble() - 0.5f) * 1.6f;
-                s.VX = Math.Max(-2.4f, Math.Min(2.4f, (s.VX + fx[i] * 0.02f) * 0.9f));
-                s.VY = Math.Max(-2.4f, Math.Min(2.4f, (s.VY + fy[i] * 0.02f) * 0.9f));
-                s.X = Math.Max(gx0, Math.Min(gx1, s.X + s.VX));
-                s.Y = Math.Max(90f, Math.Min(Height - 100f, s.Y + s.VY));
-                if (s.Flash > 0) s.Flash--;
-                if (s.Kind == 0 && --s.Timer <= 0)
-                {
-                    int old = s.Cat;
-                    s.Cat = theme.PickClass(rnd);
-                    s.Timer = rnd.Next(300, 900);
-                    if (s.Cat != old) { s.Flash = 26; lines.AddRange(theme.EventLines(rnd, s.Cat, s.Name)); }
-                }
-            }
-            DateTime now = DateTime.UtcNow;
-            Stage = "mutate";
-            if (now >= nextMutate) { Mutate(); nextMutate = now.AddMilliseconds(rnd.Next(1800, 5500)); }
-            Stage = "traces";
-            StepTraces(now);
+            if (subjects.Count == 0) return;
+            if (theme.Ev) StepMap(); else StepBrain();
         }
 
         // A leaf either disappears and a new one arrives, or moves to a different parent: the graph never stays the same.
@@ -521,9 +460,9 @@ namespace Lock
         {
             if (traces.Count < maxTraces && now >= nextTrace)
             {
-                Trace t = theme.Ev ? StartTraceEv() : StartTracePoi();
+                Trace t = StartTraceEv();
                 if (t != null) traces.Add(t);
-                nextTrace = now.AddMilliseconds(theme.Ev ? rnd.Next(300, 1300) : rnd.Next(1200, 5000));
+                nextTrace = now.AddMilliseconds(rnd.Next(300, 1300));
             }
             for (int i = traces.Count - 1; i >= 0; i--)
             {
@@ -531,30 +470,6 @@ namespace Lock
                 t.T += t.Speed;
                 if (t.T >= t.Path.Count - 1) { FinishTrace(t); traces.RemoveAt(i); }
             }
-        }
-
-        Trace StartTracePoi()
-        {
-            int start = rnd.Next(subjects.Count);
-            int[] prev = new int[subjects.Count], dist = new int[subjects.Count];
-            for (int i = 0; i < prev.Length; i++) { prev[i] = -1; dist[i] = -1; }
-            Queue<int> q = new Queue<int>();
-            q.Enqueue(start); dist[start] = 0;
-            while (q.Count > 0)
-            {
-                int u = q.Dequeue();
-                foreach (int v in subjects[u].Links) if (dist[v] < 0) { dist[v] = dist[u] + 1; prev[v] = u; q.Enqueue(v); }
-            }
-            List<int> far = new List<int>();
-            for (int i = 0; i < dist.Length; i++) if (dist[i] >= 2) far.Add(i);
-            if (far.Count == 0) return null;
-            int target = far[rnd.Next(far.Count)];
-            List<int> path = new List<int>();
-            for (int v = target; v != -1; v = prev[v]) path.Add(v);
-            path.Reverse();
-            lines.Add("[NET] TRACING SUBJECT " + subjects[start].Name + " TO " + subjects[target].Name + " (" + (path.Count - 1) + " HOPS)");
-            Trace t = new Trace(); t.Path = path; t.Speed = 0.03f + (float)rnd.NextDouble() * 0.05f; t.C = TraceColor();
-            return t;
         }
 
         // Charge Lock's power flows are implemented in charge_lock/SaverMap.cs (they never run in Hacker Lock).
@@ -570,15 +485,6 @@ namespace Lock
 
         void FinishTrace(Trace t)
         {
-            if (!theme.Ev)
-            {
-                Subject target = subjects[t.Path[t.Path.Count - 1]];
-                int old = target.Cat;
-                target.Cat = old == 0 ? 1 + rnd.Next(3) : theme.PickClass(rnd);
-                target.Flash = 30; target.Timer = rnd.Next(400, 900);
-                lines.AddRange(theme.EventLines(rnd, target.Cat, target.Name));
-                return;
-            }
             EndEvTrace(t);
         }
 
@@ -593,7 +499,8 @@ namespace Lock
             g.TranslateTransform(cx + (float)Math.Sin(t * 0.13 + ph2) * Width * 0.02f, cy + (float)Math.Cos(t * 0.11 + ph3) * Height * 0.018f);
             g.ScaleTransform(zoom, zoom);
             g.TranslateTransform(-cx, -cy);
-            if (theme.Ev) DrawMap(g, dim);
+            if (!theme.Ev) { DrawBrain(g, dim); g.Restore(state); return; }
+            DrawMap(g, dim);
 
             foreach (int[] e in edges)
             {
@@ -907,7 +814,9 @@ namespace Lock
                     g.FillRectangle(b, box.X + pad, yy + 4f, 8f, 8f);
                     g.DrawString(s.Name, look.Term, b, box.X + pad + 18f, yy);
                     g.DrawString(theme.StateNames[s.Cat], look.Term, b, box.X + pad + 120f, yy);
-                    g.DrawString(theme.Ev ? theme.VerdictNames[s.Cat] : "LINKS " + s.Links.Count, look.Term, b, box.X + pad + 245f, yy);
+                    string extra = null;
+                    if (!theme.Ev) BrainStatus(s, ref extra);
+                    g.DrawString(theme.Ev ? theme.VerdictNames[s.Cat] : extra ?? "LINKS " + s.Links.Count, look.Term, b, box.X + pad + 245f, yy);
                 }
             }
         }

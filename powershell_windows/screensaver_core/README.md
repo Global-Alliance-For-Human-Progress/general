@@ -12,8 +12,8 @@ is always the main scene, screen 2 the graph, and so on:
 
 | Display | Scene | What it is |
 | --- | --- | --- |
-| 1 | Main | Rain, the live graph behind it, a log panel in a random corner, and a lock message that wanders across the screen |
-| 2 | Graph | A large live graph over dimmed rain with a live list (left or right at random) |
+| 1 | Main | Rain, the live graph (Hacker Lock: the Machine's brain, Charge Lock: the map) behind it, a log panel in a random corner, and a lock message that wanders across the screen |
+| 2 | Graph | The large live graph over dimmed rain with a live list (left or right at random) |
 | 3 | Radar | Rain falling behind a radar: compass ring, drifting contacts with trails that light up as the sweep passes, lock-ons, a live contact table, a feed panel, and a sector scan that runs its sweeps to 100%, reports a result and starts again |
 | 4 | Backend | A full-height event feed beside drifting nodes that flare red |
 | 5 | Scope | Five to eight oscilloscope channels, each a different signal, with the odd spike |
@@ -25,8 +25,8 @@ A ninth display starts the list again. What happens inside a scene is random:
 
 - **Real progress.** Scans and jobs run from 0% to 100% at an uneven pace (they speed up and stall),
   then turn into a result line. A few fail instead. Nothing sits on a random percentage.
-- **A living graph.** Nodes drop out and new ones arrive, links move to a new parent, up to three
-  traces run at once, and the camera slowly zooms and pans.
+- **A living graph.** In Hacker Lock threats appear, are traced and answered by assets; in Charge Lock cars drive and power flows. Several
+  power flows run at once, and the camera slowly zooms and pans.
 - **Glitches and alerts.** Random screen glitches, and every 3 to 8 minutes a red alert interrupts for
   8 to 13 seconds before the display goes back to its own scene.
 - **The rain** speeds up, slows down and surges.
