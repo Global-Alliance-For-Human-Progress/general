@@ -10,19 +10,18 @@ when a threat comes up anywhere you watch the response live.
   perpetrator, role unknown, with a nine digit number) are marked in yellow and fly from city to city along
   great circle arcs. Search sweeps ("LOCATING LAPTOP 2251, scanning cameras worldwide 6 / 15") ping cameras
   around the world until one matches.
-- **Live cameras with crowds.** When a number is found, or a threat comes up, the globe turns to that city,
-  the view dives in and cuts to the live cameras there: a main picture and three small ones, each full of
-  people with a box on every face (IRRELEVANT, RELEVANT with a number, and one person followed with a trail),
-  face counts, scan lines and grain. The main camera is swapped every 15 to 20 seconds.
-- **A threat anywhere.** A threat comes up every minute or so (a hostage situation in Kiev, a bomb threat in
+- **Zoom on what is found.** When a number is found the globe turns to that city and zooms in with a card
+  (number, role, city, match). There are no camera pictures: they would have to be made up, and real live
+  cameras cannot be used by a screensaver.
+- **A threat anywhere.** A threat comes up every minute or so, mostly in the home town (a hostage situation in Kiev, a bomb threat in
   Lagos). Assets stationed in cities all over the world are flown in along arcs on the globe, so one from the
   other side of the world takes minutes; the card counts down "FIRST ON SCENE IN 01:48", and meanwhile the
   Machine tries other things (calling the subject, alerting local police, freezing accounts, cutting power),
   each with a small chance of working, which resolves it remotely and recalls the assets.
-- **The home town at street level.** A threat in the home town (Cessy by default) goes all the way down: a
-  flash, then the real map from OpenStreetMap (every house is a device, every moving car and phone, 180
+- **The home town from above.** A threat in the home town (Cessy by default) goes all the way down: a
+  flash, then a bird's eye view of the real map from OpenStreetMap (every house is a device, every moving car and phone, 180
   cameras), the real street name, assets driving in over the real streets, and back out to the globe.
-- **One map only.** Display 1 shows the globe. Other displays show the device registry (devices by region,
+- **One map only.** Display 1 shows the globe. Other displays show the device registry (devices by region, a radar scope, live graphs of new devices, camera queries, face matches, network load and threat index, a 24 hour activity heat map by region,
   who matters, the forecast of violent events by city, the numbers that matter with where they were last
   seen, a live device stream) and the case file (the threat, the assets and their arrival times, what was
   tried, what was resolved, camera sightings), so the map is never repeated.
