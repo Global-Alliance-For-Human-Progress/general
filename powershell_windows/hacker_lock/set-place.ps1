@@ -4,7 +4,7 @@
 #
 #   pwsh -File set-place.ps1 -Name Zurich        a city from the built-in list (biggest match)
 #   pwsh -File set-place.ps1 -Lat 47.37 -Lon 8.54
-#   pwsh -File set-place.ps1 -Auto               ask Windows' location service now and follow it
+#   pwsh -File set-place.ps1 -Auto               follow Windows' location service: asks it now, and the saver asks again at each start
 #   pwsh -File set-place.ps1 -Clear              forget the choices again
 #   pwsh -File set-place.ps1 -Show               say what is set
 param([string]$Name, [double]$Lat = [double]::NaN, [double]$Lon = [double]::NaN, [switch]$Auto, [switch]$Clear, [switch]$Show)
