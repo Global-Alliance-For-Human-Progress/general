@@ -94,7 +94,8 @@
   // 6. Chat list scroll lock. Sending a message moves that chat to the top of the
   //    list and WhatsApp scrolls the list back to the top with it, losing your place.
   //    With the lock on, an upward jump that you did not cause (no wheel, click, key or
-  //    scrollbar drag inside the list) is undone. The on/off state is remembered.
+  //    scrollbar drag inside the list) is undone, even if the list was rebuilt in between.
+  //    The on/off state is remembered.
   const KEEP_KEY = 'tm-wa-keep-scroll';
   let keepScroll = true;
   try { keepScroll = localStorage.getItem(KEEP_KEY) !== '0'; } catch (e) { /* ignore */ }
@@ -111,22 +112,42 @@
   };
   const userIsScrolling = () => pointerHeld || Date.now() - lastUserInput < 700;
 
-  ['wheel', 'touchstart', 'keydown'].forEach((type) => {
-    origAdd.call(document, type, (e) => { if (inPane(e)) lastUserInput = Date.now(); }, { capture: true, passive: true });
-  });
+  const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', ' ']);
+  origAdd.call(document, 'wheel', (e) => { if (inPane(e)) lastUserInput = Date.now(); }, { capture: true, passive: true });
+  origAdd.call(document, 'touchstart', (e) => { if (inPane(e)) lastUserInput = Date.now(); }, { capture: true, passive: true });
+  origAdd.call(document, 'keydown', (e) => {
+    if (SCROLL_KEYS.has(e.key) && inPane(e)) lastUserInput = Date.now();
+  }, { capture: true, passive: true });
   origAdd.call(document, 'pointerdown', (e) => {
     if (inPane(e)) { pointerHeld = true; lastUserInput = Date.now(); }
   }, { capture: true, passive: true });
   ['pointerup', 'pointercancel', 'mouseup', 'blur'].forEach((type) => {
-    origAdd.call(window, type, () => { pointerHeld = false; lastUserInput = Date.now(); }, { capture: true, passive: true });
+    // Only a press that started inside the list counts, not a click on the send button
+    origAdd.call(window, type, () => {
+      if (pointerHeld) lastUserInput = Date.now();
+      pointerHeld = false;
+    }, { capture: true, passive: true });
   });
 
+  // WhatsApp may rebuild the list for a moment, which shrinks it and makes the browser clamp
+  // the scroll position to 0. So keep putting the position back until the list is tall enough
+  // to hold it again (up to 3 seconds), and give up as soon as the user scrolls themselves.
+  let restoring = false;
+  let restoreToken = 0;
   function restoreScroll(pane, target) {
-    let tries = 0;
+    const token = ++restoreToken;
+    const start = Date.now();
+    let stable = 0;
+    restoring = true;
+    const finish = () => { if (token === restoreToken) restoring = false; };
     const step = () => {
-      if (!keepScroll || userIsScrolling() || getPane() !== pane) return;
-      if (Math.abs(pane.scrollTop - target) > 2) pane.scrollTop = target;
-      if (++tries < 12) requestAnimationFrame(step);
+      if (token !== restoreToken) return;
+      if (!keepScroll || userIsScrolling() || getPane() !== pane || Date.now() - start > 3000) return finish();
+      if (pane.scrollHeight - pane.clientHeight >= target - 2) {
+        if (Math.abs(pane.scrollTop - target) > 2) { pane.scrollTop = target; stable = 0; } else stable++;
+      }
+      if (stable >= 20) return finish();
+      requestAnimationFrame(step);
     };
     step();
   }
@@ -134,18 +155,26 @@
   // scroll does not bubble, so listen in the capture phase on the document
   origAdd.call(document, 'scroll', (e) => {
     const pane = e.target;
-    if (!pane || pane.id !== 'pane-side') return;
-    if (pane !== savedPane) { // list was rebuilt (search closed, archive opened, ...)
-      savedPane = pane;
-      savedTop = pane.scrollTop;
-      return;
-    }
+    if (!pane || pane.id !== 'pane-side' || pane !== savedPane || restoring) return;
     if (keepScroll && !userIsScrolling() && pane.scrollTop < savedTop - 100) {
       restoreScroll(pane, savedTop);
       return;
     }
     savedTop = pane.scrollTop;
   }, true);
+
+  // Watch for the list element itself being replaced (rebuilt by WhatsApp, search closed, ...)
+  setInterval(() => {
+    const pane = getPane();
+    if (!pane || pane === savedPane) return;
+    const previous = savedTop;
+    savedPane = pane;
+    savedTop = pane.scrollTop;
+    if (keepScroll && previous > 100 && savedTop < previous - 100 && !userIsScrolling()) {
+      savedTop = previous;
+      restoreScroll(pane, previous);
+    }
+  }, 50);
 
   function paintKeepButton(btn) {
     btn.textContent = keepScroll ? '📌 Keep list scroll: ON' : '📌 Keep list scroll: OFF';
