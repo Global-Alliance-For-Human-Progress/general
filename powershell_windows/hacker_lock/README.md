@@ -23,7 +23,7 @@ to look busy, not to be real output of real tools or about a real target.
   the machine closes in, builds up a file (a number, a name, face, gait, device, social graph, history, each with a bar) and sorts them:
   irrelevant (most), relevant (yellow, with a reason) or threat (red). It does not always work: the face is not resolved, the subject
   is lost (rings spread out from the last place seen, a few wrong candidates are tried and thrown out), the signal degrades, and the
-  machine retries up to three times before it gives up and marks them orange (unresolved). Now and then it hunts for one named target:
+  machine never gives up: it keeps retrying (less and less likely to fail) until it works. Now and then it hunts for one named target:
   a banner says who and where they were last seen, people light up with a match percentage and are rejected, and the search ends either
   with a lock on the target or with TARGET NOT FOUND. Every lock looks different (shrinking brackets, a turning reticle, a trail with a
   projected path, or facts on lines coming out of the subject), and the timings change
