@@ -46,6 +46,7 @@ namespace ChargeLock
                         if (sc > bs[k]) { for (int j = 2; j > k; j--) { bs[j] = bs[j - 1]; top3[j] = top3[j - 1]; } bs[k] = sc; top3[k] = i; break; }
                 }
             }
+            return;      // what is happening is now reported as incidents with a response (MapOps.cs)
             if (now < nextAlertScan) return;
             nextAlertScan = now + 0.5;
             if (alerts.Count >= 6 || now - lastAlertAt < 1.3) return;
