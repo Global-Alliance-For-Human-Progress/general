@@ -152,6 +152,7 @@ namespace HackerLock
             dog.IsBackground = true;
             dog.Start();
             Init(false);
+            if (Environment.GetEnvironmentVariable("HL_FOLLOW") != null) System.IO.File.WriteAllText(path + ".follow.txt", Watch.StartFollow() ? "ok" : "failed");   // test only: start with someone followed
             DateTime end = DateTime.UtcNow.AddSeconds(seconds);
             double lastShot = 0; int n = 0;
             bool timing = folder == "time";
@@ -202,7 +203,7 @@ namespace HackerLock
         {
             string a = "CAM " + (Index + 1).ToString("00");
             string b = DateTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
-            string c = "DEVICES TRACKED " + Globe.Devices.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+            string c = "POPULATION " + Globe.Devices.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             SizeF sb = g.MeasureString(b, Look.Mid), sc = g.MeasureString(c, Look.Small), sa = g.MeasureString(a, Look.Mid);
             float right = W - 40f;
             using (SolidBrush strip = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))

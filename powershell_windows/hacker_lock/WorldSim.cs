@@ -130,7 +130,7 @@ namespace HackerLock
             for (int i = 0; i < pickable; i++) { t += Math.Pow(W.Cities[i].Pop, 0.62); cum[i] = t; }
             double allPop = 0;
             foreach (WCity c in W.Cities) allPop += c.Pop;
-            DeviceBase = allPop * 3.1;
+            DeviceBase = 8.2e9;   // everyone on Earth
 
             // the assets: stationed in big cities all over the world
             for (int i = 0; i < 12; i++)
@@ -144,7 +144,7 @@ namespace HackerLock
             for (int i = 0; i < RiskCity.Length; i++) { RiskCity[i] = PickDistinctRisk(); RiskVal[i] = 10f + (float)rnd.NextDouble() * 50f; }
 
             DateTime now = DateTime.UtcNow;
-            last = now; nextMark = now; nextIncident = now.AddSeconds(22); nextLine = now; nextStream = now; nextSecond = now; nextSearch = now.AddSeconds(25); nextPulse = now;
+            last = now; nextMark = now; nextIncident = now.AddYears(5); nextLine = now; nextStream = now; nextSecond = now; nextSearch = now.AddSeconds(25); nextPulse = now;
             Analyzed = 4800000000L + rnd.Next(0, 900000);
             Resolved = rnd.Next(300, 900); NumbersToday = rnd.Next(800, 4000);
             for (int i = 0; i < 8; i++) Feed.Add(Ambient());
@@ -241,7 +241,7 @@ namespace HackerLock
             if (now >= nextSecond)
             {
                 nextSecond = now.AddSeconds(1);
-                DeviceDrift += rnd.Next(-6000, 14000);
+                DeviceDrift += rnd.Next(1, 5);   // births outnumber deaths by about three a second
                 SampleSeries();
                 for (int i = 0; i < RiskVal.Length; i++)
                 {
