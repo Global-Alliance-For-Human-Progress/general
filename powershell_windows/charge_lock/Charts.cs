@@ -126,6 +126,21 @@ namespace ChargeLock
             for (int y = 0; y < H; y += 64) g.DrawLine((y % 256 == 0) ? coarse : fine, 0, y, W, y);
         }
 
+        // the part of a panel under its title
+        protected static RectangleF Inset(RectangleF r) { return new RectangleF(r.X + 4f, r.Y + 28f, r.Width - 8f, r.Height - 32f); }
+
+        // the newest lines of the live event feed, as they come
+        protected void DrawFeedPanel(Graphics g, RectangleF r, float top)
+        {
+            int rows = (int)((r.Height - top - 12f) / 19f);
+            int n = Math.Min(rows, s.Feed.Count);
+            for (int i = 0; i < n; i++)
+            {
+                string line = s.Feed[s.Feed.Count - n + i];
+                Ink.T(g, Clip(line, (int)((r.Width - 28f) / 8.1f)), look.Term, Pal.OfLine(line), r.X + 14f, r.Y + top + i * 19f);
+            }
+        }
+
         // ------------------------------------------------------------------ layout
 
         // columns 0..12 of the width

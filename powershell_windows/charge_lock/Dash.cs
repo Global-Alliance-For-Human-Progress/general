@@ -13,12 +13,11 @@ namespace ChargeLock
     class StationsScene : DashScene
     {
         RectangleF[] kpi = new RectangleF[6];
-        RectangleF rPow, rBy, rDonut, rHeat, rRank, rFault, rFlog, rOcpp;
+        RectangleF rPow, rBy, rDonut, rMap, rFeed, rFlog, rOcpp;
+        readonly TrafficMap traffic = new TrafficMap();
         Plot pPow, pMsg;
-        int[] kwOrder, kwhOrder, faultOrder;
+        int[] kwOrder;
         DateTime nextSort = DateTime.MinValue;
-        float heatX0, heatY0, heatCw, heatRh;
-        int heatRows;
 
         public StationsScene(SaverForm form) : base(form)
         {
@@ -27,18 +26,13 @@ namespace ChargeLock
             for (int i = 0; i < 6; i++) kpi[i] = Cols(i * 2, i * 2 + 2, Top, kh);
             float yA = bodyTop, yB = yA + hA + Gap, yC = yB + hB + Gap;
             rPow = Cols(0, 6, yA, hA); rBy = Cols(6, 9, yA, hA); rDonut = Cols(9, 12, yA, hA);
-            rHeat = Cols(0, 7, yB, hB); rRank = Cols(7, 12, yB, hB);
-            rFault = Cols(0, 3, yC, hC); rFlog = Cols(3, 6, yC, hC); rOcpp = Cols(6, 12, yC, hC);
+            rMap = Cols(0, 5, yB, hB + Gap + hC);
+            rFlog = Cols(5, 8, yB, hB); rOcpp = Cols(8, 12, yB, hB);
+            rFeed = Cols(5, 12, yC, hC);
             pPow = new Plot(Inner(rPow, 58f, 34f, 14f, 26f), 0, 6, 240);
             pMsg = new Plot(new RectangleF(rOcpp.X + 52f, rOcpp.Bottom - 74f, rOcpp.Width - 66f, 48f), 0, 100, 240);
-            heatRows = Math.Max(4, Math.Min(Math.Min(12, s.Sites.Length), (int)((rHeat.Height - 78f) / 15f)));
             kwOrder = new int[Math.Max(4, Math.Min(Math.Min(12, s.Sites.Length), (int)((rBy.Height - 50f) / 17f)))];
-            kwhOrder = new int[Math.Max(4, Math.Min(Math.Min(14, s.Sites.Length), (int)((rRank.Height - 56f) / 17f)))];
-            faultOrder = new int[Math.Max(3, Math.Min(Math.Min(10, s.Sites.Length), (int)((rFault.Height - 44f) / 17f)))];
-            if (heatRows > kwhOrder.Length) heatRows = kwhOrder.Length;
             for (int i = 0; i < kwOrder.Length; i++) kwOrder[i] = -1;
-            for (int i = 0; i < kwhOrder.Length; i++) kwhOrder[i] = -1;
-            for (int i = 0; i < faultOrder.Length; i++) faultOrder[i] = -1;
         }
 
         protected override string TitleText() { return "CHARGING STATIONS  //  LIVE NETWORK  //  " + s.City.Name.ToUpperInvariant(); }
@@ -57,9 +51,8 @@ namespace ChargeLock
             Panel(g, rPow, "CHARGING POWER BY KIND, MW  (DASHED: WHAT THE CARS WANT)");
             Panel(g, rBy, "POWER BY STATION NOW, KW");
             Panel(g, rDonut, "CONNECTOR STATUS");
-            Panel(g, rHeat, "UTILISATION BY STATION AND HOUR, LAST 24 H  (SHARE OF CONNECTORS IN USE)");
-            Panel(g, rRank, "BUSIEST STATIONS, LAST 24 H");
-            Panel(g, rFault, "FAULTS PER STATION, LAST 24 H");
+            Panel(g, rMap, "EVERY DRIVER, LIVE  (BLUE: ON THE ROAD, CYAN: ON THE WAY TO A STATION, ORANGE: WAITING, GREEN: CHARGING)");
+            Panel(g, rFeed, "WHAT IS HAPPENING AT THE STATIONS, LIVE");
             Panel(g, rFlog, "FAULT LOG");
             Panel(g, rOcpp, "OCPP STREAM, MESSAGES PER SECOND");
         }
@@ -80,9 +73,8 @@ namespace ChargeLock
             Gfx.Part(g, delegate { DrawPower(g); });
             Gfx.Part(g, delegate { DrawBySite(g); });
             Gfx.Part(g, delegate { DrawDonut(g); });
-            Gfx.Part(g, delegate { DrawHeat(g); });
-            Gfx.Part(g, delegate { DrawRank(g); });
-            Gfx.Part(g, delegate { DrawFaults(g); });
+            Gfx.Part(g, delegate { traffic.Draw(g, Inset(rMap), s, look, 0); });
+            Gfx.Part(g, delegate { DrawFeedPanel(g, rFeed, 30f); });
             Gfx.Part(g, delegate { DrawFaultLog(g); });
             Gfx.Part(g, delegate { DrawOcpp(g); });
         }
@@ -90,8 +82,6 @@ namespace ChargeLock
         void SortAll()
         {
             Fill(kwOrder, delegate (Site a, Site b) { return (b.LoadKw + b.Queue.Count * 0.01).CompareTo(a.LoadKw + a.Queue.Count * 0.01); });
-            Fill(kwhOrder, delegate (Site a, Site b) { return b.Kwh24.CompareTo(a.Kwh24); });
-            Fill(faultOrder, delegate (Site a, Site b) { return b.Faults24.CompareTo(a.Faults24); });
         }
 
         void Fill(int[] into, Comparison<Site> cmp)
@@ -180,85 +170,9 @@ namespace ChargeLock
             g.FillRectangle(Ink.B(Pal.Ac), lx, by + 44f, Math.Max(1f, bw * acUse / Math.Max(1, acAll)), 7f);
         }
 
-        static Color HeatColor(double v)
-        {
-            v = Math.Max(0.0, Math.Min(1.0, v));
-            return v < 0.5 ? Pal.Lerp(Color.FromArgb(10, 30, 60), Pal.Cyan, v / 0.5) : Pal.Lerp(Pal.Cyan, Pal.Amber, (v - 0.5) / 0.5);
-        }
 
-        void DrawHeat(Graphics g)
-        {
-            heatX0 = rHeat.X + 190f; heatY0 = rHeat.Y + 50f;
-            heatCw = (rHeat.Right - 20f - heatX0) / 24f; heatRh = (rHeat.Height - 78f) / Math.Max(1, heatRows);
-            for (int h = 0; h < 24; h += 3) Ink.C(g, s.HourOfDayBack(23 - h).ToString("00"), look.Lab, Pal.Muted, heatX0 + (h + 0.5f) * heatCw, rHeat.Y + 32f);
-            for (int i = 0; i < heatRows; i++)
-            {
-                if (kwhOrder[i] < 0) continue;
-                Site st = s.Sites[kwhOrder[i]];
-                Ink.T(g, Clip(st.Title, 22) + " " + st.Cn.Length, look.Lab, Pal.Pale, rHeat.X + 10f, heatY0 + i * heatRh + (heatRh - 12f) / 2f);
-                for (int h = 0; h < 24; h++)
-                {
-                    int slot = s.SlotBack(23 - h);
-                    double v = st.HrUtilN[slot] > 0 ? st.HrUtil[slot] / st.HrUtilN[slot] : 0.0;
-                    g.FillRectangle(Ink.B(HeatColor(v)), heatX0 + h * heatCw + 1f, heatY0 + i * heatRh + 1f, heatCw - 2f, heatRh - 2f);
-                }
-            }
-            // the hour that is going on
-            g.DrawRectangle(Ink.P(Pal.White, 1.4f), heatX0 + 23 * heatCw, heatY0 - 3f, heatCw, heatRows * heatRh + 3f);
-            Ink.R(g, "NOW " + s.Clock(), look.Tiny, Pal.White, rHeat.Right - 14f, rHeat.Y + 9f);
-            // the scale
-            Ink.T(g, "BUSY", look.Lab, Pal.Muted, heatX0, rHeat.Bottom - 20f);
-            for (int i = 0; i < 10; i++) g.FillRectangle(Ink.B(HeatColor(i / 9.0)), heatX0 + 40f + i * 16f, rHeat.Bottom - 20f, 15f, 10f);
-            Ink.T(g, "0%", look.Lab, Pal.Muted, heatX0 + 40f, rHeat.Bottom - 34f);
-            Ink.T(g, rHeat.Right - heatX0 > 560f ? "100% OF CONNECTORS IN USE" : "100%", look.Lab, Pal.Muted, heatX0 + 210f, rHeat.Bottom - 20f);
-        }
 
-        void DrawRank(Graphics g)
-        {
-            float x = rRank.X + 12f, y0 = rRank.Y + 32f, rowH = 17f;
-            float cStation = x + 22f, cConn = rRank.Right - 360f, cKwh = rRank.Right - 300f, cSess = rRank.Right - 150f, cUtil = rRank.Right - 100f, cNow = rRank.Right - 12f;
-            Ink.T(g, "#", look.Lab, Pal.Muted, x, y0); Ink.T(g, "STATION", look.Lab, Pal.Muted, cStation, y0);
-            Ink.R(g, "CONN", look.Lab, Pal.Muted, cConn + 36f, y0); Ink.T(g, "KWH 24 H", look.Lab, Pal.Muted, cKwh, y0);
-            Ink.R(g, "SESSIONS", look.Lab, Pal.Muted, cSess + 40f, y0); Ink.R(g, "UTIL", look.Lab, Pal.Muted, cUtil + 40f, y0); Ink.R(g, "NOW KW", look.Lab, Pal.Muted, cNow, y0);
-            double mx = 1.0;
-            foreach (int i in kwhOrder) if (i >= 0) mx = Math.Max(mx, s.Sites[i].Kwh24);
-            for (int r = 0; r < kwhOrder.Length; r++)
-            {
-                if (kwhOrder[r] < 0) continue;
-                Site st = s.Sites[kwhOrder[r]];
-                float y = y0 + 20f + r * rowH;
-                Ink.T(g, (r + 1).ToString(), look.Lab, Pal.Muted, x, y);
-                Ink.T(g, Clip(st.Title, (int)((cConn - cStation) / 7.2f)), look.Lab, Pal.Pale, cStation, y);
-                Ink.R(g, st.Cn.Length.ToString(), look.Lab, Pal.Pale, cConn + 36f, y);
-                float bw = 96f;
-                g.FillRectangle(Ink.B(Pal.A(36, Pal.Muted)), cKwh, y + 2f, bw, 10f);
-                g.FillRectangle(Ink.B(Pal.A(230, st.DcCount > 0 ? Pal.Dc : Pal.Ac)), cKwh, y + 2f, Math.Max(1f, bw * (float)(st.Kwh24 / mx)), 10f);
-                Ink.T(g, N0(st.Kwh24), look.Lab, Pal.Pale, cKwh + bw + 6f, y);
-                Ink.R(g, st.Sessions24.ToString(), look.Lab, Pal.Pale, cSess + 40f, y);
-                Ink.R(g, N0(st.Util24 * 100.0) + "%", look.Lab, HeatColor(st.Util24), cUtil + 40f, y);
-                Ink.R(g, N0(st.LoadKw), look.Lab, st.LoadKw > 1 ? Pal.Charging : Pal.Muted, cNow, y);
-            }
-        }
 
-        void DrawFaults(Graphics g)
-        {
-            int total = 0;
-            foreach (Site st in s.Sites) total += st.Faults24;
-            Ink.R(g, total + " IN 24 H", look.Tiny, total > 0 ? Pal.Fault : Pal.Free, rFault.Right - 14f, rFault.Y + 9f);
-            float rowH = (rFault.Height - 44f) / faultOrder.Length, x0 = rFault.X + 168f, x1 = rFault.Right - 40f;
-            int mx = 3;
-            foreach (int i in faultOrder) if (i >= 0) mx = Math.Max(mx, s.Sites[i].Faults24);
-            for (int r = 0; r < faultOrder.Length; r++)
-            {
-                if (faultOrder[r] < 0) continue;
-                Site st = s.Sites[faultOrder[r]];
-                float y = rFault.Y + 34f + r * rowH;
-                Ink.T(g, Clip(st.Title, 22), look.Lab, Pal.Pale, rFault.X + 10f, y + 1f);
-                g.FillRectangle(Ink.B(Pal.A(36, Pal.Muted)), x0, y + 2f, x1 - x0, rowH - 6f);
-                if (st.Faults24 > 0) g.FillRectangle(Ink.B(Pal.A(230, Pal.Fault)), x0, y + 2f, Math.Max(2f, (x1 - x0) * st.Faults24 / mx), rowH - 6f);
-                Ink.R(g, st.Faults24.ToString(), look.Lab, st.Faults24 > 0 ? Pal.Fault : Pal.Muted, rFault.Right - 10f, y + 1f);
-            }
-        }
 
         void DrawFaultLog(Graphics g)
         {
@@ -299,15 +213,12 @@ namespace ChargeLock
     class DriversScene : DashScene
     {
         RectangleF[] kpi = new RectangleF[6];
-        RectangleF rSess, rQueue, rTable, rSoc, rLen, rArr, rCurve, rWay, rDone, rWait;
+        RectangleF rSess, rQueue, rTable, rMap, rCurve, rWay, rDone;
+        readonly TrafficMap traffic = new TrafficMap();
         Plot pAct, pPer, pQ, pW, pCurve;
         DateTime nextSort = DateTime.MinValue;
         List<Car> charging = new List<Car>(), onWay = new List<Car>();
         List<Site> queues = new List<Site>();
-        static readonly string[] LenLab = { "10", "20", "30", "45", "60", "90", "2H", "3H", "4H", "5H", "6H", ">6H" };
-        static readonly float[] LenTop = { 10f, 20f, 30f, 45f, 60f, 90f, 120f, 180f, 240f, 300f, 360f, 1e9f };
-        static readonly string[] WaitLab = { "0", "<2", "<5", "<10", "<20", "<40", "40+" };
-        static readonly float[] WaitTop = { 0.01f, 2f, 5f, 10f, 20f, 40f, 1e9f };
 
         public DriversScene(SaverForm form) : base(form)
         {
@@ -316,8 +227,9 @@ namespace ChargeLock
             for (int i = 0; i < 6; i++) kpi[i] = Cols(i * 2, i * 2 + 2, Top, kh);
             float yA = bodyTop, yB = yA + hA + Gap, yC = yB + hB + Gap;
             rSess = Cols(0, 4, yA, hA); rQueue = Cols(4, 7, yA, hA); rTable = Cols(7, 12, yA, hA);
-            rSoc = Cols(0, 3, yB, hB); rLen = Cols(3, 6, yB, hB); rArr = Cols(6, 9, yB, hB); rCurve = Cols(9, 12, yB, hB);
-            rWay = Cols(0, 5, yC, hC); rDone = Cols(5, 9, yC, hC); rWait = Cols(9, 12, yC, hC);
+            rMap = Cols(0, 6, yB, hB + Gap + hC);
+            rCurve = Cols(6, 9, yB, hB); rDone = Cols(9, 12, yB, hB);
+            rWay = Cols(6, 12, yC, hC);
             float hs = (rSess.Height - 34f - 52f) / 2f;
             pAct = new Plot(new RectangleF(rSess.X + 52f, rSess.Y + 34f, rSess.Width - 66f, hs), 0, Math.Max(10, s.ConnTotal), 240);
             pPer = new Plot(new RectangleF(rSess.X + 52f, rSess.Y + 34f + hs + 30f, rSess.Width - 66f, hs - 6f), 0, 4, 240);
@@ -344,13 +256,10 @@ namespace ChargeLock
             Ink.T(g, "DRIVERS WAITING FOR A CONNECTOR", look.Lab, Pal.Queued, pQ.R.Left + 6f, pQ.R.Top + 1f);
             Ink.T(g, "AVERAGE WAIT, MINUTES", look.Lab, Pal.Plugging, pW.R.Left + 6f, pW.R.Top + 1f);
             Panel(g, rTable, "DRIVERS CHARGING NOW");
-            Panel(g, rSoc, "BATTERY OF THE DRIVERS CHARGING NOW");
-            Panel(g, rLen, "SESSION LENGTH, MINUTES");
-            Panel(g, rArr, "DRIVERS ARRIVING PER HOUR, LAST 24 H");
+            Panel(g, rMap, "THE DRIVERS ON THEIR WAY TO A STATION AND AT THE STATIONS, LIVE");
             Panel(g, rCurve, "CHARGE CURVE OF THE FOLLOWED DRIVER");
             Panel(g, rWay, "DRIVERS ON THE WAY TO A STATION");
             Panel(g, rDone, "FINISHED SESSIONS");
-            Panel(g, rWait, "WAITING TIME, LAST 300 DRIVERS");
         }
 
         protected override void PaintLive(Graphics g)
@@ -369,13 +278,10 @@ namespace ChargeLock
             Gfx.Part(g, delegate { DrawSessions(g); });
             Gfx.Part(g, delegate { DrawQueue(g); });
             Gfx.Part(g, delegate { DrawTable(g); });
-            Gfx.Part(g, delegate { DrawSoc(g); });
-            Gfx.Part(g, delegate { DrawLen(g); });
-            Gfx.Part(g, delegate { DrawArr(g); });
+            Gfx.Part(g, delegate { traffic.Draw(g, Inset(rMap), s, look, 1); });
             Gfx.Part(g, delegate { DrawCurve(g); });
             Gfx.Part(g, delegate { DrawWay(g); });
             Gfx.Part(g, delegate { DrawDone(g); });
-            Gfx.Part(g, delegate { DrawWait(g); });
         }
 
         void SortAll()
@@ -444,71 +350,8 @@ namespace ChargeLock
             }
         }
 
-        void DrawSoc(Graphics g)
-        {
-            int[] bins = new int[10]; int n = 0; double sum = 0;
-            foreach (Car m in s.CarsCharging) { bins[Math.Min(9, (int)(m.Soc * 10f))]++; n++; sum += m.Soc; }
-            int mx = 5; foreach (int b in bins) mx = Math.Max(mx, b);
-            RectangleF r = Inner(rSoc, 44f, 40f, 14f, 30f);
-            Plot p = new Plot(r, 0, NiceCeil(mx * 1.15), 10);
-            AxisY(g, p, 3, delegate (double v) { return N0(v); });
-            float bw = r.Width / 10f;
-            for (int i = 0; i < 10; i++)
-            {
-                float y = p.Y(bins[i]);
-                Color c = Pal.Lerp(Pal.Fault, Pal.Free, i / 9.0);
-                g.FillRectangle(Ink.B(Pal.A(225, c)), r.Left + i * bw + 3f, y, bw - 6f, Math.Max(1f, r.Bottom - y));
-                if (bins[i] > 0) Ink.C(g, bins[i].ToString(Ci), look.Lab, Pal.Pale, r.Left + (i + 0.5f) * bw, y - 14f);
-            }
-            for (int b = 0; b < 10; b += 2) Ink.C(g, (b * 10) + "%", look.Lab, Pal.Muted, r.Left + (b + 0.5f) * bw, r.Bottom + 4f);
-            Ink.T(g, n > 0 ? "AVERAGE " + N0(sum / n * 100.0) + "%   " + n + " DRIVERS" : "NO ONE CHARGING", look.Lab, Pal.Pale, rSoc.X + 14f, rSoc.Y + 28f);
-        }
 
-        void DrawLen(Graphics g)
-        {
-            int[] ac = new int[LenTop.Length], dc = new int[LenTop.Length];
-            foreach (Done d in s.DoneList)
-            {
-                int k = 0; while (k < LenTop.Length - 1 && d.Minutes > LenTop[k]) k++;
-                if (d.Dc) dc[k]++; else ac[k]++;
-            }
-            int mx = 5; for (int i = 0; i < ac.Length; i++) mx = Math.Max(mx, ac[i] + dc[i]);
-            RectangleF r = Inner(rLen, 44f, 40f, 14f, 30f);
-            Plot p = new Plot(r, 0, NiceCeil(mx * 1.15), 10);
-            AxisY(g, p, 3, delegate (double v) { return N0(v); });
-            float bw = r.Width / ac.Length;
-            for (int i = 0; i < ac.Length; i++)
-            {
-                float ya = p.Y(ac[i]), yd = p.Y(ac[i] + dc[i]);
-                g.FillRectangle(Ink.B(Pal.A(225, Pal.Ac)), r.Left + i * bw + 2f, ya, bw - 4f, Math.Max(0f, r.Bottom - ya));
-                g.FillRectangle(Ink.B(Pal.A(225, Pal.Dc)), r.Left + i * bw + 2f, yd, bw - 4f, Math.Max(0f, ya - yd));
-                Ink.C(g, LenLab[i], look.Lab, Pal.Muted, r.Left + (i + 0.5f) * bw, r.Bottom + 4f);
-            }
-            g.FillRectangle(Ink.B(Pal.Dc), rLen.X + 14f, rLen.Y + 31f, 9f, 9f); Ink.T(g, "DC FAST", look.Lab, Pal.Pale, rLen.X + 28f, rLen.Y + 28f);
-            g.FillRectangle(Ink.B(Pal.Ac), rLen.X + 96f, rLen.Y + 31f, 9f, 9f); Ink.T(g, "AC", look.Lab, Pal.Pale, rLen.X + 110f, rLen.Y + 28f);
-            Ink.R(g, "LAST " + s.DoneList.Count + " SESSIONS", look.Lab, Pal.Pale, rLen.Right - 14f, rLen.Y + 28f);
-        }
 
-        void DrawArr(Graphics g)
-        {
-            int mx = 5;
-            for (int i = 0; i < 24; i++) mx = Math.Max(mx, s.HrArr[s.SlotBack(23 - i)]);
-            RectangleF r = Inner(rArr, 44f, 40f, 14f, 30f);
-            Plot p = new Plot(r, 0, NiceCeil(mx * 1.15), 24);
-            AxisY(g, p, 3, delegate (double v) { return N0(v); });
-            float bw = r.Width / 24f;
-            for (int i = 0; i < 24; i++)
-            {
-                int slot = s.SlotBack(23 - i);
-                int v = s.HrArr[slot], gu = s.HrGaveUp[slot];
-                float y = p.Y(v);
-                g.FillRectangle(Ink.B(Pal.A(i == 23 ? 245 : 205, i == 23 ? Pal.Amber : Pal.Cyan)), r.Left + i * bw + 2f, y, bw - 4f, Math.Max(1f, r.Bottom - y));
-                if (gu > 0) { float yg = p.Y(gu); g.FillRectangle(Ink.B(Pal.A(235, Pal.Fault)), r.Left + i * bw + 2f, yg, bw - 4f, Math.Max(1f, r.Bottom - yg)); }
-            }
-            for (int h = 0; h < 24; h += 3) Ink.C(g, s.HourOfDayBack(23 - h).ToString("00"), look.Lab, Pal.Muted, r.Left + (h + 0.5f) * bw, r.Bottom + 4f);
-            Ink.R(g, s.Arr24 + " IN 24 H", look.Lab, Pal.Pale, rArr.Right - 14f, rArr.Y + 28f);
-            Ink.T(g, "RED: GAVE UP WAITING (" + s.GaveUp24 + ")", look.Lab, Pal.Fault, r.Left + 6f, r.Top - 2f);
-        }
 
         void DrawCurve(Graphics g)
         {
@@ -592,36 +435,5 @@ namespace ChargeLock
             }
         }
 
-        void DrawWait(Graphics g)
-        {
-            int[] bins = new int[WaitTop.Length];
-            foreach (float w in s.WaitList) { int k = 0; while (k < WaitTop.Length - 1 && w > WaitTop[k]) k++; bins[k]++; }
-            int mx = 5; foreach (int b in bins) mx = Math.Max(mx, b);
-            float hh = (rWait.Height - 40f) * 0.50f;
-            RectangleF r = new RectangleF(rWait.X + 40f, rWait.Y + 32f, rWait.Width - 54f, hh - 16f);
-            Plot p = new Plot(r, 0, NiceCeil(mx * 1.15), 7);
-            AxisY(g, p, 2, delegate (double v) { return N0(v); });
-            float bw = r.Width / bins.Length;
-            for (int i = 0; i < bins.Length; i++)
-            {
-                float y = p.Y(bins[i]);
-                g.FillRectangle(Ink.B(Pal.A(225, Pal.Lerp(Pal.Free, Pal.Queued, i / 6.0))), r.Left + i * bw + 3f, y, bw - 6f, Math.Max(1f, r.Bottom - y));
-                Ink.C(g, WaitLab[i], look.Lab, Pal.Muted, r.Left + (i + 0.5f) * bw, r.Bottom + 3f);
-            }
-            Ink.R(g, "MINUTES", look.Lab, Pal.Muted, rWait.Right - 14f, rWait.Y + 9f);
-            // the longest lines now
-            float ty = r.Bottom + 24f;
-            Ink.T(g, "LONGEST LINES NOW", look.Lab, Pal.Queued, rWait.X + 14f, ty);
-            if (queues.Count == 0) { Ink.T(g, "NO ONE IS WAITING", look.Lab, Pal.Muted, rWait.X + 14f, ty + 18f); return; }
-            int rows = (int)((rWait.Bottom - ty - 36f) / 17f);
-            for (int i = 0; i < rows && i < queues.Count; i++)
-            {
-                Site st = queues[i];
-                double wmin = st.Queue.Count > 0 ? (s.SimSec - st.Queue[0].ArrivedAt) / 60.0 : 4.0 + st.VQ * 3.0;
-                float y = ty + 18f + i * 17f;
-                Ink.T(g, Clip(st.Title, (int)((rWait.Width - 150f) / 7.2f)), look.Lab, Pal.Pale, rWait.X + 14f, y);
-                Ink.R(g, st.QN + " WAITING, " + N0(wmin) + " MIN", look.Lab, Pal.Queued, rWait.Right - 14f, y);
-            }
-        }
     }
 }

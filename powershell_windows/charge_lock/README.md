@@ -13,7 +13,7 @@ come first; the rest of the 23,599 are made up and spread over the city, in smal
 ones at car parks, mostly slow (AC) with about one in eight fast (DC). Every charge point has drivers: at each
 station other drivers of the network arrive so that about the share of its connectors that the hour calls for is in
 use (a night valley, the commutes, a lunch bump), plug in, charge along the same curve and leave, and at a full
-station a few wait. The 1,400 drivers you see on the streets are a sample of the fleet: they drive the real streets
+station a few wait. The 6,000 drivers you see on the streets are a sample of the fleet: they drive the real streets
 and look for a station when their battery is low, and the "on the way" and "on the road" numbers for the whole fleet
 are scaled from them. A few hundred charge points are out of service at any time. At the start the whole day before
 is simulated (about six seconds).
@@ -74,17 +74,19 @@ The card on the right says what the view is about, the box bottom right shows th
 hour by hour, the connector states and the totals, the box bottom left is the live event feed (drivers plugging in,
 sessions done, queues, drivers giving up, faults), and the "session locked" message stays in the top left corner.
 
-## Displays 2 and 3: live graphs and tables
+## Displays 2 and 3: only things that move
 
-Charts that scroll every second, with units and axes (the map is never repeated):
+Everything on them moves: charts that scroll every second, tables and lists whose rows change, and a live map of every
+driver on the road (6,000 of them, as moving dots on the main roads: blue driving, cyan on their way to a station,
+orange waiting, green charging, with a ring on the busiest stations). There is no heat map, ranking or histogram that
+stays the same.
 
-- **Display 2, the stations.** Charging power by kind (AC, DC) against what the cars want, power by station, connector
-  status, utilisation by station and hour of the last 24 hours (heat map), the busiest stations (energy, sessions,
-  utilisation), faults per station and the fault log, the OCPP message stream and its rate.
+- **Display 2, the stations.** Charging power by kind (AC, DC) against what the cars want, power by station now, connector
+  status, the live map, the fault log, the OCPP message stream and its rate, and what is happening at the stations.
 - **Display 3, the drivers.** Drivers charging and sessions started per minute, the queue and the waiting time, a table
-  of the drivers charging now (plate, car, station, kW, battery), the battery histogram, the session length
-  distribution, drivers arriving per hour (and those who gave up), the charge curve of the followed driver, the drivers
-  on the way (ETA, battery), the finished sessions, the waiting time distribution and the longest lines.
+  of the drivers charging now (plate, car, station, kW, battery), the live map of the drivers on their way and at the
+  stations, the charge curve of the followed driver, finished sessions as they finish, and the drivers on the way (ETA,
+  battery).
 
 Hotkey: **Ctrl+Alt+E** starts it now. By default it is also the idle screensaver (after 10 minutes); if
 Hacker Lock holds that slot, only one of them can start by itself.
@@ -121,7 +123,7 @@ when you run them. The saver itself never connects to anything. Map data (c) Ope
 | `MapHub.cs` | Display 1: the station close-up, the cards, the network box |
 | `MapPaint.cs`, `Art.cs` | The ground: the dim map from far away and the aerial look close up (asphalt, markings, parked cars, roofs, trees); the car and tree pictures |
 | `Lots.cs` | Where the bays are: real car parks and street kerbs, bay layout, the way in from the street |
-| `Charts.cs`, `Dash.cs` | Displays 2 and 3: chart parts and the two dashboards |
+| `Charts.cs`, `Dash.cs`, `Traffic.cs` | Displays 2 and 3: chart parts, the two dashboards and the live map of the drivers |
 | `Roads.cs` | The street network and shortest ways over it |
 | `CityData.cs` | Reads the city files |
 | `tools\MakeCity.cs`, `make-city.ps1`, `make-switzerland-cities.ps1` | Download a city (or the big Swiss cities) from OpenStreetMap |
