@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Web Keep Alive, Emoji Triple Click, Chat List Scroll Lock and Hidden Chats Search
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.31.3
+// @version      2026.12.31.4
 // @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
@@ -209,12 +209,29 @@
   origAdd.call(document, 'input', (e) => {
     if (isSearchInput(e.target)) onSearchChanged(e.target.value);
   }, true);
-  origAdd.call(document, 'keydown', (e) => {
+  // The Enter that reveals the results must not reach WhatsApp, which would open the first
+  // result. It is swallowed in the capture phase, before WhatsApp's own handlers see it.
+  function revealOnEnter(e) {
     if (e.key !== 'Enter' || !isSearchInput(e.target)) return;
+    if (!privateSearch || revealed || e.target.value === '') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.type !== 'keydown') return;
     lastSearchValue = e.target.value;
-    revealed = lastSearchValue !== '';
+    revealed = true;
+    revealedByEnterAt = Date.now();
     applyHideChats();
-  }, true);
+  }
+  let revealedByEnterAt = 0;
+  origAdd.call(document, 'keydown', revealOnEnter, true);
+  // keypress and keyup of that same Enter are swallowed too
+  ['keypress', 'keyup'].forEach((type) => {
+    origAdd.call(document, type, (e) => {
+      if (e.key !== 'Enter' || !isSearchInput(e.target) || Date.now() - revealedByEnterAt > 500) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+  });
   // Also catches the search being cleared by the x button or Escape, which fire no input event
   setInterval(() => {
     const input = getSearchInput();
