@@ -287,8 +287,8 @@ namespace HackerLock
                 {
                     g.DrawString("#" + t.Id, look.Small, b, a.X + hx[0], y);
                     g.DrawString(t.Name, look.Small, b, a.X + hx[1], y);
-                    g.DrawString(t.Age.ToString(), look.Small, b, a.X + hx[2], y);
-                    g.DrawString(t.Car ? "DRIVER" : "ON FOOT", look.Small, b, a.X + hx[3], y);
+                    g.DrawString(t.Kind == 2 ? "-" : t.Age.ToString(), look.Small, b, a.X + hx[2], y);
+                    g.DrawString(t.KindText, look.Small, b, a.X + hx[3], y);
                     g.DrawString(t.StepText(now), look.Small, b, a.X + hx[4], y);
                     float p = t.Progress(now);
                     g.DrawRectangle(Pens.DimGray, a.X + hx[5], y + 4f, 200f, 12f);

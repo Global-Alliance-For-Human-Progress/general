@@ -110,7 +110,7 @@ namespace HackerLock
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             sceneNo = forced >= 0 ? forced : (Index == 0 ? 0 : 1 + (Index - 1) % 2);
-            scene = sceneNo == 0 ? (Scene)new WorldScene(this) : sceneNo == 1 ? (Scene)new RegistryScene(this) : sceneNo == 2 ? (Scene)new CaseScene(this) : new SatScene(this, Watch);
+            scene = sceneNo == 0 ? (Scene)new WorldScene(this) : sceneNo == 1 ? (Scene)new RegistryScene(this) : sceneNo == 2 ? (Scene)new CaseScene(this) : new WorldScene(this);
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;

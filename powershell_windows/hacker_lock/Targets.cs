@@ -26,7 +26,9 @@ namespace HackerLock
         public int Id, Age, State, Conf, Cls;   // state: 0 detected, 1 tracked, 2 being broken into, 3 classified
         public Mover M;
         public bool Car;
+        public int Kind;                          // 0 on foot, 1 driver, 2 aircraft
         public string Name, Job, Number;
+        public string KindText { get { return Kind == 2 ? "AIRCRAFT" : Kind == 1 ? "DRIVER" : "ON FOOT"; } }
         public DateTime Born, StateStart, ReleaseAt;
         public double DetectSecs, TrackSecs, BreachSecs;
         public bool Retry;                        // the first attempt on the phone is refused
@@ -53,6 +55,7 @@ namespace HackerLock
         }
 
         static readonly string[] StepNames = { "RESOLVING THE HANDSET", "BASEBAND EXPLOIT", "ROOT SHELL", "PULLING THE PROFILE", "CROSS REFERENCING" };
+        static readonly string[] PlaneSteps = { "RESOLVING THE TRANSPONDER", "ADS-B AND ACARS LINK", "FLIGHT SYSTEMS ACCESS", "PULLING THE MANIFEST", "CROSS REFERENCING" };
 
         public string StepText(DateTime now)
         {
@@ -61,7 +64,7 @@ namespace HackerLock
             if (State == 3) return "CLASSIFIED";
             if (Refused(now)) return "REFUSED, RETRYING";
             float p = Progress(now);
-            return StepNames[Math.Min(4, (int)(p * 5f))];
+            return (Kind == 2 ? PlaneSteps : StepNames)[Math.Min(4, (int)(p * 5f))];
         }
     }
 
@@ -90,6 +93,32 @@ namespace HackerLock
             new string[] { "WEAPON PURCHASE FLAGGED", "ASSOCIATE OF SUBJECT {0}", "SEARCHED FOR A VICTIM'S ADDRESS", "FALSE ALIBI IN THE PHONE'S LOCATION LOG", "{0} PAYMENTS TO A SHELL COMPANY" },
             new string[] { "NO RECORD OF THIS PERSON", "FALSE IDENTITY SUSPECTED", "TWO PHONES, ONE OF THEM SWITCHED OFF", "RECENT ARRIVAL, NO HISTORY", "HANDSET REGISTERED UNDER ANOTHER NAME" }
         };
+
+        static readonly string[][] PlaneFacts = {
+            new string[] { "ROUTINE FLIGHT, NOTHING ON THE MANIFEST", "{0} PASSENGERS, ALL CLEARED", "FLIGHT PLAN AS FILED", "CREW AND CARGO ORDINARY" },
+            new string[] { "{0} PASSENGERS, 1 OF INTEREST ON BOARD", "A PASSENGER BOOKED AT THE LAST MINUTE", "CARGO MANIFEST AMENDED {0} H AGO", "TWO PASSENGERS TRAVELLING ON ONE CARD" },
+            new string[] { "A PASSENGER IS BEING FOLLOWED", "THREAT MADE AGAINST A PASSENGER BEFORE THE FLIGHT", "{0} PASSENGERS WITH A SHARED ADDRESS AT RISK", "SEAT CHANGED AFTER A THREAT" },
+            new string[] { "A PASSENGER IS A SUSPECT IN {0} CASES", "WEAPON PURCHASE FLAGGED FOR A PASSENGER", "CARGO DOES NOT MATCH ITS DECLARATION", "PASSENGER LISTED UNDER TWO NAMES" },
+            new string[] { "UNLISTED PASSENGER, NO RECORD", "TRANSPONDER CODE CHANGED IN FLIGHT", "FLIGHT PLAN FILED {0} MIN BEFORE TAKE OFF", "CARGO OWNER REGISTERED THIS WEEK" }
+        };
+
+        // pick one person or aircraft to work on: it is tracked, broken into and classified (a bit slower than the ones picked automatically)
+        public Target Pick(Watch w, Mover m, int kind, string name, string job, int age)
+        {
+            DateTime now = DateTime.UtcNow;
+            Target t = new Target();
+            t.Id = nextId++; t.M = m; t.Kind = kind; t.Car = kind == 1;
+            t.Name = name; t.Job = job; t.Age = age;
+            t.Number = rnd.Next(100, 999) + "-" + rnd.Next(10, 99) + "-" + rnd.Next(1000, 9999);
+            t.Born = now; t.StateStart = now;
+            t.DetectSecs = 1.6; t.TrackSecs = 4.0 + rnd.NextDouble() * 3.0;
+            t.BreachSecs = 11.0 + rnd.NextDouble() * 5.0; t.Retry = rnd.Next(100) < 35;
+            if (t.Retry) t.BreachSecs *= 1.4;
+            t.X = m.X; t.Y = m.Y; t.NextTrail = now;
+            Active.Add(t);
+            Say(w, "[SYS] TARGET " + t.Id + " ACQUIRED, " + (kind == 2 ? "AIRCRAFT" : kind == 1 ? "VEHICLE" : "PERSON"));
+            return t;
+        }
 
         public void Step(Watch w, DateTime now)
         {
@@ -165,11 +194,11 @@ namespace HackerLock
             t.Cls = r < 52 ? 0 : r < 74 ? 1 : r < 85 ? 2 : r < 95 ? 3 : 4;
             t.Conf = t.Cls == 0 ? 80 + rnd.Next(19) : 58 + rnd.Next(41);
             t.State = 3; t.StateStart = now;
-            t.ReleaseAt = now.AddSeconds(9 + rnd.NextDouble() * 16);
-            string[] pool = FactPool[t.Cls];
+            t.ReleaseAt = now.AddSeconds(14 + rnd.NextDouble() * 10);
+            string[] pool = t.Kind == 2 ? PlaneFacts[t.Cls] : FactPool[t.Cls];
             List<int> idx = new List<int>();
             while (idx.Count < 3) { int k = rnd.Next(pool.Length); if (!idx.Contains(k)) idx.Add(k); }
-            foreach (int k in idx) t.Facts.Add(string.Format(CultureInfo.InvariantCulture, pool[k], rnd.Next(2, 19)));
+            foreach (int k in idx) t.Facts.Add(string.Format(CultureInfo.InvariantCulture, pool[k], t.Kind == 2 ? rnd.Next(120, 330) : rnd.Next(2, 19)));
             Counts[t.Cls]++; Total++;
             string line = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  " + t.Name + "  " + ClassNames[t.Cls] + "  " + t.Conf + "%";
             Log.Insert(0, line); LogCls.Insert(0, t.Cls);
