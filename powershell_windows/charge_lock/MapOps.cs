@@ -69,7 +69,7 @@ namespace ChargeLock
         const float TechSpeed = 22f;   // metres a second on the road (80 km/h on average, motorways and villages)
 
         // the way a technician takes from the depot to the station: over the real roads, at the speed of a van. Returns the
-        // seconds it takes on the screen (the day runs Sim.Speed times faster than the clock).
+        // seconds it takes (at the speed of the day: real time unless it is made faster for a test).
         double PlanTechnician(Issue i)
         {
             Site d = s.Sites[depots[i.Depot]], st = s.Sites[i.Site];
@@ -84,7 +84,14 @@ namespace ChargeLock
             for (int k = 1; k < i.Route.Length; k++) { float dx = i.Route[k].X - i.Route[k - 1].X, dy = i.Route[k].Y - i.Route[k - 1].Y; i.Cum[k] = i.Cum[k - 1] + (float)Math.Sqrt(dx * dx + dy * dy); }
             i.RouteLen = i.Cum[i.Cum.Length - 1];
             if (path == null) i.RouteLen *= 1.4f;   // no road found: a detour as long as a road usually makes
-            return Math.Max(6.0, Math.Min(120.0, i.RouteLen / TechSpeed / s.Speed + 2.0));
+            return Math.Max(20.0, Math.Min(2700.0, i.RouteLen / TechSpeed / s.Speed + 10.0));
+        }
+
+        // seconds as 45 S or 12:30
+        static string Span(double sec)
+        {
+            int n = (int)sec;
+            return n < 100 ? n + " S" : (n / 60) + ":" + (n % 60).ToString("00");
         }
 
         // where the technician is, as a share (0 to 1) of the way
@@ -129,6 +136,9 @@ namespace ChargeLock
             i.Step = "SIGNAL RECEIVED";
             // what the code can fix: faults mostly (and not always), queues and limits nearly always
             i.ByCode = type == 0 ? rnd.NextDouble() < 0.7 : rnd.NextDouble() < 0.93;
+            // a technician needs real time to get there, so only a few can be on the road at once; the rest the code has to manage
+            int techs = 0; foreach (Issue o in issues) if (!o.ByCode && o.State < 5) techs++;
+            if (techs >= 3) i.ByCode = true;
             issues.Add(i); opened++;
         }
 
@@ -243,7 +253,7 @@ namespace ChargeLock
                     if (On(dp, 100f)) Ink.T(g, "DEPOT  " + Clip(d.Title, 14), look.Tiny, Pal.Af(0.8, Pal.Muted), dp.X + 9f, dp.Y - 7f);
                     g.FillRectangle(Ink.B(Pal.Violet), tp.X - 4.5f, tp.Y - 4.5f, 9f, 9f);
                     g.DrawRectangle(Ink.P(Pal.White, 1.2f), tp.X - 4.5f, tp.Y - 4.5f, 9f, 9f);
-                    if (i.State == 3) Ink.T(g, "ETA " + (int)Math.Max(1.0, i.Dur - (now - i.StateT0)) + " S", look.Tiny, Pal.Violet, tp.X + 8f, tp.Y - 6f);
+                    if (i.State == 3) Ink.T(g, "ETA " + Span(Math.Max(1.0, i.Dur - (now - i.StateT0))), look.Tiny, Pal.Violet, tp.X + 8f, tp.Y - 6f);
                 }
             }
             foreach (Issue i in issues)
@@ -297,7 +307,7 @@ namespace ChargeLock
             double med = 0.0;
             if (fixTimes.Count > 0) { List<double> c = new List<double>(fixTimes); c.Sort(); med = c[c.Count / 2]; }
             int solved = solvedByCode + solvedByTech;
-            Ink.T(g, "OPEN " + open + "   SOLVED " + solved + "   BY THE CODE " + (solved > 0 ? (int)(100.0 * solvedByCode / solved) : 100) + "%   MEDIAN FIX " + (int)med + " S", look.Tiny, Pal.Pale, x + 12f, y + 28f);
+            Ink.T(g, "OPEN " + open + "   SOLVED " + solved + "   BY THE CODE " + (solved > 0 ? (int)(100.0 * solvedByCode / solved) : 100) + "%   MEDIAN FIX " + Span(med), look.Tiny, Pal.Pale, x + 12f, y + 28f);
             float bw = w - 24f; float codeW = solved > 0 ? bw * solvedByCode / solved : bw;
             g.FillRectangle(Ink.B(Pal.Af(0.9, Pal.Cyan)), x + 12f, y + 48f, codeW, 5f);
             g.FillRectangle(Ink.B(Pal.Af(0.9, Pal.Violet)), x + 12f + codeW, y + 48f, bw - codeW, 5f);
@@ -310,7 +320,7 @@ namespace ChargeLock
                 Issue i = list[k]; float ry = y + 76f + k * rh; Color c = StateColor(i.State);
                 g.FillRectangle(Ink.B(c), x + 12f, ry + 2f, 4f, rh - 8f);
                 Ink.T(g, "#" + i.Id + "  " + Clip(s.Sites[i.Site].Id, 10) + "  " + Clip(i.Type == 0 ? "FAULT" : i.Type == 1 ? "QUEUE" : "LIMIT", 6), look.Small, Pal.Pale, x + 24f, ry);
-                Ink.R(g, StateText[i.State] + "  " + (int)(now - i.Born) + " S", look.Tiny, c, x + w - 12f, ry + 2f);
+                Ink.R(g, StateText[i.State] + "  " + Span(now - i.Born), look.Tiny, c, x + w - 12f, ry + 2f);
             }
             if (list.Count == 0) Ink.T(g, "NOTHING OPEN", look.Small, Pal.Muted, x + 24f, y + 76f);
         }

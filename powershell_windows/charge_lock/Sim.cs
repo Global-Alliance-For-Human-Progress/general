@@ -13,12 +13,12 @@ using System.Globalization;
 namespace ChargeLock
 {
     // Switches for testing, read from environment variables; a normal run never sets them.
-    //   CHARGELOCK_HOUR  hour of the day to start at     CHARGELOCK_SPEED  day speed (default 72)
+    //   CHARGELOCK_HOUR  hour of the day to start at (default: the real time of day)     CHARGELOCK_SPEED  day speed (default 1: real time)
     //   CHARGELOCK_VIEW  map views in order, e.g. 2,0,3  CHARGELOCK_VIEWSECS  seconds per map view
     //   CHARGELOCK_SIZE  e.g. 1536x864, the size of a /render picture   CHARGELOCK_WARM  hours of day to run before the start (default 24)
     static class Dbg
     {
-        public static double Hour = -1, Speed = 72, ViewSecs = -1, WarmH = 12;
+        public static double Hour = -1, Speed = 1, ViewSecs = -1, WarmH = 12;
         public static int SizeW = 0, SizeH = 0;
         public static readonly List<int> Views = new List<int>();
 
@@ -152,6 +152,7 @@ namespace ChargeLock
         // the day
         public double Speed = Dbg.Speed;          // simulated seconds per real second
         public double SimSec;
+        static double RealHour() { return DateTime.Now.TimeOfDay.TotalHours; }
         public double Hour { get { return ((SimSec / 3600.0) % 24.0 + 24.0) % 24.0; } }
         public string Clock() { return ClockOf(Hour); }
         // how far into the current second we are (the graphs slide smoothly between samples)
@@ -182,6 +183,7 @@ namespace ChargeLock
         bool warming;
         DateTime last, nextSecond, nextFault, nextStream, nextFeed, nextFeedLine;
         bool tickedOnce;
+        const double DriveScale = 72.0;           // the drivers you see are a sample of the fleet: their batteries run down this much faster than the clock, so there are always some looking for a station
         double drainScale = 1.0;                  // how fast batteries run down: it adapts so that about as many cars are at the stations as the time of day calls for
 
         public Sim(City city)
@@ -198,16 +200,19 @@ namespace ChargeLock
             // The day starts at a random hour. Before it is shown, the simulation runs through the whole day before
             // that (24 hours of day time, a few seconds of real time), so every graph, every hour of the heat map
             // and every counter is made by the same cars and stations you see.
-            double h0 = Dbg.Hour >= 0 ? Dbg.Hour : rnd.NextDouble() * 24.0;
+            double h0 = Dbg.Hour >= 0 ? Dbg.Hour : RealHour();
             SimSec = 3.0 * 86400.0 + h0 * 3600.0 - WarmSeconds;
             hourAbs = (long)Math.Floor(SimSec / 3600.0);
             warming = true;
             DateTime v = DateTime.UtcNow;
             last = v; nextSecond = v; nextFault = v.AddSeconds(8); nextStream = v; nextFeed = v.AddSeconds(2); nextFeedLine = v;
+            double realSpeed = Speed; Speed = 72.0;     // only the day before runs fast; from the start on the clock is the real one
             double dtw = Math.Max(2.0, WarmSeconds / Speed / 9000.0);   // coarse steps: a network of this size has to be run through its day quickly
             int steps = (int)Math.Ceiling(WarmSeconds / Speed / dtw);
             for (int i = 0; i < steps; i++) { v = v.AddMilliseconds(dtw * 1000.0); Step(v, (float)dtw); if ((i & 15) == 0) Loading.Pct = 0.76f + 0.23f * i / steps; }
             warming = false;
+            Speed = realSpeed;
+            if (Dbg.Hour < 0) SimSec = 3.0 * 86400.0 + RealHour() * 3600.0;      // the loading took a while: back in step with the clock on the wall
             if (PrfOn) System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "chargelock_prof.txt"), "cars " + PrfT[0].ToString("0") + " ms, sites " + PrfT[1].ToString("0") + " ms, seekers " + PrfT[2].ToString("0") + " ms, arrivals+faults+followed " + PrfT[3].ToString("0") + " ms, sample " + PrfT[4].ToString("0") + " ms");
             DateTime now = DateTime.UtcNow;
             last = now; nextSecond = now; nextFault = now.AddSeconds(8); nextStream = now; nextFeed = now.AddSeconds(2); nextFeedLine = now;
@@ -501,7 +506,7 @@ namespace ChargeLock
             if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + 2.2f * ds);
             else m.Cur = Math.Max(target, m.Cur - 4f * ds);
             // the battery runs down while the car is driving
-            m.Soc = Math.Max(0.02f, m.Soc - (float)((5.0 + 0.45 * m.Cur) * drainScale * dSim / 3600.0) / m.CapKwh);
+            m.Soc = Math.Max(0.02f, m.Soc - (float)((5.0 + 0.45 * m.Cur) * drainScale * dt * DriveScale / 3600.0) / m.CapKwh);
             float d = m.Cur * ds;
             for (int guard = 0; d > 0f && guard < 8; guard++)
             {
@@ -1008,7 +1013,7 @@ namespace ChargeLock
                 string kind = kinds[rnd.Next(kinds.Length)];
                 if (c.Car != null && c.Car.State == 4) EndSession(s, si, c, false);
                 else if (c.Car != null) continue;
-                c.State = 2; c.FaultKind = kind; c.FaultUntil = SimSec + (25 + rnd.NextDouble() * 50) * Speed;
+                c.State = 2; c.FaultKind = kind; c.FaultUntil = SimSec + (25 + rnd.NextDouble() * 50) * 72.0;      // half an hour to an hour and a half, whatever the speed of the day
                 s.FaultTimes.Add(SimSec);
                 FaultRec fr = new FaultRec(); fr.T = SimSec; fr.Site = si; fr.Conn = j; fr.Kind = kind;
                 Faults.Add(fr); while (Faults.Count > 80) Faults.RemoveAt(0);

@@ -318,7 +318,7 @@ namespace ChargeLock
             string a = "DISPLAY " + (Index + 1).ToString("00");
             string b = DateTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
             Sim s = Sim;
-            string c = "DAY " + s.Clock() + "   CHARGING " + s.ChargingNow + "   WAITING " + s.QueuedNow + "   " + (s.ChargeKw / 1000.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " MW";
+            string c = "CHARGING " + s.ChargingNow + "   WAITING " + s.QueuedNow + "   " + (s.ChargeKw / 1000.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " MW";
             SizeF sb = g.MeasureString(b, Look.Mid), sc = g.MeasureString(c, Look.Small), sa = g.MeasureString(a, Look.Mid);
             float right = W - 40f;
             Hud.Panel(g, Math.Min(right - sb.Width - sa.Width - 120f, right - sc.Width - 20f), 28f, Math.Max(sb.Width + sa.Width + 140f, sc.Width + 40f), sb.Height + sc.Height + 16f, Pal.Cyan, 0.9, 9f);

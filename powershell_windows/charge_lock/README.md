@@ -36,9 +36,12 @@ a bay takes as long as the way is long.
 
 ## The drivers and the day
 
-A day runs in 20 minutes of real time (72 times faster than the clock). It starts at a random hour, after the
-whole day before it has been simulated (a few seconds at the start), so every graph, every hour of the heat map and
-every counter is already full of real history.
+The clock is the real one: the simulation starts at the actual time of day and runs at the speed of the wall clock (set
+`CHARGELOCK_SPEED` to make it faster for a test). The demand follows the real hour (a night valley, the morning commute, a lunch
+bump, the evening commute), a session lasts as long as a real one, and every graph shows real clock times. Before it is shown the
+day before is run through at speed (a few seconds at the start), so every graph, every hour of the bar chart and every counter is
+already full of history made by the same cars and stations you see. The drivers on the streets are a sample of the fleet and
+their batteries run down faster than the clock so there are always some looking for a station.
 
 - **A driver's battery runs down while the car is on the street.** When it is low the driver picks a station
   (near, not too busy, with fast chargers if the battery is nearly empty), drives there on the real streets, waits in
@@ -70,7 +73,7 @@ drivers waiting, a glow where power is flowing and the drivers on the way, each 
 gets a number, a marker on the station and a label, and goes through detected, diagnosing and then the control code fixes it
 by itself (an OCPP reset, a rollback, a meter restart, drivers sent to the next station with room, the limit raised). The
 code does not always succeed (about three faults in ten): then a technician is sent from the nearest of six depots and drives
-the real roads there at about 80 km/h (the day runs 72 times faster, so a long way takes tens of seconds), with the road drawn and an ETA, repairs on site, and it is solved. A connector that is fixed really comes back in the simulation.
+the real roads there at about 80 km/h (in real time, so a long way takes tens of minutes; at most three are on the road at once), with the road drawn and an ETA, repairs on site, and it is solved. A connector that is fixed really comes back in the simulation.
 The panel on the right counts what is open and solved, how much was solved by the code and the median time to fix.
 
 The card on the right says what the view is about, the box bottom right shows the day clock, the drivers arriving
@@ -148,7 +151,7 @@ of them ends the saver.
 
 For tests there are environment variables: `CHARGELOCK_HOUR` (hour to start at), `CHARGELOCK_VIEW` (map views in
 order, `0` all stations, `1` district, `2` station, `3` follow a driver, `4` the road to a station),
-`CHARGELOCK_VIEWSECS`, `CHARGELOCK_SPEED` (day speed, default 72), `CHARGELOCK_WARM` (hours of the day before to
+`CHARGELOCK_VIEWSECS`, `CHARGELOCK_SPEED` (day speed, default 1: real time), `CHARGELOCK_WARM` (hours of the day before to
 simulate at the start, default 24), `CHARGELOCK_SIZE` (e.g. `1536x864`, the size of a picture).
 
 Install: `pwsh -File install.ps1`. The lock on wake starts off while testing (`set-lock.ps1 on` turns it on).
