@@ -19,6 +19,14 @@ namespace Lock
         public float V;   // pixels per frame
     }
 
+    // One picture of the map at one scale: the wide one, or a close-up or overview painted around a target.
+    class Level
+    {
+        public Bitmap Bmp;
+        public float Fx, Fy, Z, Ax, Ay;   // the map point it is centred on, its scale and where on the screen that point sits
+        public int PadX, PadY;            // the margin round the screen
+    }
+
     // An asset on its way through the network to a threat, or back home.
     class Agent
     {
@@ -74,11 +82,14 @@ namespace Lock
         double camT;
         DateTime camLast;
         bool camReady;
-        Bitmap tileBmp;
-        float tileFx, tileFy, tileZ, tileAx, tileAy;
-        bool tileShown;
-        int tilePadX, tilePadY;
-        float paintK = 1f;       // line weights while painting a close-up
+        Level baseLevel, curLevelRef;
+        readonly List<Level> tiles = new List<Level>();
+        readonly List<float> bakeQueue = new List<float>();
+        static readonly float[] LevelZooms = { 0.42f, 1.7f, 3.0f, 5.2f };   // the overview, then three steps in
+        float tilesFx, tilesFy, camFocusAmt, focusWant;
+        bool haveTiles;
+        float paintK = 1f;       // line weights while painting another scale
+        float paintZ = 1f;
         bool paintTile;
         int scanSubject = -1;    // a number the camera is looking at between threats
         DateTime scanStart, nextScan;
@@ -115,7 +126,7 @@ namespace Lock
         partial void BuildWatch(bool main)
         {
             watchMain = main; seenLocation = World.LocationVersion;
-            DisposeTile(); scanSubject = -1; camReady = false; camLogZ = 0f; camVz = 0f; camVx = 0f; camVy = 0f; camZ = 1f; camTz = 1f;
+            DisposeTiles(); camFocusAmt = 0f; focusWant = 0f; scanSubject = -1; camReady = false; camLogZ = 0f; camVz = 0f; camVx = 0f; camVy = 0f; camZ = 1f; camTz = 1f;
             sparks.Clear(); incidents.Clear(); agents.Clear(); busyAssets.Clear();
             DateTime now = DateTime.UtcNow;
             nextIncident = now.AddSeconds(2.5);
@@ -151,7 +162,7 @@ namespace Lock
             mapTop = 112; mapBottom = 104 + regionH - 6;
 
             ProjectLand();
-            World.LoadDetail(vLon0 - lonSpan * 0.3, vLat1 - latSpan * 1.3, vLon0 + lonSpan * 1.3, vLat1 + latSpan * 0.3);
+            World.LoadDetail(vLon0 - lonSpan * 1.1, vLat1 - latSpan * 2.1, vLon0 + lonSpan * 2.1, vLat1 + latSpan * 1.1);   // room for the overview too
             BakeLand(main ? 0.6f : 1f);
             camFx = camTx = (gx0 + gx1) / 2f; camFy = camTy = Height / 2f; camAx = camFx; camAy = camFy;
 
@@ -626,18 +637,18 @@ namespace Lock
         // map position to screen position, through the camera
         PointF S(float x, float y) { return new PointF(camAx + camZ * (x - camFx), camAy + camZ * (y - camFy)); }
 
-        // markers and rings grow a little as the camera closes in
-        float Ms() { return 1f + 0.38f * (camZ - 1f); }
+        // markers and rings grow a little as the camera closes in and shrink as it pulls out
+        float Ms() { return Math.Max(0.7f, Math.Min(2.2f, 1f + (camZ > 1f ? 0.3f : 0.5f) * (camZ - 1f))); }
 
-        // 0 on the wide picture, 1 once the camera has closed in
-        float LensAmount() { return Smooth((camZ - 1.2f) / 1.2f); }
+        // 0 on the normal picture, 1 once the camera is well in or well out
+        float LensAmount() { return Math.Max(Smooth((camZ - 1.2f) / 1.2f), Smooth((0.85f - camZ) / 0.3f)); }
 
         bool SegOff(PointF a, PointF b)
         {
             return (a.X < 0 && b.X < 0) || (a.X > Width && b.X > Width) || (a.Y < 0 && b.Y < 0) || (a.Y > Height && b.Y > Height);
         }
 
-        // Where on the screen the target sits once the camera has closed in: clear of the log panel and the lock message.
+        // Where on the screen the target sits while the camera is on it: clear of the log panel and the lock message.
         PointF FramePoint()
         {
             float w = Width, h = Height;
@@ -652,23 +663,25 @@ namespace Lock
             float dt = camReady ? (float)Math.Max(0.001, Math.Min(0.1, (now - camLast).TotalSeconds)) : 0.04f;
             camLast = now; camReady = true; camT = t;
             DirectCamera(now, t);
+            StepBake();
             // Each channel is a critically damped spring toward where the director wants it, so every move eases in and out.
-            float kz = camTz > camZ ? 5.5f : 7f, kp = 9f;
-            float lz = (float)Math.Log(Math.Max(0.5f, camTz));
+            float kz = camTz > camZ ? (camTz > 2f * camZ ? 4.2f : 5.5f) : 6.5f, kp = 8f;
+            float lz = (float)Math.Log(Math.Max(0.2f, camTz));
             camVz += (kz * (lz - camLogZ) - 2f * (float)Math.Sqrt(kz) * camVz) * dt;
             camLogZ += camVz * dt;
             camVx += (kp * (camTx - camFx) - 2f * (float)Math.Sqrt(kp) * camVx) * dt; camFx += camVx * dt;
             camVy += (kp * (camTy - camFy) - 2f * (float)Math.Sqrt(kp) * camVy) * dt; camFy += camVy * dt;
             camZ = (float)Math.Exp(camLogZ);
-            // the focus sits in the middle of the map when wide and moves to the framing point as the camera closes in
+            // the picture is centred on the map while idle and on the framing point while the camera is on a target
+            camFocusAmt += (focusWant - camFocusAmt) * Math.Min(1f, dt * 3.5f);
             float ccx = (gx0 + gx1) / 2f, ccy = Height / 2f;
-            float zf = Smooth((camZ - 1.15f) / 1.6f);
+            float zf = Smooth(camFocusAmt);
             PointF p = FramePoint();
             float sway = LensAmount();
             camAx = ccx + (p.X - ccx) * zf + (float)Math.Sin(t * 1.3) * 1.6f * sway;
             camAy = ccy + (p.Y - ccy) * zf + (float)Math.Cos(t * 1.7) * 1.2f * sway;
-            // the close-up picture is not needed once the camera is back out and nothing is about to need it
-            if (tileBmp != null && camZ < 1.12f && camTz < 1.12f) DisposeTile();
+            // the close-up pictures are not needed once the camera is back on the normal picture with nothing to look at
+            if (haveTiles && incidents.Count == 0 && scanSubject < 0 && camZ > 0.85f && camZ < 1.12f && camTz > 0.85f && camTz < 1.12f) DisposeTiles();
         }
 
         void AimWide(double t)
@@ -677,22 +690,29 @@ namespace Lock
             camTz = 1.03f + 0.025f * (float)Math.Sin(t * 0.21 + ph1);
             camTx = ccx - (float)Math.Sin(t * 0.13 + ph2) * Width * 0.015f;
             camTy = ccy - (float)Math.Cos(t * 0.11 + ph3) * Height * 0.012f;
+            focusWant = 0f;
         }
 
-        // Close in on a map position. The close-up picture is baked for it first; if the camera is still
-        // zoomed on somewhere else it pulls back out before it can go in on the new place.
-        void Aim(float fx, float fy, float tileZoom, float hold)
+        // Put the camera on a map position at a zoom. Pictures of the place at several scales are painted first (one
+        // per frame); the camera does not go in until they are all there, and if it is still on somewhere else it
+        // pulls back out before it starts on the new place.
+        void AimTarget(float fx, float fy, float zoom)
         {
-            if (tileBmp == null || Math.Abs(tileZ - tileZoom) > 0.01f || Gap(tileFx, tileFy, fx, fy) > 1.5f)
+            if (!haveTiles || Gap(tilesFx, tilesFy, fx, fy) > 1.5f)
             {
-                if (camZ > 1.35f && tileBmp != null) { AimWide(camT); return; }
-                BakeTile(fx, fy, tileZoom);
+                if (haveTiles && (camZ > 1.35f || camZ < 0.8f)) { AimWide(camT); return; }
+                DisposeTiles();
+                WantLevels(fx, fy);
             }
-            camTz = hold; camTx = fx; camTy = fy;
+            if (zoom > 1.3f && bakeQueue.Count > 0) zoom = Math.Min(zoom, camTz > 1.3f ? camTz : 1.0f);
+            camTz = zoom; camTx = fx; camTy = fy; focusWant = 1f;
         }
 
-        // The director: closes in on each threat as the Machine locks on, pulls back out to watch the assets
-        // cross the network, goes in again as they arrive; between threats it looks at numbers.
+        // The overview: out to a regional view with the target in the middle, as the intelligence map does before it dives.
+        void AimOverview(float fx, float fy) { AimTarget(fx, fy, LevelZooms[0]); }
+
+        // The director: out to the overview and a dive in on each threat as the Machine locks on, back out to watch the
+        // assets cross the network, in again as they arrive, then out; between threats it dives on a number.
         void DirectCamera(DateTime now, double t)
         {
             Incident inc = incidents.Count > 0 ? incidents[0] : null;
@@ -703,24 +723,27 @@ namespace Lock
                 double el = (now - inc.StageStart).TotalSeconds;
                 if (inc.Stage == 0)
                 {
-                    if (el > 0.15) Aim(s.BX, s.BY, 4f, 3.8f); else AimWide(t);
+                    if (el < 0.9) AimOverview(s.BX, s.BY); else AimTarget(s.BX, s.BY, LevelZooms[LevelZooms.Length - 1]);
                 }
-                else if (inc.Stage == 1) AimWide(t);   // the whole picture: the assets being weighed up
+                else if (inc.Stage == 1)
+                {
+                    if (el < 0.8) AimTarget(s.BX, s.BY, LevelZooms[LevelZooms.Length - 1]); else AimWide(t);   // then the whole picture: the assets being weighed up
+                }
                 else if (inc.Stage == 2)
                 {
                     float left = 0f;
                     foreach (Agent a in inc.Agents) if (!a.Arrived) left = Math.Max(left, 1f - a.T / Math.Max(1f, a.Path.Count - 1));
-                    if (left > 0f && left < 0.4f) Aim(s.BX, s.BY, 4f, 3.5f); else AimWide(t);
+                    if (left > 0f && left < 0.4f) AimTarget(s.BX, s.BY, LevelZooms[2]); else AimWide(t);
                 }
-                else if (inc.Stage == 3) Aim(s.BX, s.BY, 4f, 3.7f + 0.3f * inc.Pct);
-                else if (el < 1.8) Aim(s.BX, s.BY, 4f, 3.4f);
+                else if (inc.Stage == 3) AimTarget(s.BX, s.BY, LevelZooms[2] + (LevelZooms[3] - LevelZooms[2]) * inc.Pct);
+                else if (el < 1.8) AimTarget(s.BX, s.BY, LevelZooms[2]);
                 else AimWide(t);
                 return;
             }
             if (scanSubject >= 0)
             {
                 double el = (now - scanStart).TotalSeconds;
-                if (scanSubject >= subjects.Count || el > 8.0)
+                if (scanSubject >= subjects.Count || el > 9.0)
                 {
                     scanSubject = -1;
                     nextScan = now.AddSeconds(rnd.Next(5, 10));
@@ -729,13 +752,14 @@ namespace Lock
                 else
                 {
                     Subject s = subjects[scanSubject];
-                    if (el < 5.8) Aim(s.BX, s.BY, 3.2f, 3.0f + 0.2f * Smooth((float)(el / 5.0)));
+                    if (el < 0.7) AimOverview(s.BX, s.BY);
+                    else if (el < 6.6) AimTarget(s.BX, s.BY, LevelZooms[2]);
                     else AimWide(t);
                 }
                 return;
             }
             AimWide(t);
-            if (now >= nextScan && camZ < 1.25f) StartScan(now);
+            if (now >= nextScan && camZ < 1.25f && camZ > 0.8f) StartScan(now);
         }
 
         // The camera picks a number to look at: relevant numbers and assets more often than the rest.
@@ -762,17 +786,33 @@ namespace Lock
             lines.Add("[CAM " + scanCam.ToString("00") + "] SUBJECT " + sub.Name + " ACQUIRED NEAR " + scanPlace + ". ZOOMING");
         }
 
-        void DisposeTile()
+        // ------------------------------------------------------------------ the pictures at each scale
+
+        void DisposeTiles()
         {
-            if (tileBmp != null) { tileBmp.Dispose(); tileBmp = null; }
+            foreach (Level l in tiles) l.Bmp.Dispose();
+            tiles.Clear(); bakeQueue.Clear(); haveTiles = false; curLevelRef = null;
         }
 
-        // Paints the map again at a closer scale around one place, into a picture that covers the screen with
-        // a margin, with the place at the framing point. The wide picture's numbers are put back afterwards.
+        void WantLevels(float fx, float fy)
+        {
+            tilesFx = fx; tilesFy = fy; haveTiles = true;
+            bakeQueue.Clear();
+            foreach (float z in LevelZooms) bakeQueue.Add(z);
+        }
+
+        void StepBake()
+        {
+            if (bakeQueue.Count == 0) return;
+            float z = bakeQueue[0];
+            bakeQueue.RemoveAt(0);
+            BakeTile(tilesFx, tilesFy, z);
+        }
+
+        // Paints the map again at another scale around one place, into a picture that covers the screen with a margin,
+        // with the place at the framing point. The wide picture's numbers are put back afterwards.
         void BakeTile(float fx, float fy, float zt)
         {
-            DisposeTile();
-            tileShown = false;
             PointF p = FramePoint();
             float sK = mapK, sX0 = mapX0, sY0 = mapY0, sTop = mapTop, sBottom = mapBottom, sG0 = gx0, sG1 = gx1;
             double sLon0 = vLon0, sLat1 = vLat1, sLonSpan = lonSpan, sLatSpan = latSpan;
@@ -788,7 +828,7 @@ namespace Lock
                 lonSpan = (Width + 2 * padX) / (cosLat * k2); latSpan = (Height + 2 * padY) / k2;
                 gx0 = -padX; gx1 = Width + padX; mapTop = -padY; mapBottom = Height + padY;
                 wLand = new List<PointF[]>(); wHome = new List<bool>(); wLakes = new List<PointF[]>(); wCountryLabels = new List<object[]>();
-                paintK = 1f + 0.25f * (zt - 1f); paintTile = true;
+                paintK = Math.Max(0.85f, Math.Min(2.2f, 1f + 0.25f * (zt - 1f))); paintTile = true; paintZ = zt;
                 ProjectLand();
                 Bitmap bmp = new Bitmap(Width + 2 * padX, Height + 2 * padY, PixelFormat.Format32bppPArgb);
                 using (Graphics bgx = Graphics.FromImage(bmp))
@@ -797,14 +837,16 @@ namespace Lock
                     bgx.TranslateTransform(padX, padY);
                     PaintLand(bgx, landDim);
                 }
-                tileBmp = bmp; tileFx = fx; tileFy = fy; tileZ = zt; tileAx = p.X; tileAy = p.Y; tilePadX = padX; tilePadY = padY;
+                Level l = new Level();
+                l.Bmp = bmp; l.Fx = fx; l.Fy = fy; l.Z = zt; l.Ax = p.X; l.Ay = p.Y; l.PadX = padX; l.PadY = padY;
+                tiles.Add(l);
             }
             finally
             {
                 mapK = sK; mapX0 = sX0; mapY0 = sY0; mapTop = sTop; mapBottom = sBottom; gx0 = sG0; gx1 = sG1;
                 vLon0 = sLon0; vLat1 = sLat1; lonSpan = sLonSpan; latSpan = sLatSpan;
                 wLand = sLand; wLakes = sLakes; wHome = sHome; wCountryLabels = sLabels;
-                paintK = 1f; paintTile = false;
+                paintK = 1f; paintTile = false; paintZ = 1f;
             }
         }
 
@@ -914,41 +956,45 @@ namespace Lock
             DrawMachineStatus(g);
         }
 
-        // the wide picture and, once the camera is close enough to be covered by it, the sharp close-up over it
+        // The picture that suits the camera's scale best out of the wide one and the ones painted round the target:
+        // the sharpest that covers the whole screen. (Blending two big pictures is too slow to do while the camera moves.)
         void DrawLand(Graphics g)
         {
-            bool on = TileOn();
-            if (!on && landBmp != null)
-            {
-                GraphicsState st = g.Save();
-                g.TranslateTransform(camAx - camZ * camFx, camAy - camZ * camFy);
-                g.ScaleTransform(camZ, camZ);
-                g.DrawImage(landBmp, new Rectangle(-landPadX, -landPadY, landBmp.Width, landBmp.Height));
-                g.Restore(st);
-            }
-            if (on)
-            {
-                float k = camZ / tileZ;
-                GraphicsState st = g.Save();
-                g.TranslateTransform(camAx + camZ * (tileFx - camFx) - k * tileAx, camAy + camZ * (tileFy - camFy) - k * tileAy);
-                g.ScaleTransform(k, k);
-                g.DrawImage(tileBmp, new Rectangle(-tilePadX, -tilePadY, tileBmp.Width, tileBmp.Height));
-                g.Restore(st);
-            }
+            Level l = PickLevel();
+            if (l == null || l.Bmp == null) return;
+            float k = camZ / l.Z;
+            GraphicsState st = g.Save();
+            g.TranslateTransform(camAx + camZ * (l.Fx - camFx) - k * l.Ax, camAy + camZ * (l.Fy - camFy) - k * l.Ay);
+            g.ScaleTransform(k, k);
+            g.DrawImage(l.Bmp, new Rectangle(-l.PadX, -l.PadY, l.Bmp.Width, l.Bmp.Height));
+            g.Restore(st);
         }
 
-        // The close-up replaces the wide picture once it covers the whole screen (blending two big pictures is too slow
-        // to do while the camera moves). It switches on with a little room to spare and off when its edge would show.
-        bool TileOn()
+        // how far inside the picture's edge the screen is (negative: the picture's edge would show)
+        float Slack(Level l)
         {
-            if (tileBmp == null) { tileShown = false; return false; }
-            float k = camZ / tileZ;
-            float ox = camAx + camZ * (tileFx - camFx), oy = camAy + camZ * (tileFy - camFy);
-            float qx0 = tileAx + (0f - ox) / k, qx1 = tileAx + (Width - ox) / k;
-            float qy0 = tileAy + (0f - oy) / k, qy1 = tileAy + (Height - oy) / k;
-            float slack = Math.Min(Math.Min(qx0 + tilePadX, tilePadX + Width - qx1), Math.Min(qy0 + tilePadY, tilePadY + Height - qy1));
-            tileShown = tileShown ? slack > 0f : slack > 14f;
-            return tileShown;
+            float k = camZ / l.Z;
+            float ox = camAx + camZ * (l.Fx - camFx), oy = camAy + camZ * (l.Fy - camFy);
+            float qx0 = l.Ax + (0f - ox) / k, qx1 = l.Ax + (Width - ox) / k;
+            float qy0 = l.Ay + (0f - oy) / k, qy1 = l.Ay + (Height - oy) / k;
+            return Math.Min(Math.Min(qx0 + l.PadX, l.PadX + Width - qx1), Math.Min(qy0 + l.PadY, l.PadY + Height - qy1));
+        }
+
+        Level PickLevel()
+        {
+            Level best = baseLevel; float bs = float.MaxValue;
+            for (int i = -1; i < tiles.Count; i++)
+            {
+                Level l = i < 0 ? baseLevel : tiles[i];
+                if (l == null) continue;
+                if (Slack(l) < (l == curLevelRef ? 0f : 12f)) continue;   // would show its edge
+                float lk = (float)Math.Log(camZ / l.Z);
+                float score = lk >= 0f ? lk * 1.6f : -lk;                 // looking too big (soft) is worse than too small
+                if (l == curLevelRef) score -= 0.12f;                     // stay on the picture in use unless another is clearly better
+                if (score < bs) { bs = score; best = l; }
+            }
+            curLevelRef = best;
+            return best;
         }
 
         // The map does not change while a scene runs, so it is painted once into a picture and drawn from that.
@@ -964,6 +1010,9 @@ namespace Lock
                 bg.TranslateTransform(landPadX, landPadY);
                 PaintLand(bg, dim);
             }
+            baseLevel = new Level();
+            baseLevel.Bmp = landBmp; baseLevel.Z = 1f; baseLevel.PadX = landPadX; baseLevel.PadY = landPadY;
+            baseLevel.Fx = baseLevel.Ax = (gx0 + gx1) / 2f; baseLevel.Fy = baseLevel.Ay = Height / 2f;
         }
 
         bool PieceInView(Piece p)
@@ -982,9 +1031,10 @@ namespace Lock
         void PaintLand(Graphics g, float dim)
         {
             float k = paintK;
+            bool far = paintZ < 0.7f;   // the overview: only the big things
             // a grid of latitude and longitude
             double step = latSpan <= 2.6 ? 0.5 : latSpan <= 6 ? 1 : latSpan <= 14 ? 2 : 5;
-            if (paintTile) step = latSpan <= 0.45 ? 0.05 : latSpan <= 0.9 ? 0.1 : latSpan <= 1.8 ? 0.2 : 0.5;
+            if (paintTile) step = latSpan <= 0.45 ? 0.05 : latSpan <= 0.9 ? 0.1 : latSpan <= 1.8 ? 0.2 : latSpan <= 2.6 ? 0.5 : latSpan <= 6 ? 1 : latSpan <= 14 ? 2 : 5;
             using (Pen grid = new Pen(Color.FromArgb((int)(20 * dim + 8), 150, 190, 230), 1f))
             using (SolidBrush lab = new SolidBrush(Color.FromArgb(90, 150, 190, 230)))
             {
@@ -1023,7 +1073,7 @@ namespace Lock
             using (Pen rail = new Pen(Color.FromArgb((int)(110 * dim + 40), 160, 175, 195), 1f * k))
             {
                 rail.DashPattern = new float[] { 5f, 3f };
-                foreach (Piece p in World.Rail) if (PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(rail, ProjPiece(p));
+                if (!far) foreach (Piece p in World.Rail) if (PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(rail, ProjPiece(p));
             }
 
             // roads: the small ones first so the motorways lie on top
@@ -1033,7 +1083,7 @@ namespace Lock
             {
                 Pen[] pens = { motorway, main, minor };
                 for (int kind = 2; kind >= 0; kind--)
-                    foreach (Piece p in World.Roads)
+                    if (!(far && kind > 0)) foreach (Piece p in World.Roads)
                         if (p.Kind == kind && PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(pens[kind], ProjPiece(p));
             }
 
@@ -1052,11 +1102,12 @@ namespace Lock
                 foreach (City c in World.Cities)
                 {
                     if (c.Lon < vLon0 || c.Lon > vLon0 + lonSpan || c.Lat > vLat1 || c.Lat < vLat1 - latSpan) continue;
+                    if (far && c.Pop < 250000) continue;
                     PointF p = Proj(c.Lon, c.Lat);
                     float r = 1.8f * k;
                     g.FillEllipse(town, p.X - r, p.Y - r, r * 2f, r * 2f);
                     // a close-up names the towns too (the cities the Machine watches carry their own names)
-                    if (paintTile && latSpan <= 2.0 && !IsHub(c.Name))
+                    if (paintTile && taken.Count < 80 && (far ? c.Pop >= 1000000 : paintZ >= 1.5f) && !IsHub(c.Name))
                     {
                         string name = c.Name.ToUpperInvariant();
                         SizeF sz = g.MeasureString(name, look.Tiny);
@@ -1079,13 +1130,14 @@ namespace Lock
                     if (o.Airport)
                     {
                         if (o.Size == 0 && latSpan > 3.0) continue;
+                        if (far && o.Size < 2) continue;
                         float r = (o.Size == 2 ? 6f : 4.5f) * (paintTile ? 1.3f : 1f);
                         g.DrawEllipse(air, p.X - r, p.Y - r, r * 2f, r * 2f);
                         g.DrawLine(air, p.X - r + 1.5f, p.Y, p.X + r - 1.5f, p.Y);
                         g.DrawLine(air, p.X, p.Y - r + 1.5f, p.X, p.Y + r - 1.5f);
                         if (o.Size >= 1 || paintTile) g.DrawString(o.Code, look.Tiny, airText, p.X + r + 2f, p.Y - 7f);
                     }
-                    else if (latSpan <= 4.0)
+                    else if (latSpan <= 4.0 && !far)
                     {
                         float r = 4f * (paintTile ? 1.3f : 1f);
                         g.DrawPolygon(port, new[] { new PointF(p.X, p.Y - r), new PointF(p.X + r, p.Y), new PointF(p.X, p.Y + r), new PointF(p.X - r, p.Y) });
@@ -1233,7 +1285,7 @@ namespace Lock
             double metres = 111320.0 / (mapK * camZ);
             CultureInfo ci = CultureInfo.InvariantCulture;
             string[] rd = {
-                "SAT-7  NADIR  LIVE",
+                camZ < 0.85f ? "SAT-7  WIDE AREA  LIVE" : "SAT-7  NADIR  LIVE",
                 Math.Abs(lat).ToString("00.0000", ci) + (lat < 0 ? " S   " : " N   ") + Math.Abs(lon).ToString("000.0000", ci) + (lon < 0 ? " W" : " E"),
                 "GROUND " + (metres < 100 ? metres.ToString("0.0", ci) : metres.ToString("0", ci)) + " M/PX   ZOOM " + camZ.ToString("0.0", ci) + "X"
             };
@@ -1245,19 +1297,21 @@ namespace Lock
             using (SolidBrush tb = new SolidBrush(Color.FromArgb((int)(240 * zr), pale)))
                 for (int i = 0; i < rd.Length; i++) g.DrawString(rd[i], look.Tiny, tb, rx, ry + i * 16f);
 
-            // a zoom ladder on the left edge
+            // a zoom ladder on the left edge, one tick for each doubling
             float gy0 = 160f, gh = 190f;
+            float lo = (float)Math.Log(0.4), hi = (float)Math.Log(6.0);
             using (Pen gp = new Pen(Color.FromArgb((int)(150 * zr), pale), 1f))
             using (SolidBrush gb = new SolidBrush(Color.FromArgb((int)(220 * zr), pale)))
             {
                 g.DrawLine(gp, 12f, gy0, 12f, gy0 + gh);
-                for (int z = 1; z <= 4; z++)
+                float[] marks = { 0.5f, 1f, 2f, 4f };
+                foreach (float z in marks)
                 {
-                    float yy = gy0 + gh - (z - 1) / 3f * gh;
+                    float yy = gy0 + gh - ((float)Math.Log(z) - lo) / (hi - lo) * gh;
                     g.DrawLine(gp, 12f, yy, 20f, yy);
-                    g.DrawString(z + "X", look.Tiny, gb, 20f, yy - 7f);
+                    g.DrawString(z.ToString("0.#", CultureInfo.InvariantCulture) + "X", look.Tiny, gb, 20f, yy - 7f);
                 }
-                float my = gy0 + gh - (float)Math.Max(0.0, Math.Min(1.0, (camZ - 1f) / 3f)) * gh;
+                float my = gy0 + gh - (float)Math.Max(0.0, Math.Min(1.0, (Math.Log(camZ) - lo) / (hi - lo))) * gh;
                 g.FillPolygon(gb, new[] { new PointF(1f, my - 5f), new PointF(10f, my), new PointF(1f, my + 5f) });
             }
         }
@@ -1266,9 +1320,8 @@ namespace Lock
         void DrawScanCard(Graphics g, double t, float ms)
         {
             if (scanSubject < 0 || scanSubject >= subjects.Count || incidents.Count > 0) return;
-            float zf = LensAmount();
-            if (zf < 0.6f) return;
-            float fade = Smooth((zf - 0.6f) / 0.4f);
+            float fade = Smooth((camZ - 1.8f) / 1.4f);
+            if (fade <= 0.01f) return;
             Subject s = subjects[scanSubject];
             PointF p = S(s.X, s.Y);
             double el = (DateTime.UtcNow - scanStart).TotalSeconds;

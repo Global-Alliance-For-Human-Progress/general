@@ -21,13 +21,15 @@ in the world.
   withdraw. A card by each threat shows its type, place, confidence, stage and progress, the side list
   shows each number's status, and the feed narrates every step ("ASSET 9608 DISPATCHED TO 6792 NEAR
   ANNECY. ETA 04:24").
-- **A spy camera.** The view is a surveillance satellite, not a fixed map. When the Machine flags a
-  threat the camera dollies in on it (up to 4x, the roads and towns repainted sharp at the closer
-  scale), with viewfinder corners, cross hairs with a ruler, a scan line sweeping across, zoom streaks
-  while it moves, the latitude and longitude it is looking at and the ground metres per pixel. It pulls
-  back out to watch the assets cross the network, goes in again as they arrive for the net closing in,
-  then out. Between threats it picks a number, zooms in on it, tracks it with a box and runs a short
-  file on it (facial match counting up, place, associates, pattern), then pulls back out.
+- **A live intelligence map.** The view is a surveillance satellite, not a fixed map. When the Machine
+  flags a threat the camera pulls out to a regional overview (borders, motorways, big cities and
+  airports across several countries), then dives in on the threat down to about 5x, with the map
+  repainted at each scale on the way so it stays sharp (roads, rivers, rail, towns and their names, a
+  finer grid). It pulls back out to watch the assets cross the network, dives in again as they arrive for
+  the net closing in, then out. Between threats it does the same dive on a number, tracks it with a box
+  and runs a short file on it (facial match counting up, place, associates, pattern). While it moves:
+  viewfinder corners, cross hairs with a ruler, a scan line, zoom streaks, a zoom ladder, and a readout
+  of the latitude and longitude it is looking at and the ground metres per pixel.
 - **Status corner.** The place, subjects analyzed, threats active, assets deployed, numbers received
   and threats resolved.
 - **The rest.** The feed carries the Machine's analysis lines with quotes from the show's opening
