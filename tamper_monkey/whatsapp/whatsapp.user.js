@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         WhatsApp Web Keep Alive (Background Sync)
+// @name         WhatsApp Web Keep Alive and Emoji Triple Click
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.27
-// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, so it does not show "Computer not connected" when you switch back
+// @version      2026.12.29
+// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, and lets a triple click anywhere on an emoji-only message select the whole message
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
 // @grant        none
@@ -71,4 +71,23 @@
   origAdd.call(window, 'focus', () => {
     try { window.dispatchEvent(new Event('online')); } catch (e) { /* ignore */ }
   });
+
+  // 5. Triple click on an emoji-only message selects the whole message.
+  //    Emojis are <img> elements, so a native triple click only works on the
+  //    tiny gap at the end of the line, not between or on the emojis.
+  origAdd.call(document, 'mousedown', function (e) {
+    if (e.detail !== 3 || e.button !== 0) return;
+    const t = e.target;
+    if (!t || !t.closest) return;
+    const text = t.closest('span.selectable-text');
+    if (!text || !text.querySelector('img.emoji')) return;
+    if (text.textContent.trim() !== '') return; // mixed text and emoji: native behaviour works
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    e.preventDefault();
+  }, true);
 })();
