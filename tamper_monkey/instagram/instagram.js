@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Instagram Auto Unmute, Background Play, Image Copier & Video Downloader
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13
+// @version      2026.12.13.1
 // @description  Autoplay on page load, force unmute, allow background play, and copy the current image to the clipboard, or download the current video
 // @author       Liam
 // @match        https://www.instagram.com/*
@@ -11,8 +11,8 @@
 // @run-at       document-start
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/instagram
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/instagram/instagram_helper.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/instagram/instagram_helper.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/instagram/instagram.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/instagram/instagram.js
 // ==/UserScript==
 
 (function () {
