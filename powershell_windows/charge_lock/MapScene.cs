@@ -477,7 +477,8 @@ namespace ChargeLock
             int si = BusySite(false);
             Site st = s.Sites[si];
             v.Site = si;
-            v.Fx = Clamp(st.X, -c.HalfW * 0.7f, c.HalfW * 0.7f); v.Fy = Clamp(st.Y, -c.HalfH * 0.7f, c.HalfH * 0.7f);
+            float keep = zs > 1.5f ? 0.99f : 0.7f;   // a single city stays clear of its edges; a country goes right to its stations
+            v.Fx = Clamp(st.X, -c.HalfW * keep, c.HalfW * keep); v.Fy = Clamp(st.Y, -c.HalfH * keep, c.HalfH * keep);
             v.Zoom = (2.7f + (float)rnd.NextDouble() * 1.4f) * zs;
         }
 
