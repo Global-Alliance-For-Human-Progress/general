@@ -25,10 +25,13 @@ namespace Lock
 
         static readonly string[] EvConnectors = { "CCS", "CHADEMO", "TYPE 2" };
         static readonly string[] EvFaults = { "GroundFailure", "OverCurrentFailure", "ConnectorLockFailure", "EVCommunicationError", "PowerMeterFailure", "HighTemperature" };
-        static readonly string[] EvPartners = { "HUB-NORD", "HUB-ALPEN", "HUB-EUROPA", "HUB-LEMAN" };
-        static readonly string[] EvCities = { "ZURICH", "BERN", "BASEL", "LAUSANNE", "LUZERN", "WINTERTHUR", "ST. GALLEN", "LUGANO" };
+        static readonly string[] EvPartners = { "HUB-NORD", "HUB-ALPEN", "HUB-EUROPA", "HUB-LEMAN", "GIREVE (FR)", "HUBJECT (DE)", "E-CLEARING (AT)", "PLUGSURFING (DE)" };
+        static readonly string[] EvCities = Swiss.SwissNames;
+        static readonly string[] EvPlates = { "ZH", "BE", "GE", "VD", "BS", "LU", "SG", "TI", "GR", "VS", "AG", "FR" };
+        static readonly string[] EvCrossings = { "BASEL-ST. LOUIS", "GENEVA-ANNEMASSE", "CHIASSO-COMO", "KREUZLINGEN-KONSTANZ", "ST. MARGRETHEN-BREGENZ", "BASEL-WEIL AM RHEIN", "MARTIGNY-CHAMONIX" };
 
-        static string Cp(Random rnd) { return "CP-" + rnd.Next(1000, 9999); }
+        // A charge point id starts with the code of the location it stands at, like the ones on the map.
+        static string Cp(Random rnd) { return Pick(rnd, Swiss.Codes) + "-" + rnd.Next(1000, 9999); }
         static string Kwh(Random rnd) { return (rnd.Next(30, 780) / 10.0).ToString("0.0"); }
         static string Chf(Random rnd) { return (rnd.Next(300, 9000) / 100.0).ToString("0.00"); }
         static string Inv(Random rnd) { return "INV/2026/" + rnd.Next(1000, 9999); }
@@ -36,8 +39,10 @@ namespace Lock
         static string EvLine(Random rnd)
         {
             string cp = Cp(rnd);
-            switch (rnd.Next(34))
+            switch (rnd.Next(36))
             {
+                case 34: return "[OCPI] ROAMING SESSION " + rnd.Next(100000, 999999) + " DRIVER " + Pick(rnd, new[] { "DE", "FR", "IT", "AT" }) + " AT " + cp;
+                case 35: return "[MACHINE] VEHICLE " + Pick(rnd, EvPlates) + " " + rnd.Next(100000, 999999) + " CROSSED " + Pick(rnd, EvCrossings) + ", ROAMING TOKEN VERIFIED";
                 case 0: return "root@csms-" + rnd.Next(1, 9).ToString("00") + ":~# ocpp-cli reset --cp " + cp + " --type soft";
                 case 1: return "root@csms-" + rnd.Next(1, 9).ToString("00") + ":~# csms-ctl firmware push --fleet ac-22kw";
                 case 2: return "root@gw-" + rnd.Next(1, 40).ToString("00") + ":~# tail -f /var/log/ocpp.log";
@@ -109,7 +114,7 @@ namespace Lock
             t.Name = "Charge Lock";
             t.Accent = Ampeco; t.Accent2 = Chargebee; t.Accent3 = Odoo;
             t.ClassColors = new[] { Green, Yellow, Red, Blue };
-            t.CatThresholds = new[] { 42, 54, 58 };   // faults are rare: about 4%
+            t.CatThresholds = new[] { 62, 70, 71 };   // about 62% free, 8% reserved, 1% faulted, 29% charging
             t.StateNames = new[] { "AVAILABLE", "RESERVED", "FAULTED", "CHARGING" };
             t.VerdictNames = new[] { "IRRELEVANT", "RELEVANT", "THREAT", "ASSET" };
             t.Quotes = new[] {
