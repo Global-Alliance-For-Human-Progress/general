@@ -39,6 +39,7 @@ namespace HackerLock
         readonly List<double[]> candPos = new List<double[]>();     // lat, lon
         readonly List<string> candName = new List<string>();
         readonly List<float> candZoom = new List<float>();
+        readonly List<string> candLink = new List<string>();       // why the Machine went from the previous place to this one
         readonly List<int> deck = new List<int>();                  // the cities not visited yet in this round
         double TurnSecs = 7.0, PerCity = 0.95;
         int subjKind, nextCity = -1;
@@ -167,20 +168,47 @@ namespace HackerLock
             return c;
         }
 
+        // a place the Machine could have got to from this one: mostly a near neighbour or another big city in the
+        // same country, sometimes a far hub (a flight, a wire, a server)
+        int LinkedCity(int from, List<int> used)
+        {
+            WCity a = W.Cities[from];
+            int best = -1; double bestW = -1;
+            int pool = Math.Min(W.Cities.Count, 600);
+            for (int tries = 0; tries < 40; tries++)
+            {
+                int c = rnd.Next(pool);
+                if (used.Contains(c)) continue;
+                WCity b = W.Cities[c];
+                double km = Globe.Km(a, b);
+                if (km < 60) continue;
+                double wgt = 1.0 / (1.0 + km / 900.0);                      // near is likelier
+                if (b.Country == a.Country) wgt *= 2.5;
+                if (b.Capital) wgt *= 1.6;
+                wgt *= 0.4 + rnd.NextDouble();
+                if (wgt > bestW) { bestW = wgt; best = c; }
+            }
+            if (best < 0) best = (from + 1 + rnd.Next(pool - 1)) % pool;
+            return best;
+        }
+
+        static readonly string[] Links = {
+            "PHONE CALL", "TEXT MESSAGES", "WIRE TRANSFER", "SHARED DEVICE", "SAME EMAIL ADDRESS", "FLIGHT BOOKING",
+            "SIM CARD SWAP", "HOTEL RESERVATION", "CARD PAYMENT", "VPN EXIT NODE", "MESSAGING GROUP", "SHARED WIFI"
+        };
+
+        string LinkText(int from, int to)
+        {
+            double km = Globe.Km(W.Cities[from], W.Cities[to]);
+            string what = Links[rnd.Next(Links.Length)];
+            return what + "  //  " + ((long)km).ToString("N0", CultureInfo.InvariantCulture) + " KM";
+        }
+
         void StartChoosing(DateTime now)
         {
             phase = 1; phaseStart = now;
             g.Board.Clear();
-            candPos.Clear(); candName.Clear(); candZoom.Clear();
-            int looks = 3 + rnd.Next(4);
-            PerCity = 1.7 + rnd.NextDouble() * 1.3;
-            for (int i = 0; i < looks; i++)
-            {
-                int ci = g.PickCity();
-                candPos.Add(new double[] { W.Cities[ci].Lat, W.Cities[ci].Lon }); candName.Add(g.Name(ci));
-                // some places are looked at close up, some from afar
-                candZoom.Add(rnd.Next(100) < 55 ? 1.6f + (float)rnd.NextDouble() * 1.4f : 1f);
-            }
+            candPos.Clear(); candName.Clear(); candZoom.Clear(); candLink.Clear();
             // who: someone on foot or someone in a car
             subjKind = rnd.Next(2);
             string forceKind = Environment.GetEnvironmentVariable("HL_KIND");   // test only
@@ -193,6 +221,22 @@ namespace HackerLock
                 if (int.TryParse(forced, NumberStyles.Integer, CultureInfo.InvariantCulture, out num)) nextCity = Math.Max(0, Math.Min(W.Cities.Count - 1, num));
                 else for (int i = 0; i < W.Cities.Count; i++) if (string.Equals(W.Cities[i].Name, forced, StringComparison.OrdinalIgnoreCase)) nextCity = i;
             }
+            // the scans are a trail: every place is tied to the one before it (a call, a transfer, a flight, a shared
+            // device) and the trail ends at the subject. It is built backwards from the subject's city.
+            int looks = 3 + rnd.Next(4);
+            PerCity = 1.7 + rnd.NextDouble() * 1.3;
+            List<int> chain = new List<int>();
+            chain.Add(nextCity);
+            for (int i = 0; i < looks; i++) chain.Insert(0, LinkedCity(chain[0], chain));
+            for (int i = 0; i < chain.Count - 1; i++)
+            {
+                int ci = chain[i];
+                candPos.Add(new double[] { W.Cities[ci].Lat, W.Cities[ci].Lon }); candName.Add(g.Name(ci));
+                // some places are looked at close up, some from afar
+                candZoom.Add(rnd.Next(100) < 55 ? 1.6f + (float)rnd.NextDouble() * 1.4f : 1f);
+                candLink.Add(i == 0 ? "" : LinkText(chain[i - 1], ci));
+            }
+            candLink.Add(LinkText(chain[chain.Count - 2], nextCity));
             g.BeginLoad(nextCity);
             WCity wc = W.Cities[nextCity];
             candPos.Add(new double[] { wc.Lat, wc.Lon }); candName.Add(g.Name(nextCity));
@@ -322,6 +366,7 @@ namespace HackerLock
             bool vis = Pt(candPos[k][0], candPos[k][1], out p);
             bool lastOne = k == candPos.Count - 1;
             float t = (float)((el / PerCity) - k);
+            DrawTrail(gx, k, t, ms);
             if (vis)
             {
                 float h = (30f - 18f * Smooth(t * 2f)) * ms;
@@ -335,9 +380,55 @@ namespace HackerLock
             using (Pen edge = new Pen(Color.FromArgb(170, 120, 230, 255), 1f)) gx.DrawRectangle(edge, bx, by, bw, 62f);
             using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 235, 255)))
             {
-                gx.DrawString(lastOne ? "SUBJECT SELECTED" : "SELECTING A SUBJECT FROM 8.2 BILLION", look.Tiny, b, bx + 14f, by + 8f);
+                gx.DrawString(lastOne ? "SUBJECT SELECTED  //  END OF TRAIL" : (k == 0 ? "SELECTING A SUBJECT FROM 8.2 BILLION  //  STARTING POINT" : "FOLLOWING THE TRAIL  //  " + candLink[k]), look.Tiny, b, bx + 14f, by + 8f);
                 gx.DrawString("RELEVANCE SCORES CALCULATED  " + ((long)(el * 41000000)).ToString("N0", CultureInfo.InvariantCulture), look.Tiny, b, bx + 14f, by + 28f);
                 gx.FillRectangle(b, bx + 14f, by + 48f, (bw - 28f) * (float)Math.Min(1.0, el / (candPos.Count * PerCity)), 5f);
+            }
+        }
+
+        // the trail from place to place: each scan is tied to the one before it by a line with a packet running along it
+        // and the reason for the link written on it
+        void DrawTrail(Graphics gx, int k, float t, float ms)
+        {
+            Font small = look.Tiny;   // shared, never disposed here
+            {
+                for (int i = 1; i <= k; i++)
+                {
+                    double[] a = candPos[i - 1], b = candPos[i];
+                    // the packet runs along the newest link during the first part of the scan, the older links are done
+                    float run = i == k ? Smooth(Math.Min(1f, t * 2.2f)) : 1f;
+                    const int N = 28;
+                    PointF[] pts = new PointF[N + 1]; bool[] vis = new bool[N + 1];
+                    for (int j = 0; j <= N; j++)
+                    {
+                        double[] q = WorldOverlay.Slerp(a[0], a[1], b[0], b[1], j / (double)N);
+                        vis[j] = Pt(q[0], q[1], out pts[j]);
+                        if (vis[j]) pts[j].Y -= (float)Math.Sin(Math.PI * j / N) * 20f * gz;
+                    }
+                    int upTo = (int)Math.Round(run * N);
+                    int alpha = i == k ? 230 : 120;
+                    using (Pen pen = new Pen(Color.FromArgb(alpha, Pal.Yellow), i == k ? 1.8f : 1.2f))
+                        for (int j = 0; j + 1 <= upTo; j++) if (vis[j] && vis[j + 1]) gx.DrawLine(pen, pts[j], pts[j + 1]);
+                    if (i == k && upTo > 0 && upTo <= N && vis[upTo])
+                        using (SolidBrush hb = new SolidBrush(Color.FromArgb(255, 255, 255, 200))) gx.FillEllipse(hb, pts[upTo].X - 4f, pts[upTo].Y - 4f, 8f, 8f);
+                    // what ties the two places together, at the middle of the line
+                    if (i == k && run >= 0.55f && vis[N / 2])
+                        using (SolidBrush lb = new SolidBrush(Color.FromArgb(235, 255, 235, 140)))
+                        using (SolidBrush bg = new SolidBrush(Color.FromArgb(170, 0, 0, 0)))
+                        {
+                            string tx = "LINK  " + candLink[i];
+                            SizeF sz = gx.MeasureString(tx, small);
+                            gx.FillRectangle(bg, pts[N / 2].X - 4f, pts[N / 2].Y - 24f, sz.Width + 8f, sz.Height + 2f);
+                            gx.DrawString(tx, small, lb, pts[N / 2].X, pts[N / 2].Y - 23f);
+                        }
+                }
+                // the places already visited stay marked
+                for (int i = 0; i < k; i++)
+                {
+                    PointF p;
+                    if (!Pt(candPos[i][0], candPos[i][1], out p)) continue;
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(200, Pal.Yellow))) gx.FillEllipse(b, p.X - 3f, p.Y - 3f, 6f, 6f);
+                }
             }
         }
 

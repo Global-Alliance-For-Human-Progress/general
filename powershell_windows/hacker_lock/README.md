@@ -22,6 +22,10 @@ orbit down to the street, tracks them for a while and breaks into their phone.
   listening posts), data tunnels between cities with packets running along them, and a live list of what the
   Machine is breaking into (routers, air traffic radar, SCADA, CCTV hubs). In the city: thousands of cars and
   people (more than half in the middle of the city), every house a device, every traffic light live.
+- **A trail, not a lottery.** The Machine does not jump from place to place on the globe. Every scan is tied to the one
+  before it (a phone call, a wire transfer, a shared device, a flight booking, a SIM swap and so on): a line arcs from
+  the last place to the next with a packet running along it and the reason and the distance written on it, the places
+  already scanned stay marked, and the trail ends at the subject the globe then zooms in on.
 - **Tracking and hacking.** The subject is locked on, a satellite beam comes down on them, a terminal runs
   commands and hex dumps, and a ring fills while their phone is attacked in steps, sometimes refused and retried. Then they are classified (irrelevant, relevant,
   possible victim, possible perpetrator, unknown) with a score and what was found. Everything about them is made up.
