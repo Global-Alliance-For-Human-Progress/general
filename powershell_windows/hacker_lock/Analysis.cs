@@ -258,8 +258,8 @@ namespace HackerLock
             hunting = false; failed = false; lost = false; huntLock = false; cands.Clear();
             StartSweep();
             people.Clear();
-            for (int i = 0; i < 1800; i++) people.Add(NewPerson(false, false));
-            for (int i = 0; i < 500; i++) people.Add(NewPerson(true, false));
+            for (int i = 0; i < 5200; i++) people.Add(NewPerson(false, false));
+            for (int i = 0; i < 1600; i++) people.Add(NewPerson(true, false));
         }
 
         // ------------------------------------------------------------------ dispatch: assets sent to threats until they are neutralized
@@ -489,8 +489,8 @@ namespace HackerLock
             for (int tries = 0; tries < 30; tries++)
             {
                 double ang = rnd.NextDouble() * Math.PI * 2.0;
-                float rad = outOfView ? inner + (float)rnd.NextDouble() * 900f : (float)Math.Sqrt(rnd.NextDouble()) * 1400f;
-                float x = camX + (float)Math.Cos(ang) * rad, y = camY + (float)Math.Sin(ang) * rad;
+                float rad = outOfView ? inner + (float)rnd.NextDouble() * Math.Min(900f, Math.Max(150f, LiveR() + 450f - inner)) : (float)Math.Sqrt(rnd.NextDouble()) * LiveR();
+                float x = (spFocus ? spX : camX) + (float)Math.Cos(ang) * rad, y = (spFocus ? spY : camY) + (float)Math.Sin(ang) * rad;
                 if (x < 0 || y < 0 || x >= WW || y >= WH) continue;
                 List<int> l;
                 if (!nodeGrid.TryGetValue((int)(x / NCell) * 4096 + (int)(y / NCell), out l)) continue;
@@ -506,6 +506,12 @@ namespace HackerLock
             return false;
         }
 
+        // while the camera is on its way somewhere, the people left behind are put around where it is going (anywhere, in view or not, because that part of the map is not on screen yet)
+        bool spFocus; float spX, spY;
+
+        // how far from the camera the city is populated: always the whole view and some way beyond it, however far out it is zoomed
+        float LiveR() { return Math.Max(1400f, 0.5f * Dist(0f, 0f, mapW, mapH) / MinZoom() + 100f); }
+
         // cars keep to streets, people avoid the motorways
         bool Allowed(bool car, int e) { return car ? edges[e].Cls <= 5 : edges[e].Cls >= 1; }
 
@@ -515,7 +521,7 @@ namespace HackerLock
             p.Car = car; p.Sp = (car ? 9f + (float)rnd.NextDouble() * 7f : 2.1f + (float)rnd.NextDouble() * 1.4f) * Scale;
             int e, d;
             if (!Spot(car, outOfView, out e, out d) && !Spot(car, false, out e, out d)) { e = 0; d = 1; }
-            p.E = e; p.Dir = d; p.S = 0f; p.Side = rnd.Next(2) == 0 ? 1f : -1f;
+            p.E = e; p.Dir = d; p.S = (float)rnd.NextDouble() * edges[e].L * 0.98f; p.Side = rnd.Next(2) == 0 ? 1f : -1f;
             Place(p);
             p.Id = NewId(); p.Name = First[rnd.Next(First.Length)] + " " + Last[rnd.Next(Last.Length)]; p.Age = rnd.Next(18, 83);
             return p;
@@ -529,7 +535,7 @@ namespace HackerLock
             else { x = NX[e.B] - e.Ux * p.S; y = NY[e.B] - e.Uy * p.S; p.Hx = -e.Ux; p.Hy = -e.Uy; }
             float half = Half(e.Cls);
             if (p.Car) { float k = half * 0.5f; x += -p.Hy * k; y += p.Hx * k; }                 // keeps to the right
-            else { float k = (half + 1.6f) * p.Side; x += -e.Uy * k; y += e.Ux * k; }              // on the pavement
+            else { float k = e.Cls >= 6 ? 0.5f * p.Side : (half + 3.4f) * p.Side; x += -e.Uy * k; y += e.Ux * k; }              // on the pavement beside a street (clear of the carriageway), in the middle of a footpath
             p.X = x; p.Y = y;
         }
 
@@ -836,13 +842,17 @@ namespace HackerLock
             }
             classified += (long)(dt * (2200 + rnd.Next(2400)));
             // the people live around the camera: those left far behind (and those that have been sorted) are replaced out of sight, near it
-            for (int k = 0; k < 30; k++)
+            float cull = LiveR() + 500f;
+            bool jump = moving && !InView(mx1, my1, 0f);         // heading for a part of the map that is not on screen yet
+            float fx = jump ? mx1 : camX, fy = jump ? my1 : camY;
+            for (int k = 0; k < 400; k++)
             {
                 int i = rnd.Next(people.Count);
                 Person q = people[i];
                 if (q == sel || IncidentOf(q) != null || InView(q.X, q.Y, 60f)) continue;
-                bool far = Dist(q.X, q.Y, camX, camY) > 1700f;
-                if (far || (q.Cls >= 0 && rnd.NextDouble() < dt * 2.0)) people[i] = NewPerson(q.Car, true);
+                bool far = Dist(q.X, q.Y, fx, fy) > cull;
+                if (far && jump) { spFocus = true; spX = mx1; spY = my1; people[i] = NewPerson(q.Car, false); spFocus = false; }
+                else if (far || (q.Cls >= 0 && rnd.NextDouble() < dt * 2.0)) people[i] = NewPerson(q.Car, true);
             }
         }
 
@@ -928,6 +938,9 @@ namespace HackerLock
             using (SolidBrush person = new SolidBrush(Color.FromArgb(235, 232, 240, 255)))
             using (SolidBrush carB = new SolidBrush(Color.FromArgb(215, 190, 200, 214)))
             {
+                // one pen for each kind of mark, made once for the frame (there are thousands of people)
+                Pen[] bp = new Pen[6];
+                for (int q = 0; q < 6; q++) { int cq = q == 5 ? 2 : q - 1; bp[q] = new Pen(cq < 0 ? Color.FromArgb(70, 200, 210, 220) : ColorOf(q == 5 ? 4 : cq, cq == 0 ? 120 : 235), cq >= 1 ? 1.5f : 1f); }
                 foreach (Person p in people)
                 {
                     float sx = (p.X - camX) * z + mw / 2f, sy = (p.Y - camY) * z + mh / 2f;
@@ -941,10 +954,11 @@ namespace HackerLock
                     else { float rr = Math.Max(2.2f, 1.5f * z); g.FillEllipse(person, sx - rr, sy - rr, rr * 2, rr * 2); }
                     float bh = p.Car ? 8.5f : 6.5f;
                     int cls = p.Cls;
-                    using (Pen pen = new Pen(cls < 0 ? Color.FromArgb(70, 200, 210, 220) : ColorOf(p.Neut ? 4 : cls, cls == 0 ? 120 : 235), cls >= 1 ? 1.5f : 1f)) Brackets(g, pen, sx, sy, bh);
+                    Brackets(g, bp[p.Neut ? 5 : cls + 1], sx, sy, bh);
                     if (cls >= 1 && p != sel && (t - p.ClsT < 7.0 || (cls == 2 && (p.Neut || IncidentOf(p) != null))))
                         using (SolidBrush b = new SolidBrush(ColorOf(p.Neut ? 4 : cls, 220))) g.DrawString(p.Id + "  " + (p.Neut ? "NEUTRALIZED" : ClsName[cls]), small, b, sx + 11, sy - small.Height / 2f, sf);
                 }
+                foreach (Pen pp in bp) pp.Dispose();
             }
             DrawCands(g, sf, mw, mh);
             DrawUnits(g, sf, mw, mh, z, k);
