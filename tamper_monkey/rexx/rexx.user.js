@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         rexx Keep Session Alive and English Translation
 // @namespace    https://energie360.rexx-systems.com/
-// @version      2027.01.01
+// @version      2027.01.01.1
 // @description  Translates the French rexx portal texts to English, keeps the session alive (periodic authenticated request plus simulated activity) and, if the session expires, redirects to the portal main page so single sign-on logs you back in
 // @match        https://energie360.rexx-systems.com/portal/*
 // @run-at       document-idle
@@ -35,6 +35,31 @@
     "Solde d'heures": 'Hours balance',
     "Aujourd'hui": 'Today',
     'Heures de travail': 'Working hours',
+    // absences overview and detail portlets
+    'Aperçu': 'Overview',
+    'Synthèse détaillée des absences/Enregistrements spéciaux': 'Detailed summary of absences/special bookings',
+    'Droit actuel': 'Current entitlement',
+    'Congés restants': 'Remaining leave',
+    'Total des droits': 'Total entitlement',
+    'Remarque (Droit)': 'Note (entitlement)',
+    'Remarque': 'Note',
+    'Pris': 'Taken',
+    'Approuvé': 'Approved',
+    'Planifiés': 'Planned',
+    'Planifié': 'Planned',
+    'Prévu': 'Planned',
+    'Réservé': 'Booked',
+    'Année actuelle': 'Current year',
+    'Restant': 'Remaining',
+    'Maladies': 'Sickness',
+    'Maladie': 'Sickness',
+    'Somme de tous les types de réservations maladie': 'Sum of all sickness booking types',
+    'Congé exceptionnel': 'Special leave',
+    "Congé pour l'autre parent": 'Leave for the other parent',
+    "Total de toutes les absences de ce type dans l'exercice en cours.": 'Total of all absences of this type in the current fiscal year.',
+    'Jour': 'Day',
+    'Jours': 'Days',
+    'Continuer': 'Continue',
     // common portal terms
     'Accueil': 'Home',
     'Vacances': 'Vacation',
@@ -105,17 +130,32 @@
     'Décembre': 'December',
   };
 
-  const norm = (t) => t.replace(/[’‘`´]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+  // Texts that mix a label or a number with French words (chart descriptions, tooltips).
+  const PATTERNS = [
+    [/^(\s*)Congés restants:/, '$1Remaining leave:'],
+    [/^(\s*)Pris\/Approuvé\/Prévu:/, '$1Taken/Approved/Planned:'],
+    [/(\d[\d.,']*)(\s+)Jours?\b/g, (m, n, sp) => {
+      const v = parseFloat(n.replace(',', '.'));
+      return n + sp + (v >= 0.5 && v <= 1 ? 'day' : 'days');
+    }],
+  ];
+
+  // Backslashes are dropped because the portal sometimes leaks one (l\'autre).
+  const norm = (t) => t.replace(/\\/g, '').replace(/[’‘`´]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
   const DICT = new Map(Object.keys(TRANSLATIONS).map((k) => [norm(k), TRANSLATIONS[k]]));
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'NOSCRIPT', 'CODE', 'PRE']);
   const ATTRS = ['title', 'placeholder', 'alt', 'aria-label'];
 
   function translateText(text) {
     const en = DICT.get(norm(text));
-    if (en === undefined) return null;
-    const lead = text.match(/^\s*/)[0];
-    const trail = text.match(/\s*$/)[0];
-    return lead + en + trail;
+    if (en !== undefined) {
+      const lead = text.match(/^\s*/)[0];
+      const trail = text.match(/\s*$/)[0];
+      return lead + en + trail;
+    }
+    let out = text;
+    PATTERNS.forEach(([re, rep]) => { out = out.replace(re, rep); });
+    return out !== text ? out : null;
   }
 
   function translateNode(root) {
