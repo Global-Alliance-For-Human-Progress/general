@@ -204,10 +204,10 @@ namespace HackerLock
 
         // ------------------------------------------------------------------ parts every scene shares
 
-        // the camera, the time and how many devices are tracked, top right
+        // which display, the time and how many devices are tracked, top right
         public void DrawHud(Graphics g)
         {
-            string a = "CAM " + (Index + 1).ToString("00");
+            string a = "EYE " + (Index + 1).ToString("00");
             string b = DateTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
             string c = "POPULATION " + Globe.Devices.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             SizeF sb = g.MeasureString(b, Look.Mid), sc = g.MeasureString(c, Look.Small), sa = g.MeasureString(a, Look.Mid);
@@ -219,7 +219,7 @@ namespace HackerLock
                 g.DrawString(b, Look.Mid, pale, right - sb.Width, 36f);
                 g.DrawString(c, Look.Small, pale, right - sc.Width, 36f + sb.Height);
                 g.DrawString(a, Look.Mid, pale, right - sb.Width - sa.Width - 100f, 36f);
-                g.DrawString("REC", Look.Small, pale, right - sb.Width - 50f, 40f);
+                g.DrawString("LIVE", Look.Small, pale, right - sb.Width - 50f, 40f);
             }
             if ((Environment.TickCount / 600) % 2 == 0)
                 using (SolidBrush red = new SolidBrush(Pal.Red)) g.FillEllipse(red, right - sb.Width - 66f, 42f, 12f, 12f);

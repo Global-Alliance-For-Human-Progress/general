@@ -10,7 +10,7 @@ orbit down to the street, tracks them for a while and breaks into their phone.
   highway, only sharper. Nothing is real and nothing is downloaded. It is the same world every time.
 - **The globe.** Display 1 starts on a globe turning slowly with a counter of everyone on Earth. The count runs on
   with the clock (about 2.2 more people a second from 8,250,000,000 at the start of 2026), so it is never the same
-  number twice, and so are the other big counters. The wall of camera feeds then searches for one face and picks one
+  number twice, and so are the other big counters. The search then follows one target's data trail and picks one
   subject: someone on foot or someone in a car, in any of the big cities.
 - **One continuous zoom.** The globe turns to the subject and zooms in until it is nearly flat. Then the flat map fades
   in at exactly the same scale and the zoom carries on through the world, the region, the city and right down to the
@@ -22,13 +22,14 @@ orbit down to the street, tracks them for a while and breaks into their phone.
   listening posts), data tunnels between cities with packets running along them, and a live list of what the
   Machine is breaking into (routers, air traffic radar, SCADA, CCTV hubs). In the city: thousands of cars and
   people (more than half in the middle of the city), every house a device, every traffic light live.
-- **God's Eye.** Display 1 is built round the search for one face. The globe turns with the network connecting, then
-  a wall of twenty camera feeds comes up (`Eye.cs`): streets, squares, corridors and roads in day and night, people and
-  cars moving in them, every face boxed and scored against the target's face (a measured wireframe on the left, with a
-  name, the faces compared so far and the cameras online). The feeds keep cutting to other cameras in other cities,
-  possible matches flash amber and are thrown out, then one feed locks on: the face box shrinks onto a person, the score
-  climbs to 99.x %, the feed fills the wall, and the globe turns to that camera's city and zooms down to the street.
-  Nothing is a real camera picture: every scene is painted from a seed.
+- **God's Eye.** Display 1 follows one person by what they leave behind, never by a camera picture (they would
+  have to be made up). The globe turns with the network connecting, then the search follows the target's data trail
+  from place to place: a phone on a cell tower, a card payment, a passport scan, a boarding pass, a hotel check-in.
+  Each record is a place on the globe, tied to the one before it by a line with a packet running along it and a route
+  that could really be travelled in the time between them (distance, by car, train or flight, how long). A panel on the
+  left shows the target's face as a measured mesh, a name, and the trail of records so far, and an identity confidence
+  that climbs to 99.x % when the last record, now, is found. The globe then zooms down to that spot. About seven
+  seconds a record, so every link can be read.
 - **Tracking and hacking.** The subject is locked on, a satellite beam comes down on them, a terminal runs
   commands and hex dumps, and a ring fills while their phone is attacked in steps, sometimes refused and retried. Then they are classified (irrelevant, relevant,
   possible victim, possible perpetrator, unknown) with a score and what was found. Everything about them is made up.
@@ -62,7 +63,7 @@ and coasts cut through the city. To start in a particular city, put its name in 
 | `WorldSim.cs`, `WorldData.cs` | The world: population, live graphs, pings; the made up countries, cities and highways |
 | `SatScene.cs`, `MapPaint.cs` | The flat map from the world down to the street: the painter (one for every scale), the pictures, the zoom, the people and cars, the target card |
 | `Targets.cs` | The subject: detect, track, break into, classify |
-| `Eye.cs` | God's Eye: the wall of camera feeds, the scenes painted in them, the face boxes and the target's face |
+| `Eye.cs` | God's Eye side panel: the target's face as a mesh, name, the data trail and the identity confidence |
 | `Overlay.cs` | What moves over the world: satellites, ships, bases, data tunnels and the intrusion list |
 | `Dash.cs` | The other displays: registry and subject file |
 | `Sim.cs` | The watch: devices moving on the streets, relevance, threats, assets, what the Machine says |
