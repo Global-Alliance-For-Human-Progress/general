@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         TikTok Helper (No Carousel Autoplay, Image Copier, Image & Video Downloader)
 // @namespace    tiktok-no-autoplay
-// @version      2026.11.29.1
-// @description  Disables TikTok photo auto-scrolling and provides a button to copy the current image (or the still of a video) to the clipboard, plus download buttons for all slide images and videos. Buttons can be dragged anywhere and remember their position
+// @version      2026.11.29.2
+// @description  Disables TikTok photo auto-scrolling and provides a button to copy the current image to the clipboard (for a paused video, the frame on screen), plus download buttons for all slide images and videos. Buttons can be dragged anywhere and remember their position
 // @match        https://www.tiktok.com/*
 // @grant        GM_download
 // @grant        GM_xmlhttpRequest
@@ -419,8 +419,60 @@
   }
 
   async function prefetchCurrentImage() {
+    if (pausedVideoWithFrame()) return;
     const url = await getCopyImageUrl();
     if (url) getPngForUrl(url).catch(() => {});
+  }
+
+  // A video the user paused: the button should copy the frame on screen, like a screenshot
+  function pausedVideoWithFrame() {
+    if (hasCarousel()) return null;
+    const v = getVisibleVideo();
+    return v && v.paused && v.readyState >= 2 && v.videoWidth > 0 ? v : null;
+  }
+
+  // Draws the current frame synchronously (so it is exactly what is on screen at the click).
+  // Rejects if the browser blocks reading the pixels of a cross-origin video.
+  function captureVideoFrame(v) {
+    const canvas = document.createElement('canvas');
+    canvas.width = v.videoWidth;
+    canvas.height = v.videoHeight;
+    canvas.getContext('2d').drawImage(v, 0, 0);
+    return new Promise((resolve, reject) => {
+      try {
+        canvas.toBlob(b => (b ? resolve(b) : reject(new Error('Frame encode failed'))), 'image/png');
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
+  // Must be called straight from the click: the frame is grabbed before anything async happens
+  function getCopyPng() {
+    const v = pausedVideoWithFrame();
+    if (v) {
+      let frame;
+      try {
+        frame = captureVideoFrame(v);
+      } catch (e) {
+        console.warn('Frame capture blocked, using cover image instead:', e);
+      }
+      if (frame) {
+        return frame.catch(e => {
+          console.warn('Frame capture failed, using cover image instead:', e);
+          return coverPng();
+        });
+      }
+      return coverPng();
+    }
+    return coverPng();
+  }
+
+  function coverPng() {
+    return getCopyImageUrl().then(url => {
+      if (!url) throw new Error('No image found');
+      return getPngForUrl(url);
+    });
   }
 
   async function handleImageCopy(btn) {
@@ -431,10 +483,7 @@
     btn.innerText = '⏳ Copying...';
     try {
       // Passing a promise keeps the user gesture valid while the image is looked up and prepared
-      const pngPromise = getCopyImageUrl().then(url => {
-        if (!url) throw new Error('No image found');
-        return getPngForUrl(url);
-      });
+      const pngPromise = getCopyPng();
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]);
       finish('✅ Copied!', 1500);
     } catch (e) {
