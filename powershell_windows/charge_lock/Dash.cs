@@ -71,12 +71,12 @@ namespace ChargeLock
             DateTime now = DateTime.UtcNow;
             if (now >= nextSort) { nextSort = now.AddSeconds(2); SortAll(); }
             int inUse = s.ChargingNow + s.PluggingNow;
-            KpiTile(g, kpi[0], "STATIONS ONLINE", N0(s.StationsOnline), "OF " + s.Sites.Length, Pal.Pale, null, 0);
-            KpiTile(g, kpi[1], "CONNECTORS IN USE", N0(inUse), "OF " + s.ConnTotal, Pal.Charging, s.sActive, 90);
+            KpiTile(g, kpi[0], "STATIONS ONLINE", N0(s.StationsOnline), "OF " + N0(s.Sites.Length), Pal.Pale, null, 0);
+            KpiTile(g, kpi[1], "CHARGE POINTS IN USE", N0(inUse), "OF " + N0(s.ConnTotal), Pal.Charging, s.sActive, 90);
             KpiTile(g, kpi[2], "POWER DELIVERED", F2(s.ChargeKw / 1000.0), "MW", Pal.Plugging, s.sKw, 90);
             KpiTile(g, kpi[3], "DELIVERED, LAST 24 H", F1(s.Kwh24 / 1000.0), "MWH", Pal.Cyan, null, 0);
-            KpiTile(g, kpi[4], "CONNECTORS FREE", N0(s.ConnTotal > 0 ? s.FreeNow * 100.0 / s.ConnTotal : 0), "%", s.FreeNow * 5 < s.ConnTotal ? Pal.Queued : Pal.Free, s.sFree, 90);
-            KpiTile(g, kpi[5], "OUT OF SERVICE", N0(s.FaultsNow), "CONNECTORS", s.FaultsNow > 0 ? Pal.Fault : Pal.Free, s.sFault, 90);
+            KpiTile(g, kpi[4], "CHARGE POINTS FREE", N0(s.ConnTotal > 0 ? s.FreeNow * 100.0 / s.ConnTotal : 0), "%", s.FreeNow * 5 < s.ConnTotal ? Pal.Queued : Pal.Free, s.sFree, 90);
+            KpiTile(g, kpi[5], "OUT OF SERVICE", N0(s.FaultsNow), "CHARGE POINTS", s.FaultsNow > 0 ? Pal.Fault : Pal.Free, s.sFault, 90);
             Gfx.Part(g, delegate { DrawPower(g); });
             Gfx.Part(g, delegate { DrawBySite(g); });
             Gfx.Part(g, delegate { DrawDonut(g); });
@@ -360,7 +360,7 @@ namespace ChargeLock
             double avgKwh = 0; int dn = Math.Min(60, s.DoneList.Count);
             for (int i = s.DoneList.Count - dn; i < s.DoneList.Count; i++) avgKwh += s.DoneList[i].Kwh;
             avgKwh = dn > 0 ? avgKwh / dn : 0;
-            KpiTile(g, kpi[0], "DRIVERS CHARGING", N0(s.ChargingNow), "NOW", Pal.Charging, s.sActive, 90);
+            KpiTile(g, kpi[0], "DRIVERS CHARGING", N0(s.ChargingNow), "OF " + N0(Sim.FleetDrivers), Pal.Charging, s.sActive, 90);
             KpiTile(g, kpi[1], "ON THE WAY", N0(s.Enroute), "DRIVERS", Pal.Cyan, s.sOnWay, 90);
             KpiTile(g, kpi[2], "WAITING IN A LINE", N0(s.QueuedNow), "DRIVERS", s.QueuedNow > 5 ? Pal.Queued : Pal.Pale, s.sQueue, 90);
             KpiTile(g, kpi[3], "AVERAGE WAIT", F1(s.AvgWaitMin), "MIN", s.AvgWaitMin > 5 ? Pal.Queued : Pal.Free, s.sWait, 90);
@@ -381,11 +381,12 @@ namespace ChargeLock
         void SortAll()
         {
             charging.Clear(); onWay.Clear(); queues.Clear();
-            foreach (Car m in s.Cars) { if (m.State == 4) charging.Add(m); else if (m.State == 1 && m.Path != null) onWay.Add(m); }
+            foreach (Car m in s.CarsCharging) charging.Add(m);
+            foreach (Car m in s.Cars) { if (m.State == 1 && m.Path != null) onWay.Add(m); }
             charging.Sort(delegate (Car a, Car b) { return b.Kw.CompareTo(a.Kw); });
             onWay.Sort(delegate (Car a, Car b) { return s.RemainingM(a).CompareTo(s.RemainingM(b)); });
-            foreach (Site st in s.Sites) if (st.Queue.Count > 0) queues.Add(st);
-            queues.Sort(delegate (Site a, Site b) { return b.Queue.Count.CompareTo(a.Queue.Count); });
+            foreach (Site st in s.Sites) if (st.QN > 0) queues.Add(st);
+            queues.Sort(delegate (Site a, Site b) { return b.QN.CompareTo(a.QN); });
         }
 
         void DrawSessions(Graphics g)
@@ -446,7 +447,7 @@ namespace ChargeLock
         void DrawSoc(Graphics g)
         {
             int[] bins = new int[10]; int n = 0; double sum = 0;
-            foreach (Car m in s.Cars) if (m.State == 4) { bins[Math.Min(9, (int)(m.Soc * 10f))]++; n++; sum += m.Soc; }
+            foreach (Car m in s.CarsCharging) { bins[Math.Min(9, (int)(m.Soc * 10f))]++; n++; sum += m.Soc; }
             int mx = 5; foreach (int b in bins) mx = Math.Max(mx, b);
             RectangleF r = Inner(rSoc, 44f, 40f, 14f, 30f);
             Plot p = new Plot(r, 0, NiceCeil(mx * 1.15), 10);
@@ -554,7 +555,7 @@ namespace ChargeLock
             float cPlate = x, cSite = x + 96f, cEta = rWay.Right - 230f, cDist = rWay.Right - 160f, cSoc = rWay.Right - 100f;
             Ink.T(g, "PLATE", look.Lab, Pal.Muted, cPlate, y0); Ink.T(g, "HEADING FOR", look.Lab, Pal.Muted, cSite, y0);
             Ink.R(g, "ETA MIN", look.Lab, Pal.Muted, cEta + 60f, y0); Ink.R(g, "METRES", look.Lab, Pal.Muted, cDist + 50f, y0); Ink.T(g, "BATTERY", look.Lab, Pal.Muted, cSoc, y0);
-            Ink.R(g, onWay.Count + " ON THE WAY", look.Tiny, Pal.Cyan, rWay.Right - 14f, rWay.Y + 9f);
+            Ink.R(g, "CLOSEST " + onWay.Count + " OF " + N0(s.Enroute), look.Tiny, Pal.Cyan, rWay.Right - 14f, rWay.Y + 9f);
             int rows = (int)((rWay.Height - 58f) / rowH);
             for (int r = 0; r < rows && r < onWay.Count; r++)
             {
@@ -616,10 +617,10 @@ namespace ChargeLock
             for (int i = 0; i < rows && i < queues.Count; i++)
             {
                 Site st = queues[i];
-                double wmin = st.Queue.Count > 0 ? (s.SimSec - st.Queue[0].ArrivedAt) / 60.0 : 0.0;
+                double wmin = st.Queue.Count > 0 ? (s.SimSec - st.Queue[0].ArrivedAt) / 60.0 : 4.0 + st.VQ * 3.0;
                 float y = ty + 18f + i * 17f;
                 Ink.T(g, Clip(st.Title, (int)((rWait.Width - 150f) / 7.2f)), look.Lab, Pal.Pale, rWait.X + 14f, y);
-                Ink.R(g, st.Queue.Count + " WAITING, " + N0(wmin) + " MIN", look.Lab, Pal.Queued, rWait.Right - 14f, y);
+                Ink.R(g, st.QN + " WAITING, " + N0(wmin) + " MIN", look.Lab, Pal.Queued, rWait.Right - 14f, y);
             }
         }
     }

@@ -753,11 +753,15 @@ namespace ChargeLock
         void DrawGlow(Graphics g)
         {
             if (camZ > 6f) return;
+            // with thousands of stations only the ones that deliver a lot glow, unless the camera is close
+            double thr = camZ < 1.3f ? 160.0 : camZ < 2.5f ? 70.0 : 8.0;
+            int glows = 0;
             foreach (Site st in s.Sites)
             {
                 if (st.X < vx0 || st.X > vx1 || st.Y < vy0 || st.Y > vy1) continue;
-                double kw = st.LoadKw + st.Queue.Count * 15.0;
-                if (kw < 2.0) continue;
+                double kw = st.LoadKw + st.QN * 15.0;
+                if (kw < thr) continue;
+                if (++glows > 120) break;
                 double inten = Math.Min(1.0, kw / Math.Max(60.0, st.LimitKw * 0.8));
                 PointF p = S(st.X, st.Y);
                 float rM = 110f + 28f * (float)Math.Sqrt(st.Cn.Length);
@@ -796,29 +800,54 @@ namespace ChargeLock
         void DrawSites(Graphics g, float kk)
         {
             float ms = Ms();
-            int rank = 0;
-            // the busiest few get their label even when the whole city is on screen
-            List<int> top = new List<int>();
-            for (int i = 0; i < s.Sites.Length; i++) top.Add(i);
-            top.Sort(delegate (int a, int b) { return (s.Sites[b].LoadKw + s.Sites[b].Queue.Count * 30.0).CompareTo(s.Sites[a].LoadKw + s.Sites[a].Queue.Count * 30.0); });
-            for (int ti = 0; ti < s.Sites.Length; ti++)
+            // the stations on the screen, the busiest first
+            List<int> vis = new List<int>();
+            for (int i = 0; i < s.Sites.Length; i++)
             {
-                int i = top[ti];
                 Site st = s.Sites[i];
                 if (st.X < vx0 || st.X > vx1 || st.Y < vy0 || st.Y > vy1) continue;
                 if (HubDetailAmount(st, kk) > 0.5f) continue;
+                vis.Add(i);
+            }
+            vis.Sort(delegate (int a, int b) { return (s.Sites[b].LoadKw + s.Sites[b].QN * 30.0).CompareTo(s.Sites[a].LoadKw + s.Sites[a].QN * 30.0); });
+            // a few thousand stations cannot all be drawn as rings: the busiest are, the rest are a dot coloured by how busy they are
+            int ringBudget = camZ >= 5f ? 160 : camZ >= 2.5f ? 110 : camZ >= 1.4f ? 60 : 30;
+            List<RectangleF>[] dots = new List<RectangleF>[6];
+            for (int k = 0; k < dots.Length; k++) dots[k] = new List<RectangleF>();
+            int rank = 0;
+            for (int ti = 0; ti < vis.Count; ti++)
+            {
+                int i = vis[ti];
+                Site st = s.Sites[i];
+                bool followed = cur != null && cur.Site == i && cur.Kind != VAll;
+                bool ring = followed || (rank < ringBudget && (st.Cn.Length >= 3 || camZ >= 2.5f));
                 PointF p = S(st.X, st.Y);
+                if (!ring)
+                {
+                    double fr = st.Cn.Length > 0 ? (double)st.Busy / st.Cn.Length : 0.0;
+                    int lv = Math.Max(0, Math.Min(5, (int)Math.Floor(fr * 5.999)));
+                    float d = Math.Max(2.4f, (1.4f + 0.5f * (float)Math.Sqrt(st.Cn.Length)) * ms);
+                    dots[lv].Add(new RectangleF(p.X - d / 2f, p.Y - d / 2f, d, d));
+                    continue;
+                }
                 float r = (6f + 1.9f * (float)Math.Sqrt(st.Cn.Length)) * ms;
                 DrawStationMarker(g, st, p, r);
                 rank++;
-                bool followed = cur != null && cur.Site == i && cur.Kind != VAll;
-                bool label = (camZ > 1.9f && st.Cn.Length >= 2) || camZ > 3.5f || (rank <= 6) || (st.Cn.Length >= 12 && camZ > 0.9f) || followed;
+                bool label = (camZ > 1.9f && st.Cn.Length >= 2 && rank <= 120) || camZ > 3.5f || (rank <= 6) || (st.Cn.Length >= 12 && camZ > 0.9f && rank <= 40) || followed;
                 if (label)
                 {
-                    string nm = (camZ > 1.5f || rank <= 6 || st.Cn.Length >= 12 ? Clip(st.Title, 24) + "  " : "") + st.Busy + "/" + st.Cn.Length + "  " + (int)st.LoadKw + " KW" + (st.Queue.Count > 0 ? "  Q" + st.Queue.Count : "");
+                    string nm = (camZ > 1.5f || rank <= 6 || st.Cn.Length >= 12 ? Clip(st.Title, 24) + "  " : "") + st.Busy + "/" + st.Cn.Length + "  " + (int)st.LoadKw + " KW" + (st.QN > 0 ? "  Q" + st.QN : "");
                     TextBox(g, nm, look.Tiny, Pal.Lerp(Pal.Pale, Pal.Busy(st.Cn.Length > 0 ? (double)st.Busy / st.Cn.Length : 0), 0.35), p.X + r + 6f, p.Y - 7f, 1f);
                 }
             }
+            SmoothingMode sm = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.HighSpeed;
+            for (int k = 0; k < dots.Length; k++)
+            {
+                if (dots[k].Count == 0) continue;
+                g.FillRectangles(Ink.B(Pal.Af(k == 0 ? 0.55 : 0.9, Pal.Busy((k + 0.5) / 6.0))), dots[k].ToArray());
+            }
+            g.SmoothingMode = sm;
         }
 
         // a ring of the connectors, each coloured by its state, and the number of drivers waiting
@@ -828,7 +857,7 @@ namespace ChargeLock
             g.FillEllipse(Ink.B(Pal.Af(0.62, Pal.Black)), p.X - r - 2.5f, p.Y - r - 2.5f, r * 2f + 5f, r * 2f + 5f);
             float w = Math.Max(2.4f, r * 0.40f);
             float rr = r - w / 2f + 0.5f;
-            if (n <= 16)
+            if (n <= 8)
             {
                 float step = 360f / n, gap = n > 1 ? Math.Min(14f, step * 0.3f) : 0f;
                 for (int j = 0; j < n; j++)
@@ -857,11 +886,11 @@ namespace ChargeLock
             // the kind in the middle: a purple dot for a station with fast chargers, a light blue one for slow ones only
             float dr = Math.Max(1.8f, r * 0.22f);
             g.FillEllipse(Ink.B(st.DcCount > 0 ? Pal.Dc : Pal.Ac), p.X - dr, p.Y - dr, dr * 2f, dr * 2f);
-            if (st.Queue.Count > 0)
+            if (st.QN > 0)
             {
-                float bx = p.X + r * 0.75f, by = p.Y - r * 1.05f, bw = 5f + 3.5f * st.Queue.Count.ToString().Length;
+                float bx = p.X + r * 0.75f, by = p.Y - r * 1.05f, bw = 5f + 3.5f * st.QN.ToString().Length;
                 g.FillRectangle(Ink.B(Pal.Queued), bx, by - 5f, bw + 8f, 12f);
-                Ink.T(g, st.Queue.Count.ToString(), look.Lab, Pal.Black, bx + 4f, by - 5f);
+                Ink.T(g, st.QN.ToString(), look.Lab, Pal.Black, bx + 4f, by - 5f);
             }
         }
 
@@ -1011,7 +1040,7 @@ namespace ChargeLock
         {
             switch (cur.Kind)
             {
-                case VAll: return s.Sites.Length + " STATIONS  //  " + s.ConnTotal + " CONNECTORS  //  " + s.ChargingNow + " DRIVERS CHARGING";
+                case VAll: return N0(s.Sites.Length) + " STATIONS  //  " + N0(s.ConnTotal) + " CHARGE POINTS  //  " + N0(s.ChargingNow) + " OF " + N0(Sim.FleetDrivers) + " DRIVERS CHARGING";
                 case VDistrict: return cur.Site >= 0 ? "AROUND " + Clip(s.Sites[cur.Site].Title, 30) : "";
                 case VHub: return cur.Site >= 0 ? s.Sites[cur.Site].Id + "  " + Clip(s.Sites[cur.Site].Title, 30) + "  " + s.Sites[cur.Site].Cn.Length + " CONNECTORS" : "";
                 case VFollow: return cur.F != null ? cur.F.Plate + "  //  " + cur.F.Model + "  //  BATTERY " + (int)Math.Round(cur.F.Soc * 100f) + "%" : "";

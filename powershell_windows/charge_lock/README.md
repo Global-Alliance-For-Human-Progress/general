@@ -5,6 +5,18 @@ use them, and nothing else. The map is real (OpenStreetMap: streets, buildings, 
 station with its connectors), but dim, so the stations and the cars stand out. The numbers are made up, but they
 follow one consistent simulation, so what the map shows and what the graphs show always agree.
 
+## The size of the network
+
+The network has exactly **23,599 charge points** and **309,846 drivers**. The real stations on the map (OpenStreetMap)
+come first; the rest of the 23,599 are made up and spread over the city, in small groups on the streets and bigger
+ones at car parks, mostly slow (AC) with about one in eight fast (DC). Every charge point has drivers: at each
+station other drivers of the network arrive so that about the share of its connectors that the hour calls for is in
+use (a night valley, the commutes, a lunch bump), plug in, charge along the same curve and leave, and at a full
+station a few wait. The 1,400 drivers you see on the streets are a sample of the fleet: they drive the real streets
+and look for a station when their battery is low, and the "on the way" and "on the road" numbers for the whole fleet
+are scaled from them. A few hundred charge points are out of service at any time. At the start the whole day before
+is simulated (about six seconds).
+
 ## The drivers and the day
 
 A day runs in 20 minutes of real time (72 times faster than the clock). It starts at a random hour, after the
@@ -62,7 +74,7 @@ Hacker Lock holds that slot, only one of them can start by itself.
 
 `make-city.ps1` downloads the map from OpenStreetMap into `city\<name>`; `-Use` makes it the one shown (then run
 `install.ps1` again so the map is copied to the installed program). It is the only thing that uses the network,
-and only when you run it. The saver itself never connects to anything. A city with few charging stations on the map gets some made up ones. Map data
+and only when you run it. The saver itself never connects to anything. Map data
 (c) OpenStreetMap contributors, ODbL.
 
 ## Files

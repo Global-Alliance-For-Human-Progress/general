@@ -14,6 +14,7 @@ namespace ChargeLock
         // what is going on right now, summed up each second
         public int ChargingNow, PluggingNow, QueuedNow, FaultsNow, Enroute, ConnTotal, DcCharging, AcCharging, StationsBusy, FreeNow, DrivingNow, StationsOnline;
         public double ChargeKw, AcKw, DcKw, DemandKw, MsgRate, AvgWaitMin, PerMin;
+        public List<Car> CarsCharging = new List<Car>();   // every driver that is charging now, on the map's streets or elsewhere in the network
         double msgAcc;
 
         // the last 24 hours: slot = absolute hour mod 24; the newest hour is the one that is going on now
@@ -67,6 +68,8 @@ namespace ChargeLock
             return sec * Speed / 60.0;
         }
 
+        static readonly double[] DriveKeys = { 0.012, 0.008, 0.006, 0.006, 0.010, 0.024, 0.058, 0.098, 0.082, 0.056, 0.050, 0.054, 0.062, 0.058, 0.056, 0.064, 0.085, 0.104, 0.088, 0.062, 0.044, 0.032, 0.022, 0.016 };
+
         // a new hour has begun: its slot starts again at zero
         void RollHour()
         {
@@ -108,7 +111,7 @@ namespace ChargeLock
             {
                 nextPick = now.AddSeconds(1);
                 Car best = null; float bs = -1f;
-                foreach (Car m in Cars)
+                foreach (Car m in CarsCharging)
                 {
                     if (m.State != 4 || m.Site < 0 || m.Conn < 0 || m.Soc >= m.Target - 0.1f) continue;
                     Conn c = Sites[m.Site].Cn[m.Conn];
@@ -131,7 +134,8 @@ namespace ChargeLock
         void Sample()
         {
             int ch = 0, dc = 0, pl = 0, q = 0, fl = 0, nconn = 0, online = 0, busySites = 0, free = 0;
-            double kw = 0, akw = 0, dkw = 0, dem = 0, wantBusy = 0, haveBusy = 0;
+            double kw = 0, akw = 0, dkw = 0, dem = 0;
+            List<Car> chg2 = new List<Car>(CarsCharging.Count + 64);
             int slot = (int)(((hourAbs % 24) + 24) % 24);
             foreach (Site s in Sites)
             {
@@ -143,8 +147,7 @@ namespace ChargeLock
                     else if (c.Car == null) free++;
                     if (c.Car != null) busy++;
                     if (c.Car != null && c.Car.State == 3) plg++;
-                    if (c.Car != null && c.Car.State == 4) { chg++; load += c.Kw; demand += c.Demand; if (c.Dc) { dc++; dkw += c.Kw; } else akw += c.Kw; }
-                    if (c.State != 2) wantBusy += 1.0;
+                    if (c.Car != null && c.Car.State == 4) { chg++; chg2.Add(c.Car); load += c.Kw; demand += c.Demand; if (c.Dc) { dc++; dkw += c.Kw; } else akw += c.Kw; }
                 }
                 s.Busy = busy; s.Charging = chg; s.Plugging = plg; s.Faults = f; s.LoadKw = load; s.DemandKw = demand;
                 s.Hist.Push(load);
@@ -156,18 +159,26 @@ namespace ChargeLock
                 double cutoff = SimSec - 86400.0;
                 while (s.FaultTimes.Count > 0 && s.FaultTimes[0] < cutoff) s.FaultTimes.RemoveAt(0);
                 s.Faults24 = s.FaultTimes.Count;
-                ch += chg; pl += plg; q += s.Queue.Count; fl += f; kw += load; dem += demand;
-                haveBusy += busy + s.Queue.Count + s.Reserved;
+                ch += chg; pl += plg; q += s.QN; fl += f; kw += load; dem += demand;
                 if (f < s.Cn.Length) online++;
                 if (busy > 0) busySites++;
             }
-            int en = 0, driving = 0;
+            CarsCharging = chg2;
+            // the drivers on the streets are a sample of the fleet: the ones on the way to a station are scaled up to the
+            // size of the network, in the same proportion as the ones at the stations
+            int en = 0, atSite = 0, haveReal = 0;
             foreach (Car m in Cars)
             {
                 if (m.State == 1) en++;
-                else if (m.State == 0 && !m.Frozen && m.Wait <= 8f) driving++;
+                if (m.State >= 2 && m.State <= 4) atSite++;
+                if (m.State >= 1 && m.State <= 4) haveReal++;
             }
-            ChargingNow = ch; PluggingNow = pl; DcCharging = dc; AcCharging = ch - dc; QueuedNow = q; FaultsNow = fl; Enroute = en; DrivingNow = driving;
+            double ratio0 = Math.Min(0.5, en / (double)Math.Max(6, atSite));
+            int enFleet = (int)Math.Round(ratio0 * (ch + pl + q));
+            // how many of the whole fleet are driving: a share that follows the day
+            double driveShare = Prof(DriveKeys, Hour) * (1.0 + 0.06 * Math.Sin(SimSec * 0.0011));
+            DrivingNow = (int)Math.Round(Math.Max(0.0, FleetDrivers * driveShare - enFleet));
+            ChargingNow = ch; PluggingNow = pl; DcCharging = dc; AcCharging = ch - dc; QueuedNow = q; FaultsNow = fl; Enroute = enFleet;
             ConnTotal = nconn; FreeNow = free; StationsOnline = online; StationsBusy = busySites;
             ChargeKw = kw; AcKw = akw; DcKw = dkw; DemandKw = dem;
             while (startTimes.Count > 0 && startTimes[0] < SimSec - 1800.0) startTimes.RemoveAt(0);
@@ -180,17 +191,17 @@ namespace ChargeLock
             for (int h = 0; h < 24; h++) { e += HrKwh[h]; sess += HrSess[h]; arr += HrArr[h]; gu += HrGaveUp[h]; }
             Kwh24 = e; Sess24 = sess; Arr24 = arr; GaveUp24 = gu;
             // batteries run down faster or slower, so that about as many drivers are at the stations as the time of day calls for
-            double want = Rho(Hour) * wantBusy * (0.94 + 0.12 * Math.Sin(SimSec * 0.0007));
+            double want = Rho(Hour) * Cars.Length * 0.30 * (0.94 + 0.12 * Math.Sin(SimSec * 0.0007));
             if (want > 1.0)
             {
-                double ratio = haveBusy / want;
+                double ratio = haveReal / want;
                 if (ratio < 0.92) drainScale *= 1.06; else if (ratio > 1.08) drainScale *= 0.94;
                 drainScale = Math.Max(0.08, Math.Min(10.0, drainScale));
             }
             MsgRate = msgAcc; msgAcc = 0;
 
             sActive.Push(ch); sKw.Push(kw / 1000.0); sAc.Push(akw / 1000.0); sDc.Push(dkw / 1000.0); sDemand.Push(dem / 1000.0);
-            sQueue.Push(q); sWait.Push(AvgWaitMin); sPerMin.Push(PerMin); sOnWay.Push(en); sFree.Push(free); sMsgs.Push(MsgRate); sFault.Push(fl); sPlugging.Push(pl);
+            sQueue.Push(q); sWait.Push(AvgWaitMin); sPerMin.Push(PerMin); sOnWay.Push(enFleet); sFree.Push(free); sMsgs.Push(MsgRate); sFault.Push(fl); sPlugging.Push(pl);
         }
     }
 }
