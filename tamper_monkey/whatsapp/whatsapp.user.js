@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Web Keep Alive, Emoji Triple Click, Chat List Scroll Lock and Hidden Chats Search
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.31.2
+// @version      2026.12.31.3
 // @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
@@ -187,10 +187,11 @@
   let revealed = false;
   let lastSearchValue = '';
 
-  // visibility (not display) keeps the list laid out, so search and Enter still work underneath
+  // opacity 0 (not display or visibility) keeps the list laid out so search and Enter still work
+  // underneath, and it also hides children that set their own visibility: visible
   const hideStyle = document.createElement('style');
   hideStyle.textContent = 'html.tm-wa-hide-chats #pane-side,' +
-    'html.tm-wa-hide-chats [data-testid="chat-list-search-container"] ~ * { visibility: hidden !important; }';
+    'html.tm-wa-hide-chats [data-testid="chat-list-search-container"] ~ * { opacity: 0 !important; pointer-events: none !important; }';
   document.documentElement.appendChild(hideStyle);
 
   const getSearchInput = () => document.querySelector(SEARCH_INPUT);
