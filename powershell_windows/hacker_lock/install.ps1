@@ -4,13 +4,17 @@
 # Both are built into %LOCALAPPDATA%\HackerLock. Windows has one screensaver slot, so -Active
 # picks which one starts by itself after the idle time (poi = Hacker Lock, ev = Charge Lock). The
 # hotkeys start their own screensaver straight away, whichever one is active.
-# Either one locks Windows (the same lock as Win+L) the moment it is woken.
+# With the lock on, either one locks Windows (the same lock as Win+L) the moment it is woken.
 # Your previous screensaver settings are saved to prev.json so uninstall.ps1 can restore them.
 # Examples:  pwsh -File install.ps1            (Hacker Lock is the idle screensaver)
 #            pwsh -File install.ps1 -Active ev (Charge Lock is the idle screensaver)
+# -Lock off (the default while testing): waking the screensaver just closes it, no lock.
+# -Lock on: waking it locks Windows (same as Win+L), so your sign-in is asked for. Switch later with
+# set-lock.ps1 on|off, no rebuild needed.
 param(
     [int]$IdleSeconds = 600,
-    [ValidateSet('poi', 'ev')][string]$Active = 'poi'
+    [ValidateSet('poi', 'ev')][string]$Active = 'poi',
+    [ValidateSet('on', 'off')][string]$Lock = 'off'
 )
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'HackerLock'
@@ -27,7 +31,8 @@ if (-not (Test-Path $prevFile)) {
 $activeName = if ($Active -eq 'ev') { 'ChargeLock' } else { 'HackerLock' }
 Set-ItemProperty $key 'SCRNSAVE.EXE' (Join-Path $dir "$activeName.scr")
 Set-ItemProperty $key 'ScreenSaveActive' '1'
-Set-ItemProperty $key 'ScreenSaverIsSecure' '1'      # ask for the Windows sign-in on wake
+Set-ItemProperty $key 'ScreenSaverIsSecure' $(if ($Lock -eq 'on') { '1' } else { '0' })   # Windows' own lock on wake follows the switch
+Set-Content (Join-Path $dir 'lock.txt') $Lock
 Set-ItemProperty $key 'ScreenSaveTimeOut' "$IdleSeconds"
 
 # Tell Windows now, so no sign-out is needed.
@@ -45,8 +50,9 @@ foreach ($item in @(
     $s.Arguments = '/s'
     $s.Hotkey = $item.Hotkey
     $s.WindowStyle = 7
-    $s.Description = "Start $($item.Name) now ($($item.Text)); it locks Windows when woken"
+    $s.Description = "Start $($item.Name) now ($($item.Text))"
     $s.Save()
 }
 Write-Host "Installed. Ctrl+Alt+H starts Hacker Lock, Ctrl+Alt+E starts Charge Lock."
 Write-Host "Idle screensaver: $activeName, after $IdleSeconds seconds."
+Write-Host "Lock on wake: $Lock (change with set-lock.ps1 on|off)."

@@ -6,7 +6,7 @@
 // or charging graph, backend feed, session card, radar, oscilloscope, hex wall, typing terminal),
 // holds it for a random time, then glitches into another. No two displays show the same scene at
 // once, and random alerts interrupt whatever is showing. Waking any display locks Windows with the
-// same call Win+L uses.
+// same call Win+L uses (unless the lock is switched off in lock.txt, for testing).
 //
 // Modes (the standard screensaver command line):
 //   /s     run the saver          /c   settings (none)      /p   preview (ignored)
@@ -38,6 +38,19 @@ namespace Lock
         // is always asked for. Windows' own "lock on wake" skips it when you wake within a few
         // seconds of the start, which is why this does not rely on it.
         public static bool LockOnExit;
+
+        // The lock on wake can be switched off while testing: %LOCALAPPDATA%\HackerLock\lock.txt holds
+        // "on" or "off" (set it with set-lock.ps1). With no file it is on, so it is secure by default.
+        static bool LockEnabled()
+        {
+            try
+            {
+                string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HackerLock", "lock.txt");
+                if (File.Exists(f)) return File.ReadAllText(f).Trim().ToLowerInvariant() != "off";
+            }
+            catch { /* unreadable: stay secure */ }
+            return true;
+        }
         public static void LockNow() { LockWorkStation(); }
 
         public static void Fail(Exception ex)
@@ -94,7 +107,7 @@ namespace Lock
             bool test = mode == "/t";
             if (!(test || mode.StartsWith("/s") || mode.StartsWith("-s"))) return 0;
 
-            LockOnExit = !test;
+            LockOnExit = !test && LockEnabled();
             SetProcessDPIAware(); // real pixels on scaled displays, so the rain is sharp
             // A screensaver must never leave an error dialog on screen or leave the desktop open:
             // log it, lock Windows (for a real run) and quit.

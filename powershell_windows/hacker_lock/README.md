@@ -48,7 +48,11 @@ A ninth display starts the list again. What happens inside a scene is random and
 - **Starts by itself:** after 600 seconds idle. Windows has one screensaver slot, so one of the two
   does this. `install.ps1` makes Hacker Lock the idle one; `install.ps1 -Active ev` makes it
   Charge Lock. Change the time with `-IdleSeconds`, or in Windows Screen Saver Settings.
-- **Wake it:** move the mouse or press a key, then sign in.
+- **Wake it:** move the mouse or press a key. With the lock **on**, Windows then asks for your
+  sign-in; with it **off** (the default while testing) the screensaver just closes.
+- **Lock switch:** `pwsh -File set-lock.ps1 off` or `on`, no rebuild needed. It writes
+  `%LOCALAPPDATA%\HackerLock\lock.txt` and sets Windows' own "On resume, display logon screen" to
+  match. With no file, the lock is on.
 - **If something goes wrong:** an error never leaves a dialog on screen. It is written to
   `%LOCALAPPDATA%\HackerLock\error.log`, Windows is locked, and the program quits.
 
