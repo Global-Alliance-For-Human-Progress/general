@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WhatsApp Web Keep Alive, Emoji Triple Click, Chat List Scroll Lock and Hidden Chats Search
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.31.7
-// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar. Both buttons can be dragged anywhere and remember their position
+// @version      2026.12.31.8
+// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar. Both buttons show just an emoji (the text appears on hover), can be dragged anywhere and remember their position
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
 // @grant        none
@@ -308,7 +308,7 @@
   });
 
   // Diagnostics for a browser where the option does not seem to work
-  console.log('[WhatsApp helper] running, version 2026.12.31.7, hide chats until Enter:', privateSearch ? 'ON' : 'OFF');
+  console.log('[WhatsApp helper] running, version 2026.12.31.8, hide chats until Enter:', privateSearch ? 'ON' : 'OFF');
   setTimeout(() => {
     if (!getSearchInput()) console.warn('[WhatsApp helper] search box not found, hide chats until Enter cannot work here');
     if (!getPane()) console.warn('[WhatsApp helper] chat list (#pane-side) not found');
@@ -320,12 +320,15 @@
     btn.id = id;
     btn.className = 'tm-wa-btn';
     btn.type = 'button';
-    btn.title = title;
     btn.style.cssText = 'position:fixed;left:76px;bottom:' + bottom + 'px;z-index:2147483647;color:#fff;border:0;' +
-      'padding:6px 12px;border-radius:16px;font-size:12px;font-weight:600;cursor:pointer;' +
+      'padding:6px 10px;border-radius:16px;font-size:16px;line-height:1;cursor:pointer;' +
       'box-shadow:0 2px 8px rgba(0,0,0,.35);opacity:.85;touch-action:none;user-select:none;';
+    // Only the emoji is shown; the text, with the current state, appears on hover
+    const icon = labelOn.split(' ')[0];
     const paint = () => {
-      btn.textContent = isOn() ? labelOn : labelOff;
+      const text = (isOn() ? labelOn : labelOff).slice(icon.length).trim();
+      btn.textContent = icon;
+      btn.title = text + '\n' + title;
       btn.style.background = isOn() ? '#00a884' : '#667781';
     };
     paint();
