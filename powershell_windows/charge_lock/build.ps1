@@ -1,4 +1,4 @@
-# Builds Charge Lock (Ampeco, Odoo and Chargebee plus Person of Interest plus hacking).
+# Builds Charge Lock (a live Swiss charging and power grid dashboard).
 # Usage: pwsh -File build.ps1 [-OutDir <folder>]
 param([string]$OutDir = (Join-Path $PSScriptRoot 'bin'))
 . (Join-Path $PSScriptRoot '..\screensaver_core\build-common.ps1')

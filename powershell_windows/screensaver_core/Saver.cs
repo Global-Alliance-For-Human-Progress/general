@@ -50,7 +50,7 @@ namespace Lock
         const int CellH = 18;
         const string Katakana = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789:.=*+-<>";
         static readonly string[] PoiBars = { "DMV RECORDS", "PHONE RECORDS", "TRANSIT CARDS", "CCTV ARCHIVE", "FINANCIAL RECORDS", "SATELLITE IMAGERY" };
-        static readonly string[] EvBars = { "BATTERY (SOC)", "POWER (KW)", "AMPECO SESSION SYNC", "CHARGEBEE USAGE RATING", "ODOO INVOICE POSTED", "OCPI ROAMING CDR" };
+        static readonly string[] EvBars = { "BATTERY (SOC)", "POWER (KW)", "GRID LOAD BALANCED", "METER READING SENT", "SETTLEMENT POSTED", "OCPI ROAMING CDR" };
         static readonly string[] Connectors = { "CCS", "CHADEMO", "TYPE 2" };
 
         readonly Theme theme;
@@ -507,7 +507,7 @@ namespace Lock
                 s.Site = np;
                 if (theme.Ev) NewOrbit(s); // takes the new location's code and country
                 s.Flash = 20;
-                lines.Add(theme.Ev ? "[AMPECO] " + s.Name + " MOVED TO SITE " + subjects[np].Name : "[NET] LINK " + s.Name + " TO " + subjects[np].Name + " ESTABLISHED");
+                lines.Add(theme.Ev ? "[CPMS] " + s.Name + " MOVED TO SITE " + subjects[np].Name : "[NET] LINK " + s.Name + " TO " + subjects[np].Name + " ESTABLISHED");
             }
         }
 
@@ -557,35 +557,14 @@ namespace Lock
             return t;
         }
 
+        // Charge Lock's power flows are implemented in charge_lock/SaverMap.cs (they never run in Hacker Lock).
+        partial void NewEvTrace(ref Trace t);
+        partial void EndEvTrace(Trace t);
+
         Trace StartTraceEv()
         {
-            List<int> pool = new List<int>();
-            for (int i = 0; i < subjects.Count; i++)
-            {
-                if (subjects[i].Kind != 0 || subjects[i].Cat == 2) continue;
-                bool busy = false;
-                foreach (Trace tr in traces) if (tr.Path[0] == i) busy = true;
-                if (!busy && subjects[i].Cat == 3) pool.Add(i);
-            }
-            if (pool.Count == 0)
-                for (int i = 0; i < subjects.Count; i++) if (subjects[i].Kind == 0 && subjects[i].Cat != 2) pool.Add(i);
-            if (pool.Count == 0) return null;
-            int start = pool[rnd.Next(pool.Count)];
-            List<int> path = new List<int>();
-            path.Add(start);
-            int cur = start;
-            while (cur != 0 && path.Count < 6)
-            {
-                int next = subjects[cur].Links.Contains(0) ? 0 : -1;
-                if (next < 0) foreach (int v in subjects[cur].Links) if (subjects[v].Kind == 1) { next = v; break; }
-                if (next < 0) break;
-                path.Add(next); cur = next;
-            }
-            if (cur != 0) return null;
-            path.Add(1); path.Add(2);
-            subjects[start].Cat = 3;
-            lines.Add("[AMPECO] SESSION " + rnd.Next(100000, 999999) + " STARTED " + subjects[start].Name + " CONNECTOR " + rnd.Next(1, 3) + " " + Connectors[rnd.Next(Connectors.Length)]);
-            Trace t = new Trace(); t.Path = path; t.Speed = 0.035f + (float)rnd.NextDouble() * 0.04f; t.C = TraceColor();
+            Trace t = null;
+            NewEvTrace(ref t);
             return t;
         }
 
@@ -600,14 +579,7 @@ namespace Lock
                 lines.AddRange(theme.EventLines(rnd, target.Cat, target.Name));
                 return;
             }
-            Subject cp = subjects[t.Path[0]];
-            double kwh = rnd.Next(80, 650) / 10.0;
-            lines.Add("[AMPECO] SESSION STOPPED " + cp.Name + " " + kwh.ToString("0.0") + " KWH DELIVERED");
-            lines.Add("[CHARGEBEE] USAGE " + kwh.ToString("0.0") + " KWH RATED CHF " + (kwh * 0.43).ToString("0.00"));
-            lines.Add("[ODOO] account.move INV/2026/" + rnd.Next(1000, 9999) + " POSTED");
-            lines.Add("[MACHINE] " + cp.Name + " SESSION FILED. IRRELEVANT");
-            cp.Cat = 0; cp.Flash = 30; cp.Timer = rnd.Next(400, 900);
-            subjects[1].Flash = 30; subjects[2].Flash = 30;
+            EndEvTrace(t);
         }
 
         void DrawNetwork(Graphics g, float dim)
@@ -628,7 +600,8 @@ namespace Lock
                 Subject a = subjects[e[0]], b = subjects[e[1]];
                 Color c; int alpha;
                 if (a.Kind == 2 && b.Kind == 2) { c = Theme.Pale; alpha = 150; }
-                else if (theme.Ev && (a.Kind == 2 || b.Kind == 2)) continue; // every location is linked to the cloud; only the traces show it
+                else if (theme.Ev && (a.Kind == 3 || b.Kind == 3)) { c = Theme.Amber; alpha = 95; } // a power line
+                else if (theme.Ev && (a.Kind == 2 || b.Kind == 2)) continue;
                 else
                 {
                     int top = Math.Max(a.Kind == 0 ? a.Cat : 0, b.Kind == 0 ? b.Cat : 0);
@@ -661,8 +634,8 @@ namespace Lock
                 bool hub = s.Kind != 0;
                 Color c = s.Kind == 0 ? theme.ClassColors[s.Cat] : s.Brand;
                 float r = s.Kind == 2 ? 12f : s.Kind == 1 ? 7f : 4.5f;
-                if (theme.Ev && s.Kind != 2) r = s.Kind == 1 ? (s.Minor ? 3.2f : 5.5f) : 3.2f; // hundreds of charge points: keep them small
-                if (s.Kind == 2 || (s.Kind == 0 && s.Cat > 0))
+                if (theme.Ev && s.Kind != 2) r = s.Kind == 3 ? 6.5f : s.Kind == 1 ? (s.Minor ? 3.2f : 5.5f) : 3.2f; // hundreds of charge points: keep them small
+                if (s.Kind == 2 || s.Kind == 3 || (s.Kind == 0 && s.Cat > 0))
                 {
                     double pulse = 0.5 + 0.5 * Math.Sin(frames * (s.Cat == 2 ? 0.30 : 0.12) + s.Id);
                     float hr = theme.Ev && s.Kind == 0 ? r + 2.5f + (float)pulse * 3f : r + 5f + (float)pulse * 5f;
@@ -678,6 +651,7 @@ namespace Lock
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(hub || s.Cat > 0 ? 245 : (int)(240 * dim), c)))
                 {
                     if (s.Kind == 1) g.FillRectangle(b, s.X - r, s.Y - r, r * 2f, r * 2f);
+                    else if (s.Kind == 3) g.FillPolygon(b, new[] { new PointF(s.X, s.Y - r - 1f), new PointF(s.X + r + 1f, s.Y), new PointF(s.X, s.Y + r + 1f), new PointF(s.X - r - 1f, s.Y) }); // a power station is a diamond
                     else g.FillEllipse(b, s.X - r, s.Y - r, r * 2f, r * 2f);
                     string label = null;
                     if (hub) label = s.Minor ? null : s.Name;
@@ -776,7 +750,7 @@ namespace Lock
             sConn = rnd.Next(1, 3);
             sType = sKw >= 50 ? (rnd.Next(4) == 0 ? "CHADEMO" : "CCS") : "TYPE 2";
             sId = rnd.Next(100000, 999999);
-            sDriver = rnd.Next(100, 999) + "-" + rnd.Next(10, 99) + "-" + rnd.Next(1000, 9999);
+            sDriver = "RFID-" + rnd.Next(0x100000, 0xFFFFFF).ToString("X6");
             sClass = theme.PickClass(rnd);
             energy = 0; soc = 8 + rnd.NextDouble() * 30;
         }
@@ -800,8 +774,8 @@ namespace Lock
                 }
                 return;
             }
-            // The session runs sped up: charge to 80%, then Ampeco syncs it, Chargebee rates it,
-            // Odoo posts the invoice and the roaming record goes out.
+            // The session runs sped up: charge to 80%, then the grid load is balanced, the meter reading
+            // is sent, the settlement is posted and the roaming record goes out.
             if (!sDone)
             {
                 power = sKw * Math.Max(0.12, 1.0 - soc / 115.0);
@@ -833,7 +807,7 @@ namespace Lock
             g.FillRectangle(look.Panel, cb);
             g.DrawRectangle(look.Border, cb.X, cb.Y, cb.Width, cb.Height);
             Color[] colors = ev
-                ? new[] { Theme.Blue, Theme.Green, Theme.Ampeco, Theme.Chargebee, Theme.Odoo, Theme.Green }
+                ? new[] { Theme.Blue, Theme.Green, Theme.EvCyan, Theme.Amber, Theme.EvPurple, Theme.Green }
                 : new[] { Theme.Green, Theme.Green, Theme.Green, Theme.Green, Theme.Green, Theme.Green };
             string[] names = ev ? EvBars : PoiBars;
             using (SolidBrush lo = new SolidBrush(Theme.Green))
@@ -847,8 +821,8 @@ namespace Lock
                 {
                     using (SolidBrush st = new SolidBrush(sDone ? Theme.Green : Theme.Blue))
                         g.DrawString(sDone ? "STATUS  SESSION COMPLETE  CHF " + cost.ToString("0.00") : "STATUS  CHARGING  " + ((int)power) + " KW  SOC " + ((int)soc) + "%", look.Mid, st, cb.X + 40f, cb.Y + 60f + ns.Height);
-                    using (SolidBrush verdict = new SolidBrush(sDone ? theme.ClassColors[sClass] : Theme.Pale))
-                        g.DrawString("THE MACHINE  DRIVER " + sDriver + "  " + (sDone ? "CLASSIFIED " + theme.VerdictNames[sClass] : "ANALYZING"), look.Small, verdict, cb.X + 40f, cb.Y + 92f + ns.Height);
+                    using (SolidBrush verdict = new SolidBrush(sDone ? Theme.Green : Theme.Amber))
+                        g.DrawString("GRID  TOKEN " + sDriver + "  " + (sDone ? "LOAD RELEASED" : "DRAWING " + ((int)power) + " KW FROM THE GRID"), look.Small, verdict, cb.X + 40f, cb.Y + 92f + ns.Height);
                     y0 = cb.Y + 130f + ns.Height;
                 }
                 else
@@ -869,7 +843,7 @@ namespace Lock
                         string right;
                         if (ev && i == 0) right = ((int)soc) + "%";
                         else if (ev && i == 1) right = ((int)power) + " KW";
-                        else if (prog[i] >= 100) right = ev ? (i == 4 ? sInv : "DONE") : results[i];
+                        else if (prog[i] >= 100) right = ev ? "DONE" : results[i];
                         else right = ev ? (sDone ? ((int)prog[i]) + "%" : "WAITING") : (prog[i] > 0 ? ((int)prog[i]) + "%" : "QUEUED");
                         g.DrawString(right, look.Small, pale, bar.Right + 12f, yy);
                     }
