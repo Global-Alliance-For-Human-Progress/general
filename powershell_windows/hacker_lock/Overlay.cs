@@ -68,8 +68,6 @@ namespace HackerLock
             AddBase("GEILENKIRCHEN", 50.96, 6.04, 0); AddBase("MISAWA AB", 40.70, 141.37, 0); AddBase("DJIBOUTI", 11.59, 43.06, 0);
 
             for (int i = 0; i < 34; i++) AddSat(i);
-            for (int i = 0; i < 240; i++) AddFlier(false);
-            for (int i = 0; i < 40; i++) AddFlier(true);
             for (int i = 0; i < 8; i++)
             {
                 MilBase b = Bases[rnd.Next(Bases.Count)];
@@ -282,40 +280,6 @@ namespace HackerLock
                 double tt = Math.Max(0, Math.Min(1, t.T));
                 int k = (int)(tt * 21);
                 if (k < 21 && vis[k]) using (SolidBrush b = new SolidBrush(Color.FromArgb(235, col))) g.FillEllipse(b, pts[k].X - 3f, pts[k].Y - 3f, 6f, 6f);
-            }
-
-            // aircraft: civil ones small and white, military ones red
-            foreach (Flier f in Fliers)
-            {
-                PointF p;
-                if (!proj(f.Lat, f.Lon, out p)) continue;
-                Color col = f.Mil ? Color.FromArgb(255, 90, 80) : Color.FromArgb(225, 235, 245);
-                if (f.Trail.Count > 1)
-                {
-                    PointF[] tp = new PointF[f.Trail.Count + 1]; bool ok = true;
-                    for (int i = 0; i < f.Trail.Count; i++) { PointF q; if (!proj(f.Trail[i][0], f.Trail[i][1], out q)) ok = false; tp[i] = q; }
-                    tp[tp.Length - 1] = p;
-                    if (ok) using (Pen pen = new Pen(Color.FromArgb(f.Mil ? 130 : 70, col), 1f)) g.DrawLines(pen, tp);
-                }
-                float s = f.Mil ? 4.5f : 3.2f;
-                if (f.Mil) using (SolidBrush mbr = new SolidBrush(Color.FromArgb(230, col))) g.FillPolygon(mbr, new PointF[] { new PointF(p.X, p.Y - s - 1), new PointF(p.X + s, p.Y + s), new PointF(p.X, p.Y + s * 0.4f), new PointF(p.X - s, p.Y + s) });
-                else using (SolidBrush b = new SolidBrush(Color.FromArgb(210, col))) g.FillEllipse(b, p.X - s * 0.5f, p.Y - s * 0.5f, s, s);
-                if (f.Mil && scale > 2.5e-4f)
-                {
-                    // a military track: a box round it and its data
-                    using (Pen bp = new Pen(Color.FromArgb(200, col), 1.2f)) g.DrawRectangle(bp, p.X - 9f, p.Y - 9f, 18f, 18f);
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(230, col)))
-                    {
-                        g.DrawString("MIL " + f.Code, look.Tiny, b, p.X + 12f, p.Y - 14f);
-                        if (scale > 6e-4f) g.DrawString("FL" + (250 + (f.Code.Length * 13) % 140) + "  " + (int)(f.Speed * 1.94) + " KT  HDG " + (int)f.Brg, look.Tiny, b, p.X + 12f, p.Y + 1f);
-                    }
-                }
-                else if (detail > 0.1f)
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(A(210 * detail), col)))
-                    {
-                        g.DrawString(f.Code, look.Tiny, b, p.X + 6f, p.Y - 7f);
-                        if (scale > 6e-4f) g.DrawString("FL" + (300 + (f.Code.Length * 17 + (int)f.Speed) % 100) + "  " + (int)f.Brg, look.Tiny, b, p.X + 6f, p.Y + 6f);
-                    }
             }
 
             // bases with their radars

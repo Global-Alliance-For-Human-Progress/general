@@ -15,8 +15,7 @@ orbit down to the street, tracks them for a while and breaks into their phone.
   the city and right down to the street (about 0.15 to 0.2 metres a pixel on foot). All the pictures for the zoom
   are painted ahead of time in a background thread, so nothing is skipped, and at the end the zoom runs backwards.
 - **Busy skies and busy streets.** Over the world: 34 satellites on their orbits with ground tracks and imaging
-  footprints, hundreds of aircraft on their routes with callsign, flight level and heading, military aircraft in
-  red boxes with their data, ships, bases with their radars and warning zones (air bases, naval bases and
+  footprints, ships, bases with their radars and warning zones (air bases, naval bases and
   listening posts), data tunnels between cities with packets running along them, and a live list of what the
   Machine is breaking into (routers, air traffic radar, SCADA, CCTV hubs). In the city: thousands of cars and
   people (more than half in the middle of the city), every house a device, every traffic light live.
@@ -56,9 +55,9 @@ overpass-api.de. The saver itself never connects to anything. Map data (c) OpenS
 | `Saver.cs` | The window, one per display, and the parts every scene shares |
 | `WorldScene.cs`, `GlobeRender.cs` | Display 1: the globe, choosing the subject, and the fade from the globe to the flat map and back |
 | `WorldSim.cs`, `WorldData.cs` | The world: population, live graphs, pings; Natural Earth data |
-| `SatScene.cs` | The flat map from the world down to the street: the painted pictures, the zoom, the people, cars and aircraft, the target card |
+| `SatScene.cs` | The flat map from the world down to the street: the painted pictures, the zoom, the people, cars and the one aircraft that is followed (drawn as an airliner with engines, tail and lights), the target card |
 | `Targets.cs` | The subject: detect, track, break into, classify |
-| `Overlay.cs` | What moves over the world: satellites, aircraft, military tracks, ships, bases, data tunnels and the intrusion list |
+| `Overlay.cs` | What moves over the world: satellites, ships, bases, data tunnels and the intrusion list |
 | `Dash.cs` | The other displays: registry and subject file |
 | `Sim.cs` | The watch: devices moving on the streets, relevance, threats, assets, what the Machine says |
 | `Roads.cs` | The street network: where a car can drive, a person walk, and the shortest way between two places |
