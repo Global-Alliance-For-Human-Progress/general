@@ -35,9 +35,13 @@ namespace Lock
     class SaverForm : Form
     {
         public const int MAIN = 0, GRAPH = 1, BACKEND = 2, CARD = 3, RADAR = 4, SCOPE = 5, HEX = 6, TERM = 7, SceneCount = 8;
-        static readonly int[] SceneWeights = { 3, 3, 2, 2, 2, 2, 2, 2 };
-        static readonly object Gate = new object();
-        static readonly Dictionary<int, int> InUse = new Dictionary<int, int>(); // display index -> scene
+        // Each display always shows the same kind of scene: screen 1 is the main scene, screen 2 the graph,
+        // screen 3 the radar, and so on. What happens inside a scene is random; which scene it is is not.
+        static int FixedScene(int display)
+        {
+            int[] order = { MAIN, GRAPH, RADAR, BACKEND, SCOPE, HEX, TERM, CARD };
+            return order[display % order.Length];
+        }
 
         const int CellW = 14;
         const int CellH = 18;
@@ -69,7 +73,7 @@ namespace Lock
         bool rainRed;
 
         int scene, cam, frames;
-        DateTime sceneUntil, fadeStart, nextAlert, nextLine = DateTime.UtcNow;
+        DateTime fadeStart, nextAlert, nextLine = DateTime.UtcNow;
         Point? startMouse;
         System.Windows.Forms.Timer timer;
         readonly List<string> lines = new List<string>();
@@ -94,11 +98,13 @@ namespace Lock
         double energy, soc, power, cost;
         bool sDone;
         readonly double[] prog = new double[6];
+        readonly string[] results = new string[6];
 
         RadarScene radar;
         ScopeScene scope;
         HexWall hex;
         TypeTerm term;
+        JobBoard jobs;
 
         public SaverForm(Rectangle bounds, bool test, string shotPath, int index, int forcedScene, Theme theme)
         {
@@ -149,7 +155,8 @@ namespace Lock
             for (int i = 0; i < 9; i++) lines.Add(theme.Line(rnd));
 
             Stage = "enter scene";
-            EnterScene(forced >= 0 ? forced : PickScene(), true);
+            jobs = new JobBoard(theme, rnd);
+            EnterScene(forced >= 0 ? forced : FixedScene(index), true);
             nextAlert = DateTime.UtcNow.AddSeconds(rnd.Next(25, 70));
 
             if (!live) return;
@@ -228,33 +235,14 @@ namespace Lock
 
         // ------------------------------------------------------------------ the scene director
 
-        // A random scene that is not the current one and not on any other display.
-        int PickScene()
-        {
-            List<int> others = new List<int>();
-            lock (Gate) foreach (KeyValuePair<int, int> kv in InUse) if (kv.Key != index) others.Add(kv.Value);
-            int total = 0;
-            int[] wts = new int[SceneCount];
-            for (int s = 0; s < SceneCount; s++)
-            {
-                wts[s] = (s == scene && frames > 0) || others.Contains(s) ? 0 : SceneWeights[s];
-                total += wts[s];
-            }
-            if (total == 0) return rnd.Next(SceneCount);
-            int r = rnd.Next(total);
-            for (int s = 0; s < SceneCount; s++) { if (r < wts[s]) return s; r -= wts[s]; }
-            return MAIN;
-        }
-
         void EnterScene(int s, bool first)
         {
             scene = s;
             DateTime now = DateTime.UtcNow;
-            sceneUntil = now.AddSeconds(rnd.Next(11, 25));
-            cam = rnd.Next(1, 25);
-            lock (Gate) InUse[index] = s;
+            cam = index + 1; // each display keeps its own camera number
             panelRight = rnd.Next(2) == 0;
             logCorner = rnd.Next(3);
+            if (s == RADAR) logCorner = 1;
             ph1 = rnd.NextDouble() * 6.28; ph2 = rnd.NextDouble() * 6.28; ph3 = rnd.NextDouble() * 6.28;
             int w = Width, h = Height;
             traces.Clear();
@@ -283,22 +271,22 @@ namespace Lock
             Stage = "advance";
             DateTime now = DateTime.UtcNow;
             double t = (now - started).TotalSeconds;
-            if (forced < 0 && now >= sceneUntil && !alert.Active) EnterScene(PickScene(), false);
 
             Stage = "rain";
-            if (scene == MAIN || scene == GRAPH || scene == CARD) StepRain(t);
+            if (scene == MAIN || scene == GRAPH || scene == CARD || scene == RADAR) StepRain(t);
             Stage = "scene step";
             switch (scene)
             {
                 case MAIN: case GRAPH: StepNetwork(); break;
                 case BACKEND: StepNodes(); break;
                 case CARD: StepCard(); break;
-                case RADAR: radar.Step(); break;
+                case RADAR: radar.Step(); if (radar.Message != null) { lines.Add(radar.Message); radar.Message = null; } break;
                 case SCOPE: scope.Step(); break;
                 case HEX: hex.Step(); break;
                 default: term.Step(); break;
             }
-            if ((scene == MAIN || scene == BACKEND) && now >= nextLine)
+            if (scene == MAIN || scene == BACKEND || scene == RADAR) jobs.Step(lines);
+            if ((scene == MAIN || scene == BACKEND || scene == RADAR) && now >= nextLine)
             {
                 lines.Add(theme.Line(rnd));
                 nextLine = now.AddMilliseconds(scene == BACKEND ? rnd.Next(60, 260) : rnd.Next(150, 700));
@@ -781,7 +769,13 @@ namespace Lock
         {
             for (int i = 0; i < prog.Length; i++) prog[i] = 0;
             sDone = false; sHold = 0; numberUntil = 0;
-            if (!theme.Ev) return;
+            if (!theme.Ev)
+            {
+                numberText = rnd.Next(100, 999) + "-" + rnd.Next(10, 99) + "-" + rnd.Next(1000, 9999);
+                numberCat = 1 + rnd.Next(3);
+                for (int i = 0; i < results.Length; i++) results[i] = "";
+                return;
+            }
             int[] kws = { 22, 50, 150, 350 };
             sCp = "CP-" + rnd.Next(1000, 9999);
             sKw = kws[rnd.Next(kws.Length)];
@@ -797,14 +791,19 @@ namespace Lock
         {
             if (!theme.Ev)
             {
-                if (Environment.TickCount > numberUntil)
+                // each source is searched in turn, finishes with a result, then the verdict and the next number
+                for (int i = 0; i < prog.Length; i++)
                 {
-                    numberText = rnd.Next(100, 999) + "-" + rnd.Next(10, 99) + "-" + rnd.Next(1000, 9999);
-                    numberCat = 1 + rnd.Next(3);
-                    numberUntil = Environment.TickCount + rnd.Next(4500, 9000);
-                    for (int i = 0; i < prog.Length; i++) prog[i] = 0;
+                    if (prog[i] >= 100) continue;
+                    prog[i] = Math.Min(100, prog[i] + 1.2 + rnd.NextDouble() * 2.4);
+                    if (prog[i] >= 100) results[i] = rnd.Next(100) < 25 ? "NO MATCH" : rnd.Next(1, 90) + " RECORDS";
+                    break;
                 }
-                for (int i = 0; i < prog.Length; i++) if (prog[i] < 100) prog[i] = Math.Min(100, prog[i] + rnd.NextDouble() * (0.3 + i * 0.15));
+                if (prog[prog.Length - 1] >= 100)
+                {
+                    if (numberUntil == 0) numberUntil = Environment.TickCount + 4000;
+                    else if (Environment.TickCount > numberUntil) NewCard();
+                }
                 return;
             }
             // The session runs sped up: charge to 80%, then Ampeco syncs it, Chargebee rates it,
@@ -876,8 +875,8 @@ namespace Lock
                         string right;
                         if (ev && i == 0) right = ((int)soc) + "%";
                         else if (ev && i == 1) right = ((int)power) + " KW";
-                        else if (prog[i] >= 100) right = ev && i == 4 ? sInv : (ev ? "DONE" : "MATCH");
-                        else right = ev && !sDone ? "WAITING" : ((int)prog[i]) + "%";
+                        else if (prog[i] >= 100) right = ev ? (i == 4 ? sInv : "DONE") : results[i];
+                        else right = ev ? (sDone ? ((int)prog[i]) + "%" : "WAITING") : (prog[i] > 0 ? ((int)prog[i]) + "%" : "QUEUED");
                         g.DrawString(right, look.Small, pale, bar.Right + 12f, yy);
                     }
                 }
@@ -886,13 +885,15 @@ namespace Lock
 
         // ------------------------------------------------------------------ panels
 
-        void DrawLog(Graphics g, bool tall)
+        void DrawLog(Graphics g, bool tall, int maxOverride = 0)
         {
             int lineH = 19, pad = 14;
             int maxLines = tall ? Math.Max(8, (Height - 190) / lineH) : Math.Max(4, Math.Min(26, (int)(Height * 0.4) / lineH));
-            while (lines.Count > maxLines) lines.RemoveAt(0);
+            if (maxOverride > 0) maxLines = maxOverride;
+            int jobRows = jobs.Active.Count;
+            while (lines.Count > Math.Max(3, maxLines - jobRows)) lines.RemoveAt(0);
             int bw = tall ? (int)(Width * 0.44) : Math.Min(760, (int)(Width * 0.5));
-            int bh = lines.Count * lineH + pad * 2 + 22;
+            int bh = (lines.Count + jobRows) * lineH + pad * 2 + 22;
             int bx, by;
             if (tall) { bx = panelRight ? Width - 36 - bw : 36; by = panelRight ? 100 : 36; }
             else if (logCorner == 0) { bx = 36; by = 36; }
@@ -905,6 +906,13 @@ namespace Lock
             for (int i = 0; i < lines.Count; i++)
                 using (SolidBrush b = new SolidBrush(theme.LineColor(lines[i])))
                     g.DrawString(lines[i], look.Term, b, box.X + pad, box.Y + 22 + pad + i * lineH);
+            // running jobs: each bar climbs to 100% and then becomes a result line above
+            for (int j = 0; j < jobRows; j++)
+            {
+                Job jb = jobs.Active[j];
+                using (SolidBrush b = new SolidBrush(jb.Stall > 0 ? Theme.Amber : Theme.Green))
+                    g.DrawString(jb.Run + " " + JobBoard.Bar(jb.P), look.Term, b, box.X + pad, box.Y + 22 + pad + (lines.Count + j) * lineH);
+            }
         }
 
         void DrawList(Graphics g)
@@ -1024,8 +1032,11 @@ namespace Lock
                 case CARD:
                     g.DrawImageUnscaled(buf, 0, 0); DrawCard(g); overlayScene = false; break;
                 case RADAR:
-                    g.DrawImageUnscaled(gridO, 0, 0);
-                    g.SmoothingMode = SmoothingMode.AntiAlias; radar.Draw(g, look); g.SmoothingMode = SmoothingMode.Default; break;
+                    g.DrawImageUnscaled(buf, 0, 0);
+                    using (SolidBrush shade = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.FillRectangle(shade, 0, 0, Width, Height);
+                    g.DrawImageUnscaled(gridT, 0, 0);
+                    g.SmoothingMode = SmoothingMode.AntiAlias; radar.Draw(g, look); g.SmoothingMode = SmoothingMode.Default;
+                    DrawLog(g, false, 9); break;
                 case SCOPE:
                     g.DrawImageUnscaled(gridO, 0, 0);
                     g.SmoothingMode = SmoothingMode.AntiAlias; scope.Draw(g, look); g.SmoothingMode = SmoothingMode.Default; break;
