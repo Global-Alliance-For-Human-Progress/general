@@ -1,7 +1,7 @@
 // Hacker Lock only: the world map data (countries, lakes, cities, roads, railways, rivers, built-up areas,
 // state borders, airports and ports from Natural Earth, see world\) and the place the screensaver is
 // showing. The place is, in order: one you set with set-place.ps1 (place.txt), the one Windows' own
-// location service last reported (place.auto.txt, only if you chose set-place.ps1 -Auto), the country of your Windows region, and finally
+// location service last reported (place.auto.txt, refreshed at each start unless you set a place), the country of your Windows region, and finally
 // Switzerland. Nothing leaves the computer.
 using System;
 using System.Collections.Generic;
@@ -287,11 +287,11 @@ namespace Lock
             bool found = false;
             string forced = Environment.GetEnvironmentVariable("HACKERLOCK_PLACE");   // for testing
             if (!string.IsNullOrEmpty(forced) && ParsePlace(forced, out lat, out lon, out label)) found = true;
-            foreach (string name in new[] { "place.txt", "place.auto.txt" })
-            {
-                if (found) break;
-                if (ParsePlace(ReadFirstLine(Path.Combine(SharedDir, name)), out lat, out lon, out label)) { found = true; break; }
-            }
+            // a place you set yourself wins; "region" in place.txt means: do not use the location, use the Windows region
+            string manual = ReadFirstLine(Path.Combine(SharedDir, "place.txt"));
+            bool regionOnly = string.Equals((manual ?? "").Trim(), "region", StringComparison.OrdinalIgnoreCase);
+            if (!found && !regionOnly && ParsePlace(manual, out lat, out lon, out label)) found = true;
+            if (!found && !regionOnly && ParsePlace(ReadFirstLine(Path.Combine(SharedDir, "place.auto.txt")), out lat, out lon, out label)) found = true;
             Country home = null;
             if (!found)
             {
@@ -335,13 +335,15 @@ namespace Lock
         // ---- asking Windows where the computer is (once per run, in the background, never fatal)
 
         static bool askedWindows;
+        public static volatile int LocationVersion;   // goes up when Windows gives a new place
 
         public static void RefreshFromWindows()
         {
             if (askedWindows) return;
-            // only for people who asked for it (set-place.ps1 -Auto leaves place.auto.txt): the saver never reads the location on its own
-            if (!File.Exists(Path.Combine(SharedDir, "place.auto.txt"))) return;
             askedWindows = true;
+            // a place you set yourself (or "region") means the location is not asked for at all
+            if (File.Exists(Path.Combine(SharedDir, "place.txt"))) return;
+            bool known = File.Exists(Path.Combine(SharedDir, "place.auto.txt"));
             Thread t = new Thread(delegate ()
             {
                 try
@@ -349,10 +351,17 @@ namespace Lock
                     using (System.Device.Location.GeoCoordinateWatcher w = new System.Device.Location.GeoCoordinateWatcher(System.Device.Location.GeoPositionAccuracy.Default))
                     {
                         if (!w.TryStart(false, TimeSpan.FromSeconds(10))) return;
+                        // Windows can take a while to produce its first fix, so keep asking for up to half a minute
+                        for (int i = 0; i < 60 && w.Position.Location.IsUnknown; i++) Thread.Sleep(500);
                         System.Device.Location.GeoCoordinate loc = w.Position.Location;
                         if (loc.IsUnknown || double.IsNaN(loc.Latitude) || double.IsNaN(loc.Longitude)) return;
+                        string answer = loc.Latitude.ToString("0.0000", Ci) + "," + loc.Longitude.ToString("0.0000", Ci);
+                        string file = Path.Combine(SharedDir, "place.auto.txt");
+                        bool changed = ReadFirstLine(file) != answer;
                         Directory.CreateDirectory(SharedDir);
-                        File.WriteAllText(Path.Combine(SharedDir, "place.auto.txt"), loc.Latitude.ToString("0.0000", Ci) + "," + loc.Longitude.ToString("0.0000", Ci));
+                        File.WriteAllText(file, answer);
+                        // a place that differs from the one in use: the screens rebuild their map around it
+                        if (changed) LocationVersion++;
                     }
                 }
                 catch (Exception)
@@ -361,6 +370,8 @@ namespace Lock
             });
             t.IsBackground = true;
             t.Start();
+            // the very first time there is no answer to use yet, so wait a few seconds for one; after that the last answer is used at once
+            if (!known) t.Join(6000);
         }
     }
 }
