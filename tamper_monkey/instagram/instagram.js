@@ -1,13 +1,16 @@
 // ==UserScript==
 // @name         Instagram Auto Unmute, Background Play, Image Copier & Video Downloader
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.1
-// @description  Autoplay on page load, force unmute, allow background play, and copy the current image to the clipboard, or download the current video
+// @version      2026.12.31
+// @description  Autoplay on page load, force unmute, allow background play, plus two floating buttons: copy the current image to the clipboard, and download the current video
 // @author       Liam
 // @match        https://www.instagram.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=instagram.com
 // @grant        GM_download
 // @grant        GM_xmlhttpRequest
+// @connect      instagram.com
+// @connect      cdninstagram.com
+// @connect      fbcdn.net
 // @run-at       document-start
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/instagram
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
@@ -91,7 +94,7 @@
         const target = e.target;
 
         // Ignore clicks on UI elements (comment button, like icon, share, links, text inputs, download button)
-        const isUI = target.closest('button, a, textarea, input, svg, [role="button"], #tm-ig-dl-btn') && !target.closest('video');
+        const isUI = target.closest('button, a, textarea, input, svg, [role="button"], .tm-ig-btn') && !target.closest('video');
         if (isUI) return;
 
         const videoContainer = target.closest('article, div[role="dialog"], div[role="presentation"]') || target.parentElement;
@@ -194,20 +197,6 @@
         return visibleImgs[0];
     }
 
-    // Returns { type: 'video'|'image', el } for the main visible media, or null
-    function getActiveMedia() {
-        const video = getActiveVideo();
-        const img = getActiveImage();
-        if (video && img) {
-            const va = video.offsetWidth * video.offsetHeight;
-            const ia = img.offsetWidth * img.offsetHeight;
-            return va >= ia ? { type: 'video', el: video } : { type: 'image', el: img };
-        }
-        if (video) return { type: 'video', el: video };
-        if (img) return { type: 'image', el: img };
-        return null;
-    }
-
     function shortcodeToMediaId(shortcode) {
         const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
         let id = 0n;
@@ -258,9 +247,8 @@
         return node.video_versions[0].url;
     }
 
-    function labelFor(media) {
-        return media && media.type === 'video' ? '💾 Download Video' : '📋 Copy Current Image';
-    }
+    const COPY_LABEL = '📋 Copy Current Image';
+    const VIDEO_LABEL = '💾 Download Video';
 
     // Clipboard only accepts PNG, so decode whatever Instagram serves and re-encode it
     async function blobToPng(blob) {
@@ -299,8 +287,14 @@
         return gmFetchBlob(url);
     }
 
-    async function handleImageCopy(btn, img) {
-        const reset = () => setTimeout(() => { btn.dataset.busy = '0'; btn.innerText = labelFor(getActiveMedia()); }, 1500);
+    async function handleImageCopy(btn) {
+        const reset = () => setTimeout(() => { btn.dataset.busy = '0'; btn.innerText = COPY_LABEL; }, 1500);
+        const img = getActiveImage();
+        if (!img) {
+            btn.dataset.busy = '1'; btn.innerText = '❌ No Image Found';
+            reset();
+            return;
+        }
         btn.dataset.busy = '1'; btn.innerText = '⏳ Copying...';
         try {
             // Passing a promise keeps the user gesture valid while the image is fetched and converted
@@ -318,7 +312,7 @@
     }
 
     function saveUrl(url, filename, btn) {
-        const reset = () => setTimeout(() => { btn.dataset.busy = '0'; btn.innerText = labelFor(getActiveMedia()); }, 1500);
+        const reset = () => setTimeout(() => { btn.dataset.busy = '0'; btn.innerText = VIDEO_LABEL; }, 1500);
         if (typeof GM_download === 'function') {
             GM_download({
                 url,
@@ -352,43 +346,38 @@
         }
     }
 
-    async function handleDownload(btn) {
-        const media = getActiveMedia();
-        const reset = () => setTimeout(() => { btn.dataset.busy = '0'; btn.innerText = labelFor(getActiveMedia()); }, 1500);
+    async function handleVideoDownload(btn) {
+        const video = getActiveVideo();
+        const reset = () => setTimeout(() => { btn.dataset.busy = '0'; btn.innerText = VIDEO_LABEL; }, 1500);
 
-        if (!media) {
-            btn.innerText = '❌ No Media Found';
+        btn.dataset.busy = '1';
+        if (!video) {
+            btn.innerText = '❌ No Video Found';
             reset();
             return;
         }
 
-        if (media.type === 'image') {
-            handleImageCopy(btn, media.el);
-            return;
-        }
-
-        btn.dataset.busy = '1'; btn.innerText = '⏳ Downloading...';
-        if (media.type === 'video') {
-            try {
-                const url = await resolveVideoUrl(media.el);
-                saveUrl(url, `instagram_${Date.now()}.mp4`, btn);
-            } catch (e) {
-                console.error('Video download error:', e);
-                btn.innerText = '❌ Video Failed';
-                reset();
-            }
+        btn.innerText = '⏳ Downloading...';
+        try {
+            const url = await resolveVideoUrl(video);
+            saveUrl(url, `instagram_${Date.now()}.mp4`, btn);
+        } catch (e) {
+            console.error('Video download error:', e);
+            btn.innerText = '❌ Video Failed';
+            reset();
         }
     }
 
-    function createFloatingButton() {
-        if (document.getElementById('tm-ig-dl-btn')) return;
+    function createFloatingButton(id, label, top, onClick) {
+        if (document.getElementById(id)) return;
 
         const btn = document.createElement('button');
-        btn.id = 'tm-ig-dl-btn';
-        btn.innerText = '📋 Copy Current Image';
+        btn.id = id;
+        btn.className = 'tm-ig-btn';
+        btn.innerText = label;
         btn.style.cssText = `
             position: fixed;
-            top: 80px;
+            top: ${top}px;
             right: 20px;
             z-index: 2147483647;
             background: #e1306c;
@@ -416,7 +405,7 @@
         btn.addEventListener('click', (e) => {
             e.stopPropagation();
             e.stopImmediatePropagation();
-            handleDownload(btn);
+            onClick(btn);
         }, true);
 
         btn.addEventListener('mouseenter', () => { btn.style.transform = 'scale(1.05)'; });
@@ -426,15 +415,11 @@
     }
 
     function updateButtonVisibility() {
-        const btn = document.getElementById('tm-ig-dl-btn');
-        if (!btn) return;
+        const copyBtn = document.getElementById('tm-ig-copy-btn');
+        if (copyBtn) copyBtn.style.display = getActiveImage() ? 'block' : 'none';
 
-        const media = getActiveMedia();
-        btn.style.display = media ? 'block' : 'none';
-        if (media && btn.dataset.busy !== '1') {
-            const label = labelFor(media);
-            if (btn.textContent !== label) btn.textContent = label;
-        }
+        const videoBtn = document.getElementById('tm-ig-dl-video-btn');
+        if (videoBtn) videoBtn.style.display = getActiveVideo() ? 'block' : 'none';
     }
 
     function scanAndManage() {
@@ -444,7 +429,8 @@
             handleVideoState(video);
         });
 
-        createFloatingButton();
+        createFloatingButton('tm-ig-copy-btn', COPY_LABEL, 80, handleImageCopy);
+        createFloatingButton('tm-ig-dl-video-btn', VIDEO_LABEL, 130, handleVideoDownload);
         updateButtonVisibility();
     }
 
