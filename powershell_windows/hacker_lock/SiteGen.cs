@@ -162,6 +162,7 @@ namespace HackerLock
             Ctx k = new Ctx(); k.R = new Random(seed);
             k.C = new RealCity(); k.C.HalfW = HW; k.C.HalfH = HH;
             k.C.Name = kind == Town ? "TOWN" : kind == Village ? "VILLAGE" : "CROSSROADS";
+            k.C.Generated = true;
             k.C.CarShare = kind == Town ? 0.45f : 0.8f;
             float ang = k.F(0, 3.1416f);
             k.Dx = (float)Math.Cos(ang); k.Dy = (float)Math.Sin(ang); k.Nx = -k.Dy; k.Ny = k.Dx;

@@ -34,6 +34,7 @@ namespace HackerLock
     {
         public string Name = "";
         public float HalfW = 4200f, HalfH = 2625f;     // metres either side of the middle
+        public bool Generated;                         // made up for a field site, not from a map
         public float CarShare = 0.3f;                 // how many of the people are in cars (more out in the country)
         public readonly List<Poly> Buildings = new List<Poly>(), Roads = new List<Poly>(), Water = new List<Poly>(), Green = new List<Poly>();
         public readonly List<float[]> Crossings = new List<float[]>();

@@ -37,6 +37,15 @@ namespace HackerLock
         }
     }
 
+    // an aircraft the Machine sends after somebody who is not caught: a helicopter, a fighter jet, a drone
+    class AirUnit
+    {
+        public string Id;
+        public int Kind;                     // 0 helicopter, 1 fighter jet, 2 drone
+        public double T0;                    // when it was launched
+        public float Seed;                   // 0 to 1, so they do not all fly the same way
+    }
+
     class Incident
     {
         public int Id, City, Sev, State, Needed, Tries, Cls;
@@ -51,6 +60,10 @@ namespace HackerLock
         public float[] HackAt = new float[0];
         public float Bias;                    // how much more the camera likes this one, settled once so it does not flicker
         public float Compare;                 // 0 to 1, how far the comparison with the target has got
+        // the longer somebody is not caught, the more is sent (like the stars in a car game): 0 none .. 5 a drone strike
+        public int Heat, EndHeat;             // how much is out now, and the least it takes before they are caught
+        public double ChaseT0, HeatT0, StrikeAt;
+        public readonly List<AirUnit> Air = new List<AirUnit>();
         public double Elapsed { get { return Ops.Now - T0; } }
         public float P { get { return (float)Math.Max(0.0, Math.Min(1.0, (Ops.Now - T0) / Math.Max(0.5, Dur))); } }
         public bool Open { get { return State < 5; } }
@@ -67,6 +80,13 @@ namespace HackerLock
         public static readonly float[] HistActive = new float[120], HistDeployed = new float[120], HistAlerts = new float[120];
         public static Incident Focus;                     // what display 1 is looking at
         public const int AssetsPerCity = 6;
+        public static readonly string[] HeatName = { "", "PURSUIT", "MORE UNITS", "AIR SUPPORT", "JETS SCRAMBLED", "STRIKE AUTHORISED" };
+        // test only: HL_FAST shortens the stages, HL_HEATSEC the time per threat level, HL_CHASE makes every subject run, HL_ENDHEAT sets how far it goes
+        static double EnvD(string n, double d) { string v = Environment.GetEnvironmentVariable(n); double r; return v != null && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out r) ? r : d; }
+        static readonly double Ts = EnvD("HL_FAST", 1.0), HeatSec = EnvD("HL_HEATSEC", 14.0);
+        static readonly int MaxOpen = (int)EnvD("HL_MAXOPEN", 0);
+        static readonly bool ForceChase = Environment.GetEnvironmentVariable("HL_CHASE") != null;
+        static int airNo = 10 + new Random().Next(60);
         public static readonly string[] StateName = { "DETECTED", "IDENTIFYING", "TRACKING", "RESPONDING", "INTERCEPT", "CLOSED" };
         static readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
         static int nextId = 380 + new Random().Next(200);
@@ -173,11 +193,12 @@ namespace HackerLock
             string[] k = KindsBySev[sev];
             i.Kind = kind ?? k[rnd.Next(k.Length)];
             i.Name = Intel.NewName(); i.Num = Intel.NewNumber(); i.Cls = sev >= 3 ? 2 : 1;
-            i.Fp = rnd.NextDouble() < 0.22; i.Flees = sev >= 2 && rnd.NextDouble() < 0.4; i.Armed = sev >= 3 && rnd.NextDouble() < 0.55;
+            i.Fp = rnd.NextDouble() < 0.22; i.Flees = sev >= 2 && rnd.NextDouble() < 0.55; i.Armed = sev >= 3 && rnd.NextDouble() < 0.55;
             // one asset is usually enough; the more serious, the more often it takes more (and any one of them can still ask for backup on site)
+            if (ForceChase) { i.Flees = true; if (sev < 3) { sev = 3; i.Sev = 3; } i.Fp = false; i.Armed = false; }
             double nr = rnd.NextDouble();
             i.Needed = sev <= 2 ? 1 : sev == 3 ? (nr < 0.75 ? 1 : 2) : (nr < 0.5 ? 1 : nr < 0.88 ? 2 : 3);
-            i.Bias = (float)(rnd.NextDouble() * 3.5); i.State = 0; i.T0 = Now; i.Dur = Rnd(4, 8); i.Born = Now; i.LastSeen = Now - rnd.Next(30);
+            i.Bias = (float)(rnd.NextDouble() * 3.5); i.State = 0; i.T0 = Now; i.Dur = Rnd(4, 8) * Ts; i.Born = Now; i.LastSeen = Now - rnd.Next(30);
             i.X = x; i.Y = y;
             i.Compare = i.Fp ? Rnd(0.2, 0.55) : Rnd(0.93, 0.995);
             i.Line = "UNIDENTIFIED SIGNAL";
@@ -201,12 +222,19 @@ namespace HackerLock
 
         static void Enter(Incident i, int state, double dur)
         {
-            i.State = state; i.T0 = Now; i.Dur = dur;
+            i.State = state; i.T0 = Now; i.Dur = dur * Ts;
+            dur = i.Dur;
             string c = "[" + CityOf(i) + "] " + i.Tag + "  ";
             if (state == 1) { i.Line = "TRIANGULATING THE PHONE"; Say(c + "IDENTIFYING"); }
             else if (state == 2) { i.Line = "TARGET CONFIRMED  " + i.Name; Say(c + "MATCH " + (int)(i.Compare * 1000f) / 10f + "%  " + i.Name + "  TRACKING"); }
             else if (state == 3) { i.TeamArrived = false; i.Line = "SENDING ASSETS"; Say(c + "RESPONDING  NEEDS " + i.Needed + " ASSET" + (i.Needed > 1 ? "S" : "")); }
-            else if (state == 4) { i.Line = "ASSETS ON SITE"; Say(c + "ASSETS ON SITE"); }
+            else if (state == 4)
+            {
+                i.Line = "ASSETS ON SITE"; Say(c + "ASSETS ON SITE");
+                if (i.Fleeing && i.Heat >= 5) { i.StrikeAt = Now + dur * 0.55; i.Line = "DRONE LOCKED ON THE VEHICLE"; Say(c + "DRONE LOCKED ON, STRIKE IN " + (int)(dur * 0.55) + " S"); }
+                else if (i.Fleeing && i.Heat == 4) { i.Line = "JETS FORCING THE VEHICLE TO STOP"; }
+                else if (i.Fleeing && i.Heat == 3) { i.Line = "HELICOPTER AND UNITS BOXING IT IN"; }
+            }
         }
 
         // an asset is the nearest free one in the city; if there is none and this is more serious than something else, one is taken from that
@@ -255,6 +283,43 @@ namespace HackerLock
             Say("[" + CityOf(i) + "] " + i.Tag + "  " + result);
         }
 
+        static void AddAir(Incident i, int kind, string prefix)
+        {
+            AirUnit u = new AirUnit(); u.Kind = kind; u.T0 = Now; u.Seed = (float)rnd.NextDouble();
+            u.Id = prefix + "-" + (airNo++ % 90 + 10).ToString(CultureInfo.InvariantCulture);
+            i.Air.Add(u);
+        }
+
+        public static string AirSummary(Incident i)
+        {
+            int h = 0, j = 0, d = 0;
+            foreach (AirUnit u in i.Air) { if (u.Kind == 0) h++; else if (u.Kind == 1) j++; else d++; }
+            string t = "";
+            if (h > 0) t += h + " HELICOPTER" + (h > 1 ? "S" : "") + "  ";
+            if (j > 0) t += j + " FIGHTER JET" + (j > 1 ? "S" : "") + "  ";
+            if (d > 0) t += d + " DRONE" + (d > 1 ? "S" : "") + "  ";
+            return t.Trim();
+        }
+
+        // one more level: the longer somebody is not caught, the more is sent after them
+        static void Escalate(Incident i, int h)
+        {
+            i.Heat = h; i.HeatT0 = Now;
+            string c = "[" + CityOf(i) + "] " + i.Tag + "  THREAT LEVEL " + h + "  ";
+            switch (h)
+            {
+                case 1: i.Needed = Math.Min(4, i.Needed + 1); i.Line = "PURSUIT, A SECOND UNIT CALLED"; Say(c + "PURSUIT  ANOTHER UNIT CALLED"); break;
+                case 2: i.Needed = Math.Min(4, i.Needed + 1); i.Line = "MORE UNITS ON THE ROADS"; Say(c + "ALL UNITS IN THE AREA ARE COMING"); break;
+                case 3: AddAir(i, 0, "HELI"); i.Line = i.Air[i.Air.Count - 1].Id + " HELICOPTER LAUNCHED"; Say(c + "AIR SUPPORT  " + i.Air[i.Air.Count - 1].Id + " HELICOPTER LAUNCHED"); break;
+                case 4:
+                    AddAir(i, 1, "JET"); AddAir(i, 1, "JET"); i.Needed = Math.Min(4, i.Needed + 1);
+                    i.Line = "FIGHTER JETS SCRAMBLED"; Say(c + "FIGHTER JETS " + i.Air[i.Air.Count - 2].Id + " AND " + i.Air[i.Air.Count - 1].Id + " SCRAMBLED"); break;
+                case 5:
+                    AddAir(i, 2, "UAV"); AddAir(i, 0, "HELI");
+                    i.Line = "DRONE STRIKE AUTHORISED"; Say(c + "DRONE " + i.Air[i.Air.Count - 2].Id + " ON STATION  STRIKE AUTHORISED"); break;
+            }
+        }
+
         // what happens when the assets get there: not always what was wanted
         static void Intercept(Incident i)
         {
@@ -279,9 +344,20 @@ namespace HackerLock
                 TryAssign(i);
                 return;
             }
-            if (i.Flees && i.Tries < 2 && rnd.NextDouble() < 0.6)
+            // after a long chase the air has done it: the more was sent, the harder the end
+            if (i.Fleeing && i.Heat >= 3)
+            {
+                if (i.Heat >= 5) Close(i, "SUBJECT NEUTRALISED, DRONE STRIKE", 1);
+                else if (i.Heat == 4) Close(i, "SUBJECT FORCED TO STOP BY JETS, DETAINED", 2);
+                else Close(i, "SUBJECT BOXED IN FROM THE AIR, DETAINED", 2);
+                return;
+            }
+            if (i.Flees && i.Tries < 2 && rnd.NextDouble() < (ForceChase ? 2.0 : i.Tries == 0 ? 0.8 : 0.35))
             {
                 i.Tries++; i.Fleeing = true; Escaped++;
+                i.ChaseT0 = Now; i.Heat = 0; i.StrikeAt = 0; i.Air.Clear();
+                double er = rnd.NextDouble(); i.EndHeat = er < 0.25 ? 2 : er < 0.55 ? 3 : er < 0.8 ? 4 : 5;
+                if (Environment.GetEnvironmentVariable("HL_ENDHEAT") != null) i.EndHeat = int.Parse(Environment.GetEnvironmentVariable("HL_ENDHEAT"), CultureInfo.InvariantCulture);
                 Say("[" + CityOf(i) + "] " + i.Tag + "  SUBJECT ESCAPED IN A VEHICLE  PURSUING");
                 Enter(i, 3, 0); i.Line = "SUBJECT ESCAPED, PURSUING";
                 foreach (FieldAsset a in i.Team) { a.ArriveAt = Now + Rnd(10, 22); a.OnSite = false; a.Path = null; }
@@ -298,6 +374,7 @@ namespace HackerLock
             Now = now;
             // new incidents: a few at a time, anywhere, at random intervals; now and then several in one city together
             if (now >= nextTarget) { nextTarget = now + Rnd(40, 90); target = 2 + rnd.Next(5); }
+            if (MaxOpen > 0) target = Math.Min(target, MaxOpen);
             if (surgeLeft > 0 && now >= nextSurge)
             {
                 surgeLeft--; nextSurge = now + Rnd(2, 5);
@@ -337,13 +414,21 @@ namespace HackerLock
                         }
                         break;
                     case 3:
+                        if (i.Fleeing) { int h = Math.Min(5, 1 + (int)((now - i.ChaseT0) / HeatSec)); while (i.Heat < h) Escalate(i, i.Heat + 1); }
                         if (i.Team.Count < i.Needed) TryAssign(i);
                         if (i.Team.Count == 0) break;
                         {
                             bool arrived;
                             if (i.Live) arrived = i.TeamArrived;
                             else { arrived = true; foreach (FieldAsset a in i.Team) if (now < a.ArriveAt) arrived = false; }
-                            if (!arrived && now - i.T0 > 200.0) arrived = true;
+                            if (i.Fleeing)
+                            {
+                                // not caught until enough has been sent (and, for a strike, until the drone has had time to lock on)
+                                bool ready = i.Heat >= i.EndHeat && (i.EndHeat < 5 || now - i.HeatT0 >= 8.0);
+                                if (!ready) arrived = false;
+                                else if (!arrived && now - i.HeatT0 > (i.Heat >= 5 ? 9.0 : 25.0)) arrived = true;
+                            }
+                            else if (!arrived && now - i.T0 > 200.0) arrived = true;
                             if (arrived) Enter(i, 4, Rnd(5, 9));
                             else if (i.Line.EndsWith("SENT") || i.Line.StartsWith("NO ASSET")) i.Line = "ASSETS EN ROUTE";
                         }

@@ -29,6 +29,14 @@ A Person of Interest style screensaver, built up one step at a time.
   to solve it alone; now and then (more often the more serious) two or three are sent, or the asset on site asks for backup when
   the subject is not alone. When none is free it waits, and a more serious incident takes an asset from a less serious one. Nothing
   is handed to anybody else.
+- **The longer somebody is not caught, the more is sent (like the stars in a car game).** When a subject gets away in a vehicle
+  the chase has a threat level, shown as five flashing stars at the top, on the incident board and in the response panel. It goes
+  up every 14 seconds the subject is still free: level 1 a second unit, level 2 all units in the area, level 3 a helicopter with a
+  searchlight circling the vehicle, level 4 two fighter jets making low passes (a trail behind them and a ring of sound over the
+  vehicle) and one more unit, level 5 a drone on station that locks on, fires a missile and ends it (white flash, fireball,
+  "SUBJECT NEUTRALISED, DRONE STRIKE"). How far it goes is not fixed: some are boxed in by the units, some by the helicopter, some
+  are forced to stop by the jets, some are struck. Aircraft only turn up on screen when the camera is over that place; elsewhere
+  the same story runs as text in the log and on the board.
 - **It does not always go the same way.** An armed subject can put an asset down (it is out of action for a minute) and the
   Machine asks for backup; a subject can get into a car and the assets chase them over the streets; they can get away
   ("CONTACT LOST"); otherwise they are neutralised, detained or surrender, or are warned and watched.
@@ -56,7 +64,9 @@ Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver
 ## Testing without taking over the screen
 
 `HackerLock.exe /render shot.png 0 5` draws the scene into a picture (no window is created, so it never appears on
-screen); a fifth argument folder saves a picture every half second. `/t` runs the real full-screen saver for 9 seconds.
+screen); a fifth argument folder saves a picture every half second. `/t` runs the real full-screen saver for 9 seconds. For testing, `HL_CHASE=1` makes every subject run, `HL_ENDHEAT=5` sets how far the
+chase goes, `HL_HEATSEC` the seconds per threat level, `HL_FAST` shortens the stages, `HL_MAXOPEN` limits open incidents, `HL_SITES=only` (or `0`)
+and `HL_SITEKIND` pick the made-up places, and `HL_SHOTS=30,60` also saves pictures at those seconds.
 Errors go to `%LOCALAPPDATA%\HackerLock\error.log`.
 
 Install: `pwsh -File install.ps1`. The lock on wake starts off while testing (`set-lock.ps1 on` turns it on).

@@ -241,9 +241,9 @@ namespace HackerLock
                 if (inc == Ops.Focus) using (SolidBrush hi = new SolidBrush(Color.FromArgb(45, c))) g.FillRectangle(hi, tx + 3f, y - 2f, tw - 6f, rowH);
                 string what = inc.Kind.Length > 21 ? inc.Kind.Substring(0, 21) : inc.Kind;
                 string now = inc.State == 5 ? inc.Result : inc.Line;
-                int nowMax = Math.Max(10, (int)((tw - 28f) / 8.3f) - 66);
+                int nowMax = Math.Max(10, (int)((tw - 28f) / 8.3f) - 72);
                 if (now.Length > nowMax) now = now.Substring(0, nowMax);
-                string line = inc.Tag.PadRight(11) + Ops.CityOf(inc) + "   " + inc.Sev + "  " + what.PadRight(24) + Ops.StateName[inc.State].PadRight(13) + (inc.Team.Count + "/" + inc.Needed).PadRight(9) + now;
+                string line = inc.Tag.PadRight(11) + Ops.CityOf(inc) + "   " + inc.Sev + "  " + what.PadRight(24) + Ops.StateName[inc.State].PadRight(13) + (inc.Team.Count + "/" + inc.Needed + (inc.Air.Count > 0 && inc.State < 5 ? "+" + inc.Air.Count + "A" : "")).PadRight(9) + (inc.Heat > 0 && inc.State < 5 ? "LVL" + inc.Heat + " " : "") + now;
                 using (SolidBrush b = new SolidBrush(c)) g.DrawString(line, look.Term, b, tx + 14f, y);
             }
             // what has happened, as it happens
@@ -255,7 +255,7 @@ namespace HackerLock
                 for (int i = 0; i < lr && i < Ops.Log.Count; i++)
                 {
                     string l = Ops.Log[Ops.Log.Count - 1 - i];
-                    Color c = l.Contains("DOWN") || l.Contains("ESCAPED") || l.Contains("LOST") ? Pal.Red : l.Contains("NEUTRALISED") || l.Contains("DETAINED") || l.Contains("SURRENDERED") ? Pal.Green : l.Contains("TAKEN FROM") || l.Contains("BACKUP") ? Pal.Yellow : Pal.Pale;
+                    Color c = l.Contains("DOWN") || l.Contains("ESCAPED") || l.Contains("LOST") ? Pal.Red : l.Contains("NEUTRALISED") || l.Contains("DETAINED") || l.Contains("SURRENDERED") ? Pal.Green : l.Contains("TAKEN FROM") || l.Contains("BACKUP") || l.Contains("THREAT LEVEL") ? Pal.Yellow : Pal.Pale;
                     using (SolidBrush b = new SolidBrush(Color.FromArgb(i == 0 ? 255 : 220 - Math.Min(110, i * 8), c))) g.DrawString(l.Length > 92 ? l.Substring(0, 92) : l, look.Small, b, tx + 14f, ly + 30f + i * 19f);
                 }
             }
