@@ -5,9 +5,10 @@ every electronic device on the planet, picks out the numbers that matter, follow
 when a threat comes up anywhere you watch the response live.
 
 - **The whole world.** Display 1 is a map of the planet (Natural Earth: countries, states, rivers, built-up
-  areas, 7,000 cities). Every city is lit by its devices (7 billion tracked), traffic arcs between cities like
-  a cyber threat map in waves with lulls, and the numbers that matter (phones, laptops, vehicles, passports)
-  are marked in yellow, move from city to city leaving a trail, and are picked out one at a time by search
+  areas, 7,000 cities). Every city is lit by its devices (7 billion tracked), dotted lines join the people who are
+  connected (associates, family), and the numbers that matter (each a person: possible victim, possible
+  perpetrator, role unknown, with a nine digit number) are marked in yellow, move from city to city leaving a
+  trail, and are picked out one at a time by search
   sweeps ("LOCATING LAPTOP 2251, scanning cameras worldwide 6 / 15") until a camera matches and tracking starts.
 - **A threat anywhere.** When one comes up (a hostage situation in Kiev, a bomb threat in Lagos) the camera
   dives on it like a satellite. Assets stationed in cities all over the world are flown in, so one from the

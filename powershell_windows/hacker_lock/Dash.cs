@@ -133,8 +133,10 @@ namespace HackerLock
             Panel(g, rel, "RELEVANT NUMBERS NOW  //  " + gl.Marks.Count);
             using (SolidBrush hd = new SolidBrush(Pal.Muted))
             {
-                g.DrawString("NUMBER", look.Tiny, hd, rel.X + 14f, rel.Y + 34f);
-                g.DrawString("LAST SEEN", look.Tiny, hd, rel.X + 220f, rel.Y + 34f);
+                g.DrawString("SUBJECT", look.Tiny, hd, rel.X + 14f, rel.Y + 34f);
+                g.DrawString("NUMBER", look.Tiny, hd, rel.X + 150f, rel.Y + 34f);
+                g.DrawString("ROLE", look.Tiny, hd, rel.X + 290f, rel.Y + 34f);
+                g.DrawString("LAST SEEN", look.Tiny, hd, rel.X + 520f, rel.Y + 34f);
                 g.DrawString("FLAGGED", look.Tiny, hd, rel.Right - 250f, rel.Y + 34f);
                 g.DrawString("SCORE", look.Tiny, hd, rel.Right - 100f, rel.Y + 34f);
             }
@@ -148,8 +150,10 @@ namespace HackerLock
                 using (SolidBrush b = new SolidBrush(col))
                 {
                     g.DrawString(mk.Label, look.Small, b, rel.X + 14f, y);
+                    g.DrawString(mk.Number, look.Small, b, rel.X + 150f, y);
+                    g.DrawString(mk.Role, look.Small, b, rel.X + 290f, y);
                     string wh = mk.Moving ? "IN TRANSIT TO " + gl.Name(mk.To) : mk.Where;
-                    g.DrawString(wh.Length > 50 ? wh.Substring(0, 50) : wh, look.Small, b, rel.X + 220f, y);
+                    g.DrawString(wh.Length > 36 ? wh.Substring(0, 36) : wh, look.Small, b, rel.X + 520f, y);
                     g.DrawString(ago + " S AGO", look.Small, b, rel.Right - 250f, y);
                     g.DrawString(mk.Score + "%", look.Small, b, rel.Right - 100f, y);
                 }

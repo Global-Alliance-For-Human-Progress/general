@@ -216,7 +216,7 @@ namespace HackerLock
             camLast = now; camReady = true;
             Direct();
             StepBake();
-            float kz = camTz > camZ ? 4.6f : 5.4f, kp = 7f;
+            float kz = camTz > camZ ? 3.3f : 3.9f, kp = 4.5f;
             float lz = (float)Math.Log(Math.Max(0.5f, camTz));
             camVz += (kz * (lz - camLogZ) - 2f * (float)Math.Sqrt(kz) * camVz) * dt;
             camLogZ += camVz * dt;
@@ -352,29 +352,18 @@ namespace HackerLock
             WIncident inc = g.Cur;
             gr.SmoothingMode = SmoothingMode.AntiAlias;
 
-            // traffic between cities: waves of pulses
-            foreach (WArc a in g.Arcs)
+            // the people who are connected: associates, family, colleagues
+            foreach (WLink lk in g.Links)
             {
-                double t = (utc - a.Start).TotalSeconds / a.Dur;
-                if (t < 0 || t > 1) continue;
-                WCity ca = W.Cities[a.A], cb = W.Cities[a.B];
-                Color col = ArcCol[a.Tone];
+                PointF a = S(lk.A.X, lk.A.Y), b = S(lk.B.X, lk.B.Y);
+                if ((a.X < -50 && b.X < -50) || (a.X > Wd + 50 && b.X > Wd + 50) || (a.Y < -50 && b.Y < -50) || (a.Y > Ht + 50 && b.Y > Ht + 50)) continue;
                 PointF[] line = new PointF[14];
-                bool vis = false;
                 for (int i = 0; i < line.Length; i++)
                 {
-                    float x, y; Globe.Bez(ca.X, ca.Y, cb.X, cb.Y, 0.2f, i / (float)(line.Length - 1), out x, out y);
+                    float x, y; Globe.Bez(lk.A.X, lk.A.Y, lk.B.X, lk.B.Y, 0.12f, i / (float)(line.Length - 1), out x, out y);
                     line[i] = S(x, y);
-                    if (line[i].X > -50 && line[i].X < Wd + 50 && line[i].Y > -50 && line[i].Y < Ht + 50) vis = true;
                 }
-                if (!vis) continue;
-                int alpha = (int)(120 * (1.0 - Math.Abs(t - 0.5) * 1.1));
-                using (Pen faint = new Pen(Color.FromArgb(Math.Max(14, alpha), col), 1.3f)) gr.DrawLines(faint, line);
-                int h = (int)(t * (line.Length - 1)), tl = Math.Max(0, h - 6);
-                if (h > tl) using (Pen bright = new Pen(Color.FromArgb(240, col), 2.4f)) gr.DrawLines(bright, SubArray(line, tl, h));
-                PointF hp = line[h];
-                using (SolidBrush hb = new SolidBrush(Color.FromArgb(255, col))) gr.FillEllipse(hb, hp.X - 2f, hp.Y - 2f, 4f, 4f);
-                if (t > 0.93) { float r = (float)((t - 0.93) * 140); using (Pen ring = new Pen(Color.FromArgb(160, col), 1.2f)) gr.DrawEllipse(ring, line[line.Length - 1].X - r, line[line.Length - 1].Y - r, r * 2f, r * 2f); }
+                using (Pen pen = new Pen(Color.FromArgb(110, 230, 240, 255), 1.2f)) { pen.DashStyle = DashStyle.Dot; gr.DrawLines(pen, line); }
             }
 
             // pulses: devices pinging, cameras being scanned
@@ -454,7 +443,7 @@ namespace HackerLock
                 Brackets(gr, col, p.X, p.Y, h);
                 if (tracked || near || m.Moving || m.Cat == 2)
                     using (SolidBrush b = new SolidBrush(col))
-                        gr.DrawString((tracked ? "TRACKING " : "") + m.Label + (m.Moving ? "" : "  " + W.Cities[m.City].Name.ToUpperInvariant()), look.Tiny, b, p.X + h + 3f, p.Y - 7f);
+                        gr.DrawString((tracked ? "TRACKING " : "") + m.Label + (tracked ? "  " + m.Role : m.Moving ? "" : "  " + W.Cities[m.City].Name.ToUpperInvariant()), look.Tiny, b, p.X + h + 3f, p.Y - 7f);
             }
         }
 
