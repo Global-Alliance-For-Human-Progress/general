@@ -74,10 +74,10 @@ namespace HackerLock
         static readonly Color Orange = Color.FromArgb(255, 255, 140, 50);
 
         // law enforcement assets sent to a threat: ground units follow the real streets to them, air units fly straight in
-        class Unit : Person { public int Kind; public List<int> Path = new List<int>(); public int Idx; public bool Direct, OnScene; public float StopR; }
+        class Unit : Person { public int Kind; public List<int> Path = new List<int>(); public int Idx; public bool Direct, OnScene, Leaving, OffRoad, Away; public float StopR, V; public double LeaveT; }
         class Incident { public Person T; public List<Unit> U = new List<Unit>(); public double T0, StateT, Hold; public int State; }      // State: 0 en route, 1 on scene (containing), 2 neutralized
         static readonly string[] UnitKind = { "PATROL", "TACTICAL", "DRONE", "AIR" };
-        static readonly float[] UnitSpeed = { 32f, 28f, 45f, 55f };                    // metres per second
+        static readonly float[] UnitSpeed = { 20f, 17f, 22f, 40f };                    // metres per second
         readonly List<Incident> incidents = new List<Incident>();
         int neutralized = 36;
 
@@ -326,9 +326,10 @@ namespace HackerLock
         {
             Unit u = new Unit();
             u.Kind = kind; u.Car = kind < 2; u.Name = UnitKind[kind] + " " + rnd.Next(1, 40); u.Sp = UnitSpeed[kind] * Scale;
+            u.V = u.Sp * 0.6f;
             u.StopR = kind < 2 ? 20f + (float)rnd.NextDouble() * 16f : 8f + (float)rnd.NextDouble() * 14f;
             int e, d;
-            if (kind < 2 && SpotNear(target.X, target.Y, 600f, 900f, true, out e, out d))
+            if (kind < 2 && SpotNear(target.X, target.Y, 450f, 750f, true, out e, out d))
             {
                 u.E = e; u.Dir = d; u.S = (float)rnd.NextDouble() * edges[e].L * 0.5f; Place(u);
                 int n0 = d > 0 ? edges[e].B : edges[e].A, tn = target.Dir > 0 ? edges[target.E].B : edges[target.E].A;
@@ -337,9 +338,9 @@ namespace HackerLock
             }
             else
             {
-                double ang = rnd.NextDouble() * Math.PI * 2.0; float rad = 750f + (float)rnd.NextDouble() * 250f;
+                double ang = rnd.NextDouble() * Math.PI * 2.0; float rad = 600f + (float)rnd.NextDouble() * 250f;
                 u.X = Math.Max(0f, Math.Min(WW, target.X + (float)Math.Cos(ang) * rad)); u.Y = Math.Max(0f, Math.Min(WH, target.Y + (float)Math.Sin(ang) * rad));
-                u.Direct = true;
+                u.Direct = true; u.OffRoad = true;
             }
             return u;
         }
@@ -362,18 +363,26 @@ namespace HackerLock
         void StepUnit(Unit u, Person tg, double dt)
         {
             if (u.OnScene) return;
-            float m = u.Sp * (float)dt;
+            float d0 = Dist(u.X, u.Y, tg.X, tg.Y);
+            float vt = d0 < 140f ? u.Sp * Math.Max(0.3f, d0 / 140f) : u.Sp;            // slows down for the last stretch
+            u.V += (vt - u.V) * (1f - (float)Math.Exp(-dt * 0.9));
+            float m = u.V * (float)dt;
             if (!u.Direct)
             {
                 u.S += m;
                 int guard = 0;
                 while (guard++ < 8 && u.S >= edges[u.E].L)
                 {
-                    int at = u.Dir > 0 ? edges[u.E].B : edges[u.E].A;
-                    float left = u.S - edges[u.E].L;
-                    if (u.Idx >= u.Path.Count) { u.Direct = true; u.S = edges[u.E].L; break; }
+                    Ed ed = edges[u.E];
+                    int at = u.Dir > 0 ? ed.B : ed.A;
+                    float left = u.S - ed.L;
+                    if (u.Idx >= u.Path.Count) { u.Direct = true; u.S = ed.L; break; }
+                    float ohx = u.Dir > 0 ? ed.Ux : -ed.Ux, ohy = u.Dir > 0 ? ed.Uy : -ed.Uy;
                     int ne = u.Path[u.Idx++];
                     u.Dir = edges[ne].A == at ? 1 : -1; u.E = ne; u.S = left;
+                    float nhx = u.Dir > 0 ? edges[ne].Ux : -edges[ne].Ux, nhy = u.Dir > 0 ? edges[ne].Uy : -edges[ne].Uy;
+                    float dot = ohx * nhx + ohy * nhy;
+                    if (dot < 0.7f) u.V = Math.Min(u.V, u.Sp * (0.3f + 0.4f * Math.Max(0f, dot)));       // slows for a sharp corner
                 }
                 Place(u);
                 float dd = Dist(u.X, u.Y, tg.X, tg.Y);
@@ -383,7 +392,54 @@ namespace HackerLock
             float dx = tg.X - u.X, dy = tg.Y - u.Y, d = (float)Math.Sqrt(dx * dx + dy * dy);
             if (d > 0.001f) { u.Hx = dx / d; u.Hy = dy / d; }
             if (d <= u.StopR) { u.OnScene = true; return; }
-            float mv = Math.Min(d - u.StopR, m); u.X += u.Hx * mv; u.Y += u.Hy * mv;
+            if (d - u.StopR <= m) { u.X += u.Hx * (d - u.StopR); u.Y += u.Hy * (d - u.StopR); u.OnScene = true; return; }
+            u.X += u.Hx * m; u.Y += u.Hy * m;
+        }
+
+        // after the neutralizing: the cars go back to the street and into ordinary traffic, the air units fly off
+        bool LeaveStep(Unit u, Incident inc, double dt)
+        {
+            if (t < u.LeaveT) return false;
+            bool ground = u.Kind < 2 && !u.OffRoad;
+            float vt = ground ? 11f * Scale : u.Sp * 0.8f;
+            u.V += (vt - u.V) * (1f - (float)Math.Exp(-dt * 0.8));
+            float m = u.V * (float)dt;
+            if (ground)
+            {
+                if (u.Direct)
+                {
+                    float ox = u.X, oy = u.Y, hx = u.Hx, hy = u.Hy;
+                    Place(u); float px = u.X, py = u.Y; u.X = ox; u.Y = oy; u.Hx = hx; u.Hy = hy;       // the point on the street under them
+                    float dx = px - u.X, dy = py - u.Y, d = (float)Math.Sqrt(dx * dx + dy * dy);
+                    if (d <= m + 0.5f) { u.X = px; u.Y = py; u.Direct = false; }
+                    else { u.Hx = dx / d; u.Hy = dy / d; u.X += u.Hx * m; u.Y += u.Hy * m; }
+                }
+                else Walk(u, m);
+                if (t - u.LeaveT > 10.0 && !u.Direct) { ToTraffic(u); return true; }
+                return false;
+            }
+            if (!u.Away)
+            {
+                double ang = Math.Atan2(u.Y - inc.T.Y, u.X - inc.T.X) + (rnd.NextDouble() - 0.5) * 1.2;
+                u.Hx = (float)Math.Cos(ang); u.Hy = (float)Math.Sin(ang); u.Away = true;
+            }
+            u.X += u.Hx * m; u.Y += u.Hy * m;
+            return !InView(u.X, u.Y, 250f) || t - u.LeaveT > 40.0;
+        }
+
+        // the car carries on as one of the cars on the map (and one that was out of view makes room for it)
+        void ToTraffic(Unit u)
+        {
+            Person p = new Person();
+            p.Car = true; p.E = u.E; p.Dir = u.Dir; p.S = u.S; p.Side = 1f; p.Sp = (9f + (float)rnd.NextDouble() * 7f) * Scale;
+            p.X = u.X; p.Y = u.Y; p.Hx = u.Hx; p.Hy = u.Hy;
+            p.Id = NewId(); p.Name = First[rnd.Next(First.Length)] + " " + Last[rnd.Next(Last.Length)]; p.Age = rnd.Next(18, 83);
+            for (int tries = 0; tries < 40; tries++)
+            {
+                int i = rnd.Next(people.Count); Person q = people[i];
+                if (q.Car && q != sel && IncidentOf(q) == null && !InView(q.X, q.Y, 60f)) { people[i] = p; return; }
+            }
+            people.Add(p);
         }
 
         void StepIncidents(double dt)
@@ -406,7 +462,19 @@ namespace HackerLock
                         AddLog(inc.T.Id + "  NEUTRALIZED", 4);
                     }
                 }
-                else if (t - inc.StateT > 3.5) incidents.RemoveAt(i);
+                else if (inc.State == 2)
+                {
+                    if (t - inc.StateT > 3.0)
+                    {
+                        inc.State = 3; inc.StateT = t;
+                        foreach (Unit u in inc.U) { u.OnScene = true; u.Leaving = true; u.V = 0f; u.LeaveT = t + rnd.NextDouble() * 2.0; }
+                    }
+                }
+                else
+                {
+                    for (int j = inc.U.Count - 1; j >= 0; j--) if (LeaveStep(inc.U[j], inc, dt)) inc.U.RemoveAt(j);
+                    if (inc.U.Count == 0) incidents.RemoveAt(i);
+                }
             }
         }
 
@@ -716,7 +784,7 @@ namespace HackerLock
                                 bool wasLost = lost; BeginAttempt(); camNote = wasLost ? "REACQUIRED" : "RETRYING";
                             }
                         }
-                        else if (sel.Cls == 2 && IncidentOf(sel) != null) { /* stays on them until they are neutralized */ }
+                        else if (sel.Cls == 2 && IncidentOf(sel) != null && !(IncidentOf(sel).State == 3 && t - IncidentOf(sel).StateT > 12.0)) { /* stays on them until they are neutralized and the units have left */ }
                         else if (t - sel.ClsT > (sel.Cls == 3 ? holdDur * 0.6 : holdDur)) NextCycle();
                     }
                     break;
@@ -916,12 +984,12 @@ namespace HackerLock
                     Incident dinc = IncidentOf(sel);
                     if (dinc != null)
                     {
-                        string dst = dinc.State == 0 ? "UNITS DISPATCHED" : dinc.State == 1 ? "CONTAINING" : "THREAT NEUTRALIZED";
-                        using (SolidBrush b = new SolidBrush(dinc.State == 2 ? ColorOf(4, 255) : Color.FromArgb(255, 84, 163, 255))) g.DrawString(dst, small, b, cx, y, sf);
+                        string dst = dinc.State == 0 ? "UNITS DISPATCHED" : dinc.State == 1 ? "CONTAINING" : dinc.State == 2 ? "THREAT NEUTRALIZED" : "UNITS STANDING DOWN";
+                        using (SolidBrush b = new SolidBrush(dinc.State >= 2 ? ColorOf(4, 255) : Color.FromArgb(255, 84, 163, 255))) g.DrawString(dst, small, b, cx, y, sf);
                         y += small.Height + 2;
                         foreach (Unit u in dinc.U)
                         {
-                            using (SolidBrush b = new SolidBrush(Color.FromArgb(222, 228, 234))) g.DrawString(u.Name.PadRight(12) + (u.OnScene ? "ON SCENE" : "ETA " + Eta(u, sel) + "S"), small, b, cx, y, sf);
+                            using (SolidBrush b = new SolidBrush(Color.FromArgb(222, 228, 234))) g.DrawString(u.Name.PadRight(12) + (u.Leaving ? (t < u.LeaveT ? "ON SCENE" : u.Kind < 2 && !u.OffRoad ? "BACK TO PATROL" : "RETURNING") : u.OnScene ? "ON SCENE" : "ETA " + Eta(u, sel) + "S"), small, b, cx, y, sf);
                             y += small.Height + 1;
                         }
                         y += 3;
@@ -1096,7 +1164,6 @@ namespace HackerLock
             Color blue = Color.FromArgb(255, 84, 163, 255), red = Color.FromArgb(255, 235, 58, 58);
             foreach (Incident inc in incidents)
             {
-                if (inc.State == 2 && t - inc.StateT > 2.5) continue;
                 float tx = (inc.T.X - camX) * z + mw / 2f, ty = (inc.T.Y - camY) * z + mh / 2f;
                 foreach (Unit u in inc.U)
                 {
@@ -1106,7 +1173,7 @@ namespace HackerLock
                         using (Pen lp = new Pen(Color.FromArgb(70, 84, 163, 255), 1f)) { lp.DashStyle = DashStyle.Dot; g.DrawLine(lp, sx, sy, tx, ty); }
                     if (sx < 6 || sy < 6 || sx > mw - 6 || sy > mh - 6)
                     {
-                        if (inc.T != sel) continue;          // only the incident the camera is on gets arrows at the edge
+                        if (inc.T != sel || inc.State >= 2) continue;          // only the incident the camera is on gets arrows at the edge, and only while they are coming in
                         float ddx = sx - mw / 2f, ddy = sy - mh / 2f, dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy); if (dl < 1f) continue;
                         float ux = ddx / dl, uy = ddy / dl;
                         float sc = Math.Min((mw / 2f - 14f) / Math.Max(0.001f, Math.Abs(ux)), (mh / 2f - 14f) / Math.Max(0.001f, Math.Abs(uy)));
@@ -1124,12 +1191,16 @@ namespace HackerLock
                     Color lc = fl ? blue : red, rc = fl ? red : blue;
                     if (u.Kind < 2)
                     {
-                        float hl = (u.Kind == 0 ? 5.4f : 6.4f) * k, hwid = (u.Kind == 0 ? 2.3f : 2.7f) * k;
-                        using (SolidBrush gl = new SolidBrush(Color.FromArgb(50, lc))) g.FillEllipse(gl, sx - 10f * k, sy - 10f * k, 20f * k, 20f * k);
-                        using (SolidBrush body = new SolidBrush(u.Kind == 0 ? Color.FromArgb(240, 236, 240, 248) : Color.FromArgb(245, 38, 48, 68)))
+                        // once they leave the lights go off and they turn into an ordinary car
+                        float tone = u.Leaving ? (float)Math.Max(0.0, Math.Min(1.0, (t - u.LeaveT - 3.0) / 4.0)) : 0f;
+                        bool lights = tone < 0.5f;
+                        float hl = ((u.Kind == 0 ? 5.4f : 6.4f) * (1f - tone) + 4.4f * tone) * k, hwid = ((u.Kind == 0 ? 2.3f : 2.7f) * (1f - tone) + 2f * tone) * k;
+                        int br = u.Kind == 0 ? 236 : 38, bgc = u.Kind == 0 ? 240 : 48, bb = u.Kind == 0 ? 248 : 68;
+                        if (lights) using (SolidBrush gl = new SolidBrush(Color.FromArgb(50, lc))) g.FillEllipse(gl, sx - 10f * k, sy - 10f * k, 20f * k, 20f * k);
+                        using (SolidBrush body = new SolidBrush(Color.FromArgb(240, (int)(br * (1f - tone) + 190 * tone), (int)(bgc * (1f - tone) + 200 * tone), (int)(bb * (1f - tone) + 214 * tone))))
                             g.FillPolygon(body, new PointF[] { new PointF(sx - fx * hl - nx * hwid, sy - fy * hl - ny * hwid), new PointF(sx + fx * hl - nx * hwid, sy + fy * hl - ny * hwid), new PointF(sx + fx * hl + nx * hwid, sy + fy * hl + ny * hwid), new PointF(sx - fx * hl + nx * hwid, sy - fy * hl + ny * hwid) });
-                        using (SolidBrush b1 = new SolidBrush(lc)) g.FillEllipse(b1, sx - nx * hwid * 0.5f - 1.8f * k, sy - ny * hwid * 0.5f - 1.8f * k, 3.6f * k, 3.6f * k);
-                        using (SolidBrush b2 = new SolidBrush(rc)) g.FillEllipse(b2, sx + nx * hwid * 0.5f - 1.8f * k, sy + ny * hwid * 0.5f - 1.8f * k, 3.6f * k, 3.6f * k);
+                        if (lights) using (SolidBrush b1 = new SolidBrush(lc)) g.FillEllipse(b1, sx - nx * hwid * 0.5f - 1.8f * k, sy - ny * hwid * 0.5f - 1.8f * k, 3.6f * k, 3.6f * k);
+                        if (lights) using (SolidBrush b2 = new SolidBrush(rc)) g.FillEllipse(b2, sx + nx * hwid * 0.5f - 1.8f * k, sy + ny * hwid * 0.5f - 1.8f * k, 3.6f * k, 3.6f * k);
                     }
                     else if (u.Kind == 2)
                     {
