@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Music: Background Playback, Selectable Lyrics and Volume Memory
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.25.2
+// @version      2026.12.05
 // @description  Keeps YouTube Music playing in background tabs (keeps the tab awake, resumes after stalls, advances the queue, dismisses idle prompts), makes lyrics selectable and copyable, and remembers the volume across reloads
 // @author       You
 // @match        https://music.youtube.com/*
@@ -258,28 +258,53 @@
     });
 })();
 
-// Remember volume across reloads (YouTube Music resets it to 50% on load)
+// Remember volume across reloads (YouTube Music resets it on load; drive its real slider so its own state follows)
 (function () {
     'use strict';
 
     const KEY = 'ytm-fix-volume';
+    const DEBUG_VOLUME = false; // true: log volume restore to the console and the log listener
+    const vlog = (...a) => {
+        if (!DEBUG_VOLUME) return;
+        const msg = a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
+        console.log('[YTM-fix][vol]', msg);
+        try { GM_xmlhttpRequest({ method: 'POST', url: 'http://localhost:8765/', data: '[vol] ' + msg, onerror: () => {} }); } catch (e) {}
+    };
+    const snap = () => {
+        const b = bar(), s = document.querySelector('input[aria-label="Volume"], #volume-slider'), v = document.querySelector('video');
+        return { slider: sliderValue(), sliderAria: s && s.getAttribute('aria-valuenow'), sliderValueProp: s && s.value,
+            video: v ? +(v.volume * 100).toFixed(1) : null, muted: v ? v.muted : null,
+            bar: !!b, playerApi: !!(b && b.playerApi), apiVol: b && b.playerApi && b.playerApi.getVolume ? b.playerApi.getVolume() : null };
+    };
     const read = () => { try { const n = parseFloat(localStorage.getItem(KEY)); return n >= 0 && n <= 100 ? n : null; } catch (e) { return null; } };
     const write = n => { try { localStorage.setItem(KEY, String(n)); } catch (e) { /* ignore */ } };
     const bar = () => document.querySelector('ytmusic-player-bar');
     const sliderValue = () => {
-        const s = document.querySelector('#volume-slider');
+        const s = document.querySelector('input[aria-label="Volume"], #volume-slider');
         const n = s && parseFloat(s.getAttribute('aria-valuenow') ?? s.value);
-        return Number.isFinite(n) ? n : null;
+        if (Number.isFinite(n)) return n;
+        const v = document.querySelector('video');
+        return v ? Math.round(v.volume * 100) : null; // slider not found: use the element itself
     };
 
     const saved = read();
+    vlog('init saved =', saved, 'raw =', (() => { try { return localStorage.getItem(KEY); } catch (e) { return 'ERR ' + e; } })(), 'url =', location.href);
     let restored = saved === null; // nothing to restore: start saving right away
 
     function apply() {
-        const api = bar() && (bar().playerApi || (unsafeWindow.document.querySelector('ytmusic-player-bar') || {}).playerApi);
-        if (api && typeof api.setVolume === 'function') { api.setVolume(saved); return true; }
+        // Drive the real slider so YouTube Music's own state follows (video.volume alone gets overwritten)
+        const s = document.querySelector('input[aria-label="Volume"]');
+        if (s) {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            setter.call(s, String(saved));
+            s.dispatchEvent(new Event('input', { bubbles: true }));
+            s.dispatchEvent(new Event('change', { bubbles: true }));
+            vlog('apply via slider input', saved, snap());
+            return true;
+        }
         const v = document.querySelector('video');
-        if (v) { v.volume = saved / 100; return true; }
+        if (v) { v.volume = saved / 100; vlog('apply via video.volume', saved, snap()); return true; }
+        vlog('apply: nothing to apply to', snap());
         return false;
     }
 
@@ -287,16 +312,18 @@
         const t0 = Date.now();
         const timer = setInterval(() => {
             const cur = sliderValue();
-            if (cur !== null && Math.abs(cur - saved) < 1) { restored = true; clearInterval(timer); return; }
-            if (document.querySelector('video') && bar()) apply();
-            if (Date.now() - t0 > 15000) { restored = true; clearInterval(timer); }
+            vlog('tick', Date.now() - t0 + 'ms', snap());
+            if (cur !== null && Math.abs(cur - saved) < 1) { vlog('restored OK'); restored = true; clearInterval(timer); return; }
+            if (document.querySelector('video')) apply();
+            if (Date.now() - t0 > 15000) { vlog('gave up after 15s', snap()); restored = true; clearInterval(timer); }
         }, 500);
     }
 
     // Save only user changes, never the reset that happens while restoring
     document.addEventListener('volumechange', () => {
-        if (!restored) return;
         const cur = sliderValue();
+        vlog('volumechange restored=' + restored, snap(), restored && cur !== null ? '-> saving ' + cur : '-> not saving');
+        if (!restored) return;
         if (cur !== null) write(cur);
     }, true);
 })();
