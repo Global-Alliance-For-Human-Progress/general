@@ -9,7 +9,7 @@ Win+L, so your sign-in, password or PIN, is always asked for; it does not rely o
 | --- | --- | --- |
 | Theme | Person of Interest plus hacking | Ampeco, Odoo and Chargebee plus Person of Interest plus hacking |
 | Hotkey (starts it now) | Ctrl+Alt+H | Ctrl+Alt+E |
-| The graph | Numbers linked in a web, coloured white irrelevant, yellow relevant, red threat, blue asset | Ampeco (charge point management), Chargebee (billing) and Odoo (ERP) tied together, sites off Ampeco, charge points off their site; each charge point has a status and the Machine's verdict |
+| The graph | Numbers linked in a web, coloured white irrelevant, yellow relevant, red threat, blue asset | A map of Switzerland: real cities as sites at their real positions with motorway links between them, charge points circling each city, and Ampeco (charge point management), Chargebee (billing) and Odoo (ERP) floating off the map as the cloud; each charge point has a status and the Machine's verdict |
 | Traces | A trace follows the links from one number to another and classifies the one it reaches | A trace follows a charging session from the plug to Ampeco, Chargebee and an Odoo invoice |
 | The feed | The Machine's analysis lines mixed with hacking commands | OCPP and OCPI messages, Ampeco / Chargebee / Odoo events, hacking commands and the Machine's verdicts |
 
@@ -64,7 +64,7 @@ the real full-screen saver for 9 seconds, which does take over the display; use 
 
 ## Sources
 
-`Program.cs` (modes, lock), `Theme.cs` (what each one says and its colours), `Scenes.cs` (glitch,
+`Program.cs` (modes, lock), `Theme.cs` (what each one says and its colours), `Swiss.cs` (the map: border, lakes, cities, motorways), `Scenes.cs` (glitch,
 alert, radar, scope, hex wall, terminal), `Saver.cs` (the window, scene director, graph). One set of
 sources builds both programs; the program's name picks the theme (a name containing "Charge" is
 Charge Lock). `build.ps1` compiles them with the C# compiler that ships with Windows, so nothing

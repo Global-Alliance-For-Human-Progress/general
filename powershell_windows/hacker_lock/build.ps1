@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$sources = 'Program.cs', 'Theme.cs', 'Scenes.cs', 'Saver.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'Program.cs', 'Theme.cs', 'Scenes.cs', 'Swiss.cs', 'Saver.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 
 foreach ($name in 'HackerLock', 'ChargeLock') {
     $exe = Join-Path $OutDir "$name.exe"

@@ -15,6 +15,7 @@ namespace Lock
         public int Id, Cat, Flash, Timer, Kind, Site; // Kind: 0 leaf (number / charge point), 1 site, 2 system
         public string Name;
         public Color Brand;
+        public float BX, BY, Ra, Rb, Sp, Ph; // map position and orbit (Charge Lock)
         public List<int> Links = new List<int>();
     }
 
@@ -401,34 +402,140 @@ namespace Lock
                 for (int k = 0; k < n / 2; k++) AddEdge(rnd.Next(n), rnd.Next(n));
                 return;
             }
-            // Ampeco, Chargebee and Odoo tied together in the middle; each site hangs off Ampeco; charge points hang off sites.
-            subjects.Add(NewHub(2, "AMPECO CPMS", Theme.Ampeco, cx - 60, cy));
-            subjects.Add(NewHub(2, "CHARGEBEE BILLING", Theme.Chargebee, cx + 80, cy - 70));
-            subjects.Add(NewHub(2, "ODOO ERP", Theme.Odoo, cx + 80, cy + 70));
+            BuildEvMap(main);
+        }
+
+        // ---- Charge Lock: the graph laid out on a map of Switzerland ----
+        readonly List<int[]> roads = new List<int[]>();
+        float mapK, mapX0, mapY0;
+        PointF[] mapOutline;
+        readonly List<PointF[]> mapLakes = new List<PointF[]>();
+
+        PointF Proj(double lon, double lat)
+        {
+            return new PointF(mapX0 + (float)((lon - Swiss.MinLon) * 0.684) * mapK, mapY0 + (float)(Swiss.MaxLat - lat) * mapK);
+        }
+
+        void NewOrbit(Subject s)
+        {
+            s.Ra = mapK * (0.035f + (float)rnd.NextDouble() * 0.055f);
+            s.Rb = s.Ra * (0.55f + (float)rnd.NextDouble() * 0.4f);
+            s.Sp = (0.004f + (float)rnd.NextDouble() * 0.012f) * (rnd.Next(2) == 0 ? 1 : -1);
+            s.Ph = (float)(rnd.NextDouble() * 6.28);
+        }
+
+        void BuildEvMap(bool main)
+        {
+            float regionW = gx1 - gx0, regionH = Height - 215;
+            double unitsW = (Swiss.MaxLon - Swiss.MinLon) * 0.684, unitsH = Swiss.MaxLat - Swiss.MinLat;
+            mapK = (float)Math.Min(regionW / unitsW, regionH / unitsH) * 0.97f;
+            mapX0 = gx0 + (regionW - (float)unitsW * mapK) / 2f;
+            mapY0 = 108 + (regionH - (float)unitsH * mapK) / 2f;
+
+            mapOutline = new PointF[Swiss.Outline.Length];
+            for (int i = 0; i < mapOutline.Length; i++) mapOutline[i] = Proj(Swiss.Outline[i][0], Swiss.Outline[i][1]);
+            mapLakes.Clear();
+            foreach (double[][] lake in Swiss.Lakes)
+            {
+                PointF[] pts = new PointF[lake.Length];
+                for (int i = 0; i < pts.Length; i++) pts[i] = Proj(lake[i][0], lake[i][1]);
+                mapLakes.Add(pts);
+            }
+
+            // The three systems sit together off the map, in the empty corner over France: they live in the cloud, not in a city.
+            float cx0 = gx0 + regionW * 0.08f, cy0 = 108 + regionH * 0.05f;
+            subjects.Add(NewHub(2, "AMPECO CPMS", Theme.Ampeco, cx0 + 40, cy0 + 40));
+            subjects.Add(NewHub(2, "CHARGEBEE BILLING", Theme.Chargebee, cx0 + 230, cy0 + 10));
+            subjects.Add(NewHub(2, "ODOO ERP", Theme.Odoo, cx0 + 170, cy0 + 130));
             AddEdge(0, 1); AddEdge(0, 2); AddEdge(1, 2);
-            int sites = main ? rnd.Next(3, 5) : rnd.Next(5, 8);
-            int cps = main ? rnd.Next(10, 18) : rnd.Next(22, 38);
-            double off = rnd.NextDouble() * 6.28;
+            foreach (Subject h in subjects) { h.BX = h.X; h.BY = h.Y; h.Ph = (float)(rnd.NextDouble() * 6.28); }
+
+            int sites = main ? 8 : 16;
             for (int i = 0; i < sites; i++)
             {
-                double ang = off + i * Math.PI * 2 / sites;
-                subjects.Add(NewHub(1, theme.Cities[i % theme.Cities.Length], Theme.Pale, cx + (float)Math.Cos(ang) * rx * 0.34f, cy + (float)Math.Sin(ang) * Height * 0.3f));
+                object[] c = Swiss.Cities[i];
+                PointF pt = Proj((double)c[1], (double)c[2]);
+                Subject site = NewHub(1, (string)c[0], Theme.Pale, pt.X, pt.Y);
+                site.BX = pt.X; site.BY = pt.Y; site.Ph = (float)(rnd.NextDouble() * 6.28);
+                subjects.Add(site);
                 AddEdge(subjects.Count - 1, 0);
             }
-            for (int i = 0; i < cps; i++)
+            roads.Clear();
+            foreach (string[] road in Swiss.Roads)
             {
-                int siteIdx = 3 + rnd.Next(sites);
-                Subject cp = NewLeaf(subjects[siteIdx].X + ((float)rnd.NextDouble() - 0.5f) * 220f, subjects[siteIdx].Y + ((float)rnd.NextDouble() - 0.5f) * 220f);
-                cp.Site = siteIdx;
-                subjects.Add(cp);
-                AddEdge(subjects.Count - 1, siteIdx);
+                int a = -1, b = -1;
+                for (int i = 3; i < subjects.Count; i++) { if (subjects[i].Name == road[0]) a = i; if (subjects[i].Name == road[1]) b = i; }
+                if (a >= 0 && b >= 0) roads.Add(new int[] { a, b });
             }
+            for (int i = 0; i < sites; i++)
+            {
+                int count = (int)Swiss.Cities[i][3];
+                if (main) count = (count + 1) / 2;
+                for (int k = 0; k < count; k++)
+                {
+                    Subject cp = NewLeaf(0, 0);
+                    cp.Site = 3 + i;
+                    NewOrbit(cp);
+                    cp.X = subjects[cp.Site].BX + (float)Math.Cos(cp.Ph) * cp.Ra;
+                    cp.Y = subjects[cp.Site].BY + (float)Math.Sin(cp.Ph) * cp.Rb;
+                    subjects.Add(cp);
+                    AddEdge(subjects.Count - 1, cp.Site);
+                }
+            }
+        }
+
+        // On the map nothing is pulled around: cities stay where they are and charge points circle their city.
+        void StepMap()
+        {
+            double t = (DateTime.UtcNow - started).TotalSeconds;
+            foreach (Subject s in subjects)
+            {
+                if (s.Kind == 0)
+                {
+                    Subject site = subjects[s.Site];
+                    s.Ph += s.Sp;
+                    s.X = site.BX + (float)Math.Cos(s.Ph) * s.Ra;
+                    s.Y = site.BY + (float)Math.Sin(s.Ph) * s.Rb;
+                }
+                else
+                {
+                    s.X = s.BX + (float)Math.Sin(t * 0.4 + s.Ph) * 3f;
+                    s.Y = s.BY + (float)Math.Cos(t * 0.35 + s.Ph) * 3f;
+                }
+                if (s.Flash > 0) s.Flash--;
+                if (s.Kind == 0 && --s.Timer <= 0)
+                {
+                    int old = s.Cat;
+                    s.Cat = theme.PickClass(rnd);
+                    s.Timer = rnd.Next(300, 900);
+                    if (s.Cat != old) { s.Flash = 26; lines.AddRange(theme.EventLines(rnd, s.Cat, s.Name)); }
+                }
+            }
+            DateTime now = DateTime.UtcNow;
+            if (now >= nextMutate) { Mutate(); nextMutate = now.AddMilliseconds(rnd.Next(1800, 5500)); }
+            StepTraces(now);
+        }
+
+        void DrawMap(Graphics g, float dim)
+        {
+            using (SolidBrush land = new SolidBrush(Color.FromArgb((int)(34 * dim + 12), 20, 60, 70)))
+                g.FillPolygon(land, mapOutline);
+            using (SolidBrush water = new SolidBrush(Color.FromArgb(70, 4, 10, 20)))
+            using (Pen shore = new Pen(Color.FromArgb(90, theme.Accent), 1f))
+                foreach (PointF[] lake in mapLakes) { g.FillPolygon(water, lake); g.DrawPolygon(shore, lake); }
+            using (Pen border = new Pen(Color.FromArgb((int)(150 * dim + 40), theme.Accent), 2f))
+                g.DrawPolygon(border, mapOutline);
+            using (Pen road = new Pen(Color.FromArgb((int)(70 * dim + 20), Theme.Pale), 1.5f))
+                foreach (int[] r in roads) g.DrawLine(road, subjects[r[0]].X, subjects[r[0]].Y, subjects[r[1]].X, subjects[r[1]].Y);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(110, theme.Accent)))
+                g.DrawString("SWITZERLAND", look.Tiny, b, mapX0 + 4, mapY0 + (float)(Swiss.MaxLat - Swiss.MinLat) * mapK - 18);
         }
 
         void StepNetwork()
         {
             int n = subjects.Count;
             if (n == 0) return;
+            if (theme.Ev) { StepMap(); return; }
             float area = Math.Max(1f, (gx1 - gx0) * (Height - 190));
             float L = 0.42f * (float)Math.Sqrt(area / Math.Max(1, n)) * 1.25f;
             float cx = (gx0 + gx1) / 2f, cy = Height / 2f;
@@ -499,6 +606,7 @@ namespace Lock
                 s.X = subjects[parent].X + ((float)rnd.NextDouble() - 0.5f) * 160f;
                 s.Y = subjects[parent].Y + ((float)rnd.NextDouble() - 0.5f) * 160f;
                 s.Flash = 30;
+                if (theme.Ev) NewOrbit(s);
                 lines.Add(theme.Ev ? "[OCPP] <- BootNotification " + s.Name : "[SYS] NUMBER RECEIVED " + s.Id + "  (REPLACES " + old + ")");
             }
             else
@@ -584,8 +692,8 @@ namespace Lock
             int cur = start;
             while (cur != 0 && path.Count < 6)
             {
-                int next = -1;
-                foreach (int v in subjects[cur].Links) if (subjects[v].Kind == 1 || v == 0) { next = v; break; }
+                int next = subjects[cur].Links.Contains(0) ? 0 : -1;
+                if (next < 0) foreach (int v in subjects[cur].Links) if (subjects[v].Kind == 1) { next = v; break; }
                 if (next < 0) break;
                 path.Add(next); cur = next;
             }
@@ -629,13 +737,14 @@ namespace Lock
             g.TranslateTransform(cx + (float)Math.Sin(t * 0.13 + ph2) * Width * 0.02f, cy + (float)Math.Cos(t * 0.11 + ph3) * Height * 0.018f);
             g.ScaleTransform(zoom, zoom);
             g.TranslateTransform(-cx, -cy);
+            if (theme.Ev) DrawMap(g, dim);
 
             foreach (int[] e in edges)
             {
                 Subject a = subjects[e[0]], b = subjects[e[1]];
                 Color c; int alpha;
                 if (a.Kind == 2 && b.Kind == 2) { c = Theme.Pale; alpha = 150; }
-                else if (theme.Ev && (a.Kind == 2 || b.Kind == 2)) { c = theme.Accent; alpha = 110; }
+                else if (theme.Ev && (a.Kind == 2 || b.Kind == 2)) { c = theme.Accent; alpha = 55; }
                 else
                 {
                     int top = Math.Max(a.Kind == 0 ? a.Cat : 0, b.Kind == 0 ? b.Cat : 0);
@@ -687,7 +796,7 @@ namespace Lock
                     else g.FillEllipse(b, s.X - r, s.Y - r, r * 2f, r * 2f);
                     string label = null;
                     if (hub) label = s.Name;
-                    else if (scene == GRAPH || s.Cat == 2 || s.Cat == 3) label = s.Name + (s.Cat > 0 ? "  " + theme.StateNames[s.Cat] : "");
+                    else if (theme.Ev ? (s.Cat == 2 || (scene == GRAPH && s.Cat == 1)) : (scene == GRAPH || s.Cat == 2 || s.Cat == 3)) label = s.Name + (s.Cat > 0 ? "  " + theme.StateNames[s.Cat] : "");
                     if (label != null)
                     {
                         SizeF ls = g.MeasureString(label, look.Tiny);
