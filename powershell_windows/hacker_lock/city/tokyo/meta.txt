@@ -1,7 +1,0 @@
-name=Tokyo
-lat0=35.659500
-lon0=139.700500
-halfw=1600
-halfh=1000
-source=OpenStreetMap contributors (ODbL)
-fetched=2026-12-20

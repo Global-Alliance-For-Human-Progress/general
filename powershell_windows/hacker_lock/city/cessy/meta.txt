@@ -1,7 +1,0 @@
-name=Cessy
-lat0=46.325990
-lon0=6.063422
-halfw=2673
-halfh=1671
-source=OpenStreetMap contributors (ODbL)
-fetched=2026-12-20

@@ -1,7 +1,0 @@
-name=Hong Kong
-lat0=22.281900
-lon0=114.158000
-halfw=1500
-halfh=938
-source=OpenStreetMap contributors (ODbL)
-fetched=2026-12-20

@@ -1,7 +1,0 @@
-name=Mexico City
-lat0=19.432600
-lon0=-99.133200
-halfw=1700
-halfh=1063
-source=OpenStreetMap contributors (ODbL)
-fetched=2026-12-20
