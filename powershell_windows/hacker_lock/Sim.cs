@@ -110,11 +110,14 @@ namespace HackerLock
             int nPeds = (int)Math.Max(500, Math.Min(1900, HouseB.Length / 6));
             Cars = new Mover[nCars]; Peds = new Mover[nPeds];
             for (int i = 0; i < nCars; i++) Cars[i] = NewMover(1);
+            // the Machine's assets: cars on patrol all over the city
+            int nAssets = Math.Max(12, nCars / 28);
+            for (int i = 0; i < nAssets; i++) Cars[(int)((long)i * nCars / nAssets)].Cat = 3;
             for (int i = 0; i < nPeds; i++) Peds[i] = NewMover(2);
 
             DateTime now = DateTime.UtcNow;
             last = now;
-            nextMark = now.AddSeconds(1.5); nextIncident = now.AddSeconds(5); nextLine = now; nextRing = now; nextStream = now; nextSecond = now.AddSeconds(1);
+            nextMark = now.AddSeconds(1.5); nextIncident = now.AddSeconds(25); nextLine = now; nextRing = now; nextStream = now; nextSecond = now.AddSeconds(1);
             Analyzed = 4800000 + rnd.Next(0, 90000);
             Resolved = rnd.Next(30, 90); NumbersToday = rnd.Next(8, 40);
             for (int i = 0; i < 12; i++) Feed.Add(Ambient());
@@ -381,7 +384,7 @@ namespace HackerLock
             {
                 bool all = true;
                 foreach (Mover a in inc.Agents) if (!a.Arrived) all = false;
-                if (all || el > 150)
+                if (all || el > 300)
                 {
                     inc.Stage = 3; inc.StageStart = now;
                     foreach (Mover a in inc.Agents) { a.Arrived = true; a.Frozen = true; AddFeed("[AST] ASSET " + a.Id + " ON SITE. NEUTRALIZING " + inc.Label); }
@@ -399,7 +402,7 @@ namespace HackerLock
                     if (inc.SubjKind != 0) { Mover m = inc.SubjKind == 1 ? Cars[inc.SubjIdx] : Peds[inc.SubjIdx]; m.Frozen = false; m.Arrived = false; m.Path = null; }
                     if (cat == 3) AddFeed("[AST] THREAT " + inc.Label + " NEUTRALIZED. SUBJECT RECRUITED AS ASSET");
                     else { AddFeed("[AST] THREAT " + inc.Label + " NEUTRALIZED. ASSETS WITHDRAWING"); AddFeed("[SYS] SUBJECT " + inc.Label + " DOWNGRADED. IRRELEVANT"); }
-                    foreach (Mover a in inc.Agents) { a.Cat = 0; a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
+                    foreach (Mover a in inc.Agents) { a.Cat = 3; a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
                     Resolved++;
                     History.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + inc.Kind + "  " + inc.Place + "  " + (cat == 3 ? "RECRUITED" : "NEUTRALIZED"));
                     while (History.Count > 14) History.RemoveAt(History.Count - 1);
@@ -408,7 +411,7 @@ namespace HackerLock
             else if (inc.Stage == 4 && el >= StageSecs[4])
             {
                 Cur = null;
-                nextIncident = now.AddSeconds(rnd.Next(6, 11));   // a quiet spell on the overview
+                nextIncident = now.AddSeconds(rnd.Next(45, 100));   // a long quiet spell on the overview
             }
         }
 
@@ -445,7 +448,7 @@ namespace HackerLock
                 SetCat(kind, idx, 2);
                 if (kind != 0) { Mover m = kind == 1 ? Cars[idx] : Peds[idx]; m.Frozen = true; m.Flash = 40; }
                 Cur = inc;
-                EnsureAssetsNear(inc);
+                ChooseAssets(inc);
                 AddFeed("[THR] " + inc.Label + " ASSESSED THREAT. PRIORITY HIGH");
                 AddFeed("[THR] " + inc.Kind + " " + inc.Place + ". CONFIDENCE " + inc.Conf.ToString("0.0", CultureInfo.InvariantCulture) + "%");
                 return true;
@@ -453,28 +456,25 @@ namespace HackerLock
             return false;
         }
 
-        // the cars of the area that the Machine uses as its assets: the nearest ones are brought in
-        void EnsureAssetsNear(Incident inc)
+        // The Machine's assets are cars all over the city, on patrol. The nearest free ones are sent; they can be
+        // anywhere, so a far one has to cross the map to get there.
+        void ChooseAssets(Incident inc)
         {
             List<Mover> cand = new List<Mover>();
-            foreach (Mover m in Cars)
-            {
-                if (m.Frozen || m.Cat != 0) continue;
-                float dx = m.X - inc.X, dy = m.Y - inc.Y;
-                float d2 = dx * dx + dy * dy;
-                if (d2 < 1700f * 1700f && d2 > 350f * 350f) cand.Add(m);   // the assets are some way off and need time to get there
-            }
+            foreach (Mover m in Cars) if (m.Cat == 3 && !m.Frozen && m.Path == null) cand.Add(m);
             float tx = inc.X, ty = inc.Y;
             cand.Sort(delegate (Mover a, Mover b)
             {
                 return ((a.X - tx) * (a.X - tx) + (a.Y - ty) * (a.Y - ty)).CompareTo((b.X - tx) * (b.X - tx) + (b.Y - ty) * (b.Y - ty));
             });
-            int want = 2 + (rnd.Next(100) < 55 ? 1 : 0);
+            int roll = rnd.Next(100);
+            int want = roll < 55 ? 1 : roll < 90 ? 2 : 3;
             for (int i = 0; i < cand.Count && inc.Agents.Count < want; i++)
             {
-                cand[i].Cat = 3; cand[i].Flash = 30;
+                cand[i].Flash = 30;
                 inc.Agents.Add(cand[i]);
-                AddFeed("[AST] ASSET " + cand[i].Id + " STANDING BY");
+                float dx = cand[i].X - tx, dy = cand[i].Y - ty;
+                AddFeed("[AST] ASSET " + cand[i].Id + " IS " + ((float)Math.Sqrt(dx * dx + dy * dy) / 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " KM FROM " + inc.Label);
             }
         }
 
@@ -504,9 +504,10 @@ namespace HackerLock
             foreach (Mover a in inc.Agents.ToArray())
             {
                 List<int> path = G.Path(a.B, target, 1);
-                if (path == null) { inc.Agents.Remove(a); a.Cat = 0; continue; }
+                if (path == null) { inc.Agents.Remove(a); continue; }
                 a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false; a.Wait = 0f;
                 a.Spd = 16f + (float)rnd.NextDouble() * 4f;   // an emergency run: about 60 to 70 km/h through town
+                a.Spd = Math.Max(a.Spd, (Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / (90f * TS));   // from the far side of the map it is faster, but still takes a while
                 AddFeed("[AST] ASSET " + a.Id + " DISPATCHED TO " + inc.Label + " " + inc.Place + ". ETA " + Eta(a));
             }
             if (inc.Agents.Count == 0) AddFeed("[AST] NO ASSET IN RANGE. THREAT " + inc.Label + " ESCALATED");
