@@ -196,6 +196,7 @@ namespace ChargeLock
             camLast = now; camReady = true;
             Direct();
             StepBake();
+            StepAlerts();
             // each channel is a critically damped spring toward where the director wants it, so every move eases in and out
             // (the zoom is limited to about a doubling a second, so a dive from the whole city to one station takes a few seconds)
             float kz = 4.0f, kp = 6f;
@@ -660,6 +661,7 @@ namespace ChargeLock
             Gfx.Part(g, delegate { DrawRoutes(g, kk); });
             Gfx.Part(g, delegate { DrawCars(g, kk); });
             Gfx.Part(g, delegate { DrawSites(g, kk); });
+            Gfx.Part(g, delegate { DrawAlerts(g); });
             Gfx.Part(g, delegate { DrawPulses(g); });
             Gfx.Part(g, delegate { DrawHubDetail(g, kk); });
             Gfx.Part(g, delegate { DrawFocus(g, kk); });

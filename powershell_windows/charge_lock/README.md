@@ -68,6 +68,8 @@ and dives in again, never cuts):
 | Following a driver | One driver from the road to the connector and away: a route that fits on the screen, the camera sliding to the station as he gets there, then the close-up while he plugs in and charges, then he drives off. The dashboards follow the same driver |
 | The road to a station | A sweep along the street the drivers take to one station, with the drivers heading there |
 
+What is happening is called out on the map: a connector that has just failed, a queue forming, load management holding a station back, a station at its peak or with every connector in use. Each one rings the station, points a line at it and says what and where for a few seconds, and on the overview the three busiest stations carry a rank (#1 to #3).
+
 The card on the right says what the view is about, the box bottom right shows the day clock, the drivers arriving
 hour by hour, the connector states and the totals, the box bottom left is the live event feed (drivers plugging in,
 sessions done, queues, drivers giving up, faults), and the "session locked" message stays in the top left corner.
@@ -115,6 +117,7 @@ when you run them. The saver itself never connects to anything. Map data (c) Ope
 | `Stats.cs` | The numbers for the graphs: counters, the last 24 hours hour by hour, finished sessions, waiting times, the followed driver |
 | `Series.cs` | The one-sample-a-second windows the graphs read |
 | `MapScene.cs` | Display 1: the map pictures, the camera, the director, the stations and the drivers |
+| `MapAlerts.cs` | The callouts on the map (faults, queues, load management, peak load) and the rank of the busiest stations |
 | `MapHub.cs` | Display 1: the station close-up, the cards, the network box |
 | `MapPaint.cs`, `Art.cs` | The ground: the dim map from far away and the aerial look close up (asphalt, markings, parked cars, roofs, trees); the car and tree pictures |
 | `Lots.cs` | Where the bays are: real car parks and street kerbs, bay layout, the way in from the street |
