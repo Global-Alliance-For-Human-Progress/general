@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude Usage Tracker - Ideal Usage and 30-Day Default
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.14
+// @version      2026.12.18
 // @description  Adds a color-coded ideal usage limit progress bar to Claude usage meters, and defaults the usage date range to Last 30 days.
 // @author       You
 // @match        https://claude.ai/*
@@ -124,7 +124,8 @@
     function findRow(meter) {
         let row = meter.parentElement;
         for (let depth = 0; depth < 8 && row; depth++) {
-            const resetEl = Array.from(row.querySelectorAll('span, div')).find(el =>
+            // The reset text can be a <button> (info-tip trigger) on newer layouts, so include it.
+            const resetEl = Array.from(row.querySelectorAll('span, div, button')).find(el =>
                 el.children.length === 0 && /^Resets\b/i.test(el.textContent.trim())
             );
             if (resetEl) return { row, resetEl };
@@ -140,6 +141,11 @@
         if (resetContainer?.textContent.includes('·')) {
             return resetContainer.textContent.split('·')[0].trim();
         }
+
+        // The meter points at its label via aria-labelledby (e.g. "Monthly limit").
+        const labelId = meter.getAttribute('aria-labelledby');
+        const labelEl = labelId ? document.getElementById(labelId) : null;
+        if (labelEl && labelEl.textContent.trim()) return labelEl.textContent.trim();
 
         const candidate = Array.from(row.querySelectorAll('span, div')).find(el =>
             el.children.length === 0 && el !== resetEl && !meter.contains(el) &&
@@ -189,8 +195,16 @@
                 container.id = barId;
                 container.style = "margin-bottom: 8px; width: 100%; padding-left: 10px;";
 
-                const targetWrapper = meter.closest('.flex-1');
-                if (targetWrapper) {
+                // Older layouts wrap the meter in a .flex-1. The newer grid layout has none, so use the
+                // row's direct child that holds the meter (the grid cell), keeping the bar above the meter.
+                let targetWrapper = meter.closest('.flex-1');
+                if (!targetWrapper || targetWrapper === row || !row.contains(targetWrapper)) {
+                    targetWrapper = meter;
+                    while (targetWrapper.parentElement && targetWrapper.parentElement !== row) {
+                        targetWrapper = targetWrapper.parentElement;
+                    }
+                }
+                if (targetWrapper && targetWrapper !== meter) {
                     targetWrapper.insertBefore(container, targetWrapper.firstChild);
                 }
             }
