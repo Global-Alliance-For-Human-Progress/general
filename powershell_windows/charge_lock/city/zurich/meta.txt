@@ -1,0 +1,7 @@
+name=Zurich
+lat0=47.374449
+lon0=8.541042
+halfw=4200
+halfh=2625
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-20

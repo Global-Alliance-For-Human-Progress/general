@@ -1,0 +1,545 @@
+// The watch: every house, car and phone in the city is a device the Machine tracks. Cars drive and people
+// walk along the real streets; the Machine marks some as relevant, picks out a threat, sends assets (cars)
+// across the street network to it, and neutralises it. All of it is made up; the map is real.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace HackerLock
+{
+    // A car or a person on its way along the streets.
+    class Mover
+    {
+        public int Kind;          // 1 car, 2 person
+        public int Id;
+        public int Cat;           // 0 irrelevant, 1 relevant, 2 threat, 3 asset
+        public int A, B;          // the street segment it is on, from node A to node B
+        public float T, Len, Spd, Fac;
+        public float X, Y, Dx = 1f, Dy;
+        public bool Frozen, Arrived;
+        public int Flash;
+        public List<int> Path;    // an asset's route: the nodes after the one it is heading for now
+        public int PathI;
+    }
+
+    class Incident
+    {
+        public int Stage;         // 0 locking on, 1 calculating response, 2 assets en route, 3 neutralising, 4 neutralised
+        public DateTime StageStart, Started;
+        public string Kind, Place, Label;
+        public double Conf;
+        public bool Recruit;
+        public float Pct;
+        public int SubjKind, SubjIdx;
+        public float X, Y;
+        public readonly List<Mover> Agents = new List<Mover>();
+    }
+
+    class Ring { public float X, Y; public DateTime Start; public int Tone; }
+
+    class Mark { public int Kind, Idx; public DateTime Until; }
+
+    class Watch
+    {
+        public const float TS = 10f;   // the city runs this much faster than real time, so people visibly walk
+        public static readonly string[] StageText = { "LOCKING ON", "CALCULATING RESPONSE", "ASSETS EN ROUTE", "NEUTRALIZING", "NEUTRALIZED" };
+        public static readonly double[] StageSecs = { 3.0, 2.6, 0, 6.0, 3.5 };
+        static readonly string[] HomeThreats = { "HOSTAGE SITUATION", "ARMS DEAL", "BOMB THREAT", "CYBER INTRUSION", "CONTRACT KILLING PLOT", "TERRORIST CELL ACTIVE" };
+        static readonly string[] CarThreats = { "KIDNAPPING IN PROGRESS", "ARMED ROBBERY PLANNED", "ARMS DEAL", "ASSASSINATION ATTEMPT", "FLEEING VIOLENT CRIME" };
+        static readonly string[] PedThreats = { "VIOLENT CRIME IN PROGRESS", "ASSASSINATION ATTEMPT", "TERRORIST CELL ACTIVE", "CONTRACT KILLING PLOT", "HOSTAGE SITUATION" };
+        static readonly float[] CarSpeed = { 24f, 16f, 13f, 11f, 8f, 5f, 3f };
+
+        public readonly City City;
+        public readonly RoadGraph G;
+        readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
+
+        public Mover[] Cars, Peds;
+        public int[] HouseB;          // the buildings that carry a device
+        public byte[] HCat;           // their status
+        public readonly List<Mark> Marks = new List<Mark>();
+        public readonly List<Ring> Rings = new List<Ring>();
+        public readonly List<string> Feed = new List<string>();
+        public readonly List<string> Stream = new List<string>();
+        public readonly List<string> History = new List<string>();
+        public readonly List<float> PingHist = new List<float>();
+        public Incident Cur;
+        public long Analyzed;
+        public int Resolved, NumbersToday;
+        public double PingsPerSec;
+
+        readonly Dictionary<long, int> houseGrid = new Dictionary<long, int>();
+        static long Cell(float x, float y) { return ((long)Math.Floor(x / 150f) << 32) ^ (uint)(int)Math.Floor(y / 150f); }
+
+        // how many homes there are round a place (within about 225 m)
+        public int Density(float x, float y)
+        {
+            int n = 0;
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    int c;
+                    if (houseGrid.TryGetValue(Cell(x + dx * 150f, y + dy * 150f), out c)) n += c;
+                }
+            return n;
+        }
+
+        DateTime last, nextMark, nextIncident, nextLine, nextRing, nextStream, nextSecond;
+        bool tickedOnce;
+
+        public Watch(City city)
+        {
+            City = city;
+            G = new RoadGraph(city);
+            List<int> hb = new List<int>();
+            for (int i = 0; i < city.Buildings.Count; i++) if (city.Buildings[i].Kind <= 2) hb.Add(i);
+            HouseB = hb.ToArray();
+            HCat = new byte[HouseB.Length];
+            foreach (int bi in HouseB)
+            {
+                long key = Cell(city.Buildings[bi].Cx, city.Buildings[bi].Cy);
+                int n; houseGrid.TryGetValue(key, out n); houseGrid[key] = n + 1;
+            }
+
+            float carKm = 0f;
+            foreach (Poly r in city.Roads)
+                if (r.Kind <= 5)
+                    for (int i = 1; i < r.X.Length; i++) carKm += (float)Math.Sqrt((r.X[i] - r.X[i - 1]) * (r.X[i] - r.X[i - 1]) + (r.Y[i] - r.Y[i - 1]) * (r.Y[i] - r.Y[i - 1]));
+            carKm /= 1000f;
+            int nCars = (int)Math.Max(200, Math.Min(1200, HouseB.Length / 22));
+            int nPeds = (int)Math.Max(300, Math.Min(1900, HouseB.Length / 14));
+            Cars = new Mover[nCars]; Peds = new Mover[nPeds];
+            for (int i = 0; i < nCars; i++) Cars[i] = NewMover(1);
+            for (int i = 0; i < nPeds; i++) Peds[i] = NewMover(2);
+
+            DateTime now = DateTime.UtcNow;
+            last = now;
+            nextMark = now.AddSeconds(1.5); nextIncident = now.AddSeconds(5); nextLine = now; nextRing = now; nextStream = now; nextSecond = now.AddSeconds(1);
+            Analyzed = 4800000 + rnd.Next(0, 90000);
+            Resolved = rnd.Next(30, 90); NumbersToday = rnd.Next(8, 40);
+            for (int i = 0; i < 12; i++) Feed.Add(Ambient());
+            for (int i = 0; i < 60; i++) PingHist.Add((float)(DevicesTracked * 0.61 + rnd.NextDouble() * 400));
+        }
+
+        public int DevicesTracked { get { return HouseB.Length + Cars.Length + Peds.Length; } }
+
+        // ------------------------------------------------------------------ movers
+
+        Mover NewMover(int kind)
+        {
+            Mover m = new Mover();
+            m.Kind = kind;
+            m.Id = rnd.Next(1000, 9999);
+            m.Fac = 0.8f + (float)rnd.NextDouble() * 0.4f;
+            List<int> nodes = kind == 1 ? G.CarNodes : G.WalkNodes;
+            int start = nodes[rnd.Next(nodes.Count)];
+            if (rnd.Next(100) < 85)
+            {
+                // most of the people are where the houses are
+                Poly bl = City.Buildings[HouseB[rnd.Next(HouseB.Length)]];
+                int near = G.Nearest(bl.Cx, bl.Cy, kind == 1 ? (byte)1 : (byte)2);
+                if (near >= 0) start = near;
+            }
+            int b = Pick(start, -1, kind == 1 ? (byte)1 : (byte)2);
+            m.A = start; m.B = b < 0 ? start : b;
+            SetSegment(m, start, m.B, true);
+            m.T = (float)rnd.NextDouble() * m.Len;
+            Place(m);
+            return m;
+        }
+
+        // the next node to head for from a node, not going straight back unless there is no other way
+        int Pick(int at, int from, byte mode)
+        {
+            List<Edge> adj = G.Adj[at];
+            int count = 0;
+            for (int i = 0; i < adj.Count; i++) if ((adj[i].Mode & mode) != 0 && adj[i].To != from) count++;
+            if (count == 0)
+            {
+                for (int i = 0; i < adj.Count; i++) if ((adj[i].Mode & mode) != 0) return adj[i].To;
+                return -1;
+            }
+            int pick = rnd.Next(count);
+            for (int i = 0; i < adj.Count; i++)
+                if ((adj[i].Mode & mode) != 0 && adj[i].To != from) { if (pick-- == 0) return adj[i].To; }
+            return -1;
+        }
+
+        void SetSegment(Mover m, int a, int b, bool setSpeed)
+        {
+            m.A = a; m.B = b;
+            float dx = G.NX[b] - G.NX[a], dy = G.NY[b] - G.NY[a];
+            m.Len = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (m.Len > 0.01f) { m.Dx = dx / m.Len; m.Dy = dy / m.Len; }
+            if (!setSpeed) return;
+            byte cls = 4;
+            foreach (Edge e in G.Adj[a]) if (e.To == b) { cls = e.Cls; break; }
+            m.Spd = m.Kind == 1 ? CarSpeed[cls] * m.Fac : 1.4f * m.Fac;
+        }
+
+        void Place(Mover m)
+        {
+            float f = m.Len > 0.01f ? m.T / m.Len : 0f;
+            m.X = G.NX[m.A] + (G.NX[m.B] - G.NX[m.A]) * f;
+            m.Y = G.NY[m.A] + (G.NY[m.B] - G.NY[m.A]) * f;
+        }
+
+        void Move(Mover m, float dt)
+        {
+            if (m.Flash > 0) m.Flash--;
+            if (m.Frozen) return;
+            float d = m.Spd * dt * TS;
+            for (int guard = 0; d > 0f && guard < 8; guard++)
+            {
+                float rem = m.Len - m.T;
+                if (d < rem) { m.T += d; break; }
+                d -= rem; m.T = m.Len;
+                int at = m.B, from = m.A;
+                if (m.Path != null)
+                {
+                    if (m.PathI + 1 < m.Path.Count) { m.PathI++; SetSegment(m, at, m.Path[m.PathI], false); m.T = 0f; }
+                    else { m.Arrived = true; m.Frozen = true; break; }
+                }
+                else
+                {
+                    int next = Pick(at, from, m.Kind == 1 ? (byte)1 : (byte)2);
+                    if (next < 0) { m.Frozen = true; break; }
+                    SetSegment(m, at, next, true);
+                    m.T = 0f;
+                }
+            }
+            Place(m);
+        }
+
+        // ------------------------------------------------------------------ subjects (house 0, car 1, person 2)
+
+        public void PosOf(int kind, int idx, out float x, out float y)
+        {
+            if (kind == 0) { Poly b = City.Buildings[HouseB[idx]]; x = b.Cx; y = b.Cy; }
+            else { Mover m = kind == 1 ? Cars[idx] : Peds[idx]; x = m.X; y = m.Y; }
+        }
+
+        public int CatOf(int kind, int idx) { return kind == 0 ? HCat[idx] : (kind == 1 ? Cars[idx] : Peds[idx]).Cat; }
+
+        public void SetCat(int kind, int idx, int cat)
+        {
+            if (kind == 0) HCat[idx] = (byte)cat;
+            else { Mover m = kind == 1 ? Cars[idx] : Peds[idx]; m.Cat = cat; m.Flash = 30; }
+        }
+
+        public int IdOf(int kind, int idx)
+        {
+            if (kind == 0) return 1000 + (int)(((long)idx * 7919L + 13L) % 9000L);
+            return (kind == 1 ? Cars[idx] : Peds[idx]).Id;
+        }
+
+        public string LabelOf(int kind, int idx) { return (kind == 0 ? "HOME " : kind == 1 ? "VEHICLE " : "PHONE ") + IdOf(kind, idx); }
+
+        // ------------------------------------------------------------------ one step
+
+        public void Tick()
+        {
+            DateTime now = DateTime.UtcNow;
+            float dt = (float)Math.Min(0.1, (now - last).TotalSeconds);
+            if (tickedOnce && dt < 0.012f) return;
+            tickedOnce = true;
+            last = now;
+
+            foreach (Mover m in Cars) Move(m, dt);
+            foreach (Mover m in Peds) Move(m, dt);
+            Analyzed += rnd.Next(300, 1800);
+
+            for (int i = Rings.Count - 1; i >= 0; i--) if ((now - Rings[i].Start).TotalSeconds > 1.5) Rings.RemoveAt(i);
+            StepMarks(now);
+            StepIncident(now);
+            if (now >= nextRing && Rings.Count < 26) { AddRing(now); nextRing = now.AddMilliseconds(70 + rnd.Next(90)); }
+            if (now >= nextLine) { AddFeed(Ambient()); nextLine = now.AddMilliseconds(rnd.Next(900, 2200)); }
+            if (now >= nextStream) { AddStream(); nextStream = now.AddMilliseconds(rnd.Next(80, 220)); }
+            if (now >= nextSecond)
+            {
+                nextSecond = now.AddSeconds(1);
+                PingsPerSec = DevicesTracked * (0.55 + rnd.NextDouble() * 0.12) + Math.Sin(now.Ticks * 1e-8) * 300;
+                PingHist.Add((float)PingsPerSec);
+                if (PingHist.Count > 120) PingHist.RemoveAt(0);
+            }
+        }
+
+        void AddFeed(string s)
+        {
+            Feed.Add(s);
+            while (Feed.Count > 40) Feed.RemoveAt(0);
+        }
+
+        void AddStream()
+        {
+            int kind = rnd.Next(3);
+            string line;
+            if (kind == 0)
+            {
+                int i = rnd.Next(HouseB.Length);
+                Poly b = City.Buildings[HouseB[i]];
+                line = "[HOME " + IdOf(0, i) + "] " + Coord(b.Cx, b.Cy) + "  " + new[] { "ROUTER ONLINE", "PHONE HOME", "SMART METER", "TV ON", "WIFI 12 DEVICES", "CAMERA ARMED" }[rnd.Next(6)];
+            }
+            else if (kind == 1)
+            {
+                int i = rnd.Next(Cars.Length); Mover m = Cars[i];
+                line = "[VEHICLE " + m.Id + "] " + Coord(m.X, m.Y) + "  " + (int)(m.Spd * 3.6f) + " KM/H  " + Heading(m);
+            }
+            else
+            {
+                int i = rnd.Next(Peds.Length); Mover m = Peds[i];
+                line = "[PHONE " + m.Id + "] " + Coord(m.X, m.Y) + "  " + (int)(m.Spd * 3.6f) + " KM/H  " + Heading(m);
+            }
+            Stream.Add(line);
+            while (Stream.Count > 60) Stream.RemoveAt(0);
+        }
+
+        string Coord(float x, float y)
+        {
+            double lat = City.Lat(y), lon = City.Lon(x);
+            return Math.Abs(lat).ToString("00.0000", CultureInfo.InvariantCulture) + (lat < 0 ? "S " : "N ") + Math.Abs(lon).ToString("000.0000", CultureInfo.InvariantCulture) + (lon < 0 ? "W" : "E");
+        }
+
+        static string Heading(Mover m)
+        {
+            if (m.Frozen) return "STATIONARY";
+            double a = Math.Atan2(m.Dx, m.Dy) * 180.0 / Math.PI;
+            if (a < 0) a += 360.0;
+            return new[] { "NORTH", "NORTH EAST", "EAST", "SOUTH EAST", "SOUTH", "SOUTH WEST", "WEST", "NORTH WEST" }[(int)((a + 22.5) / 45.0) % 8];
+        }
+
+        void AddRing(DateTime now)
+        {
+            Ring r = new Ring();
+            int roll = rnd.Next(10);
+            float x, y;
+            if (roll < 4) PosOf(0, rnd.Next(HouseB.Length), out x, out y);
+            else if (roll < 7) PosOf(1, rnd.Next(Cars.Length), out x, out y);
+            else PosOf(2, rnd.Next(Peds.Length), out x, out y);
+            r.X = x; r.Y = y; r.Start = now; r.Tone = roll < 4 ? 0 : roll < 7 ? 1 : 2;
+            Rings.Add(r);
+        }
+
+        // ------------------------------------------------------------------ relevant numbers
+
+        void StepMarks(DateTime now)
+        {
+            for (int i = Marks.Count - 1; i >= 0; i--)
+            {
+                Mark mk = Marks[i];
+                if (now < mk.Until) continue;
+                if (CatOf(mk.Kind, mk.Idx) == 1) SetCat(mk.Kind, mk.Idx, 0);
+                Marks.RemoveAt(i);
+            }
+            if (now < nextMark || Marks.Count >= 34) return;
+            nextMark = now.AddMilliseconds(rnd.Next(500, 1400));
+            int roll = rnd.Next(10);
+            int kind = roll < 3 ? 0 : roll < 6 ? 1 : 2;
+            int idx = kind == 0 ? rnd.Next(HouseB.Length) : kind == 1 ? rnd.Next(Cars.Length) : rnd.Next(Peds.Length);
+            if (CatOf(kind, idx) != 0 || InIncident(kind, idx)) return;
+            SetCat(kind, idx, 1);
+            Mark mk2 = new Mark(); mk2.Kind = kind; mk2.Idx = idx; mk2.Until = now.AddSeconds(9 + rnd.Next(16));
+            Marks.Add(mk2);
+            if (rnd.Next(4) == 0) AddFeed("[REL] " + LabelOf(kind, idx) + " FLAGGED RELEVANT");
+        }
+
+        bool InIncident(int kind, int idx) { return Cur != null && Cur.SubjKind == kind && Cur.SubjIdx == idx; }
+
+        // ------------------------------------------------------------------ the threat and the response
+
+        void StepIncident(DateTime now)
+        {
+            if (Cur == null)
+            {
+                if (now >= nextIncident && !NewIncident(now)) nextIncident = now.AddSeconds(2);
+                return;
+            }
+            Incident inc = Cur;
+            double el = (now - inc.StageStart).TotalSeconds;
+            if (inc.Stage == 0 && el >= StageSecs[0])
+            {
+                inc.Stage = 1; inc.StageStart = now;
+                AddFeed("[SYS] POSITION OF " + inc.Label + " FIXED " + inc.Place + ". CALCULATING RESPONSE");
+            }
+            else if (inc.Stage == 1 && el >= StageSecs[1])
+            {
+                Dispatch(inc);
+                inc.Stage = 2; inc.StageStart = now;
+            }
+            else if (inc.Stage == 2)
+            {
+                bool all = true;
+                foreach (Mover a in inc.Agents) if (!a.Arrived) all = false;
+                if (all || el > 18)
+                {
+                    inc.Stage = 3; inc.StageStart = now;
+                    foreach (Mover a in inc.Agents) { a.Arrived = true; a.Frozen = true; AddFeed("[AST] ASSET " + a.Id + " ON SITE. NEUTRALIZING " + inc.Label); }
+                }
+            }
+            else if (inc.Stage == 3)
+            {
+                inc.Pct = (float)Math.Min(1.0, el / StageSecs[3]);
+                if (el >= StageSecs[3])
+                {
+                    inc.Stage = 4; inc.StageStart = now; inc.Pct = 1f;
+                    int cat = 0;
+                    if (inc.Recruit && inc.SubjKind != 0) cat = 3;
+                    SetCat(inc.SubjKind, inc.SubjIdx, cat);
+                    if (inc.SubjKind != 0) { Mover m = inc.SubjKind == 1 ? Cars[inc.SubjIdx] : Peds[inc.SubjIdx]; m.Frozen = false; m.Arrived = false; m.Path = null; }
+                    if (cat == 3) AddFeed("[AST] THREAT " + inc.Label + " NEUTRALIZED. SUBJECT RECRUITED AS ASSET");
+                    else { AddFeed("[AST] THREAT " + inc.Label + " NEUTRALIZED. ASSETS WITHDRAWING"); AddFeed("[SYS] SUBJECT " + inc.Label + " DOWNGRADED. IRRELEVANT"); }
+                    foreach (Mover a in inc.Agents) { a.Cat = 0; a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
+                    Resolved++;
+                    History.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + inc.Kind + "  " + inc.Place + "  " + (cat == 3 ? "RECRUITED" : "NEUTRALIZED"));
+                    while (History.Count > 14) History.RemoveAt(History.Count - 1);
+                }
+            }
+            else if (inc.Stage == 4 && el >= StageSecs[4])
+            {
+                Cur = null;
+                nextIncident = now.AddSeconds(rnd.Next(6, 11));   // a quiet spell on the overview
+            }
+        }
+
+        bool NewIncident(DateTime now)
+        {
+            // a relevant number is the likelier threat
+            int kind = -1, idx = -1;
+            for (int tries = 0; tries < 40; tries++)
+            {
+                if (Marks.Count > 0 && rnd.Next(100) < 60) { Mark mk = Marks[rnd.Next(Marks.Count)]; kind = mk.Kind; idx = mk.Idx; }
+                else
+                {
+                    int roll = rnd.Next(10);
+                    kind = roll < 3 ? 0 : roll < 6 ? 1 : 2;
+                    idx = kind == 0 ? rnd.Next(HouseB.Length) : kind == 1 ? rnd.Next(Cars.Length) : rnd.Next(Peds.Length);
+                }
+                float x, y;
+                PosOf(kind, idx, out x, out y);
+                int cat = CatOf(kind, idx);
+                // well inside the view, so the zoomed picture has map all round it
+                if (cat > 1 || Math.Abs(x) > City.HalfW * 0.7f || Math.Abs(y) > City.HalfH * 0.7f || Density(x, y) < 40) continue;
+                Incident inc = new Incident();
+                inc.SubjKind = kind; inc.SubjIdx = idx; inc.X = x; inc.Y = y;
+                inc.Stage = 0; inc.StageStart = now; inc.Started = now;
+                string[] kinds = kind == 0 ? HomeThreats : kind == 1 ? CarThreats : PedThreats;
+                inc.Kind = kinds[rnd.Next(kinds.Length)];
+                inc.Label = LabelOf(kind, idx);
+                int node = G.Nearest(x, y, 2);
+                string street = node >= 0 ? G.StreetAt(node) : "";
+                string town = City.NearestPlace(x, y);
+                inc.Place = (street.Length > 0 ? "ON " + street + ", " : "NEAR ") + town;
+                inc.Conf = 91 + rnd.NextDouble() * 8.9;
+                inc.Recruit = rnd.Next(100) < 25;
+                SetCat(kind, idx, 2);
+                if (kind != 0) { Mover m = kind == 1 ? Cars[idx] : Peds[idx]; m.Frozen = true; m.Flash = 40; }
+                Cur = inc;
+                EnsureAssetsNear(inc);
+                AddFeed("[THR] " + inc.Label + " ASSESSED THREAT. PRIORITY HIGH");
+                AddFeed("[THR] " + inc.Kind + " " + inc.Place + ". CONFIDENCE " + inc.Conf.ToString("0.0", CultureInfo.InvariantCulture) + "%");
+                return true;
+            }
+            return false;
+        }
+
+        // the cars of the area that the Machine uses as its assets: the nearest ones are brought in
+        void EnsureAssetsNear(Incident inc)
+        {
+            List<Mover> cand = new List<Mover>();
+            foreach (Mover m in Cars)
+            {
+                if (m.Frozen || m.Cat != 0) continue;
+                float dx = m.X - inc.X, dy = m.Y - inc.Y;
+                if (dx * dx + dy * dy < 1500f * 1500f) cand.Add(m);
+            }
+            float tx = inc.X, ty = inc.Y;
+            cand.Sort(delegate (Mover a, Mover b)
+            {
+                return ((a.X - tx) * (a.X - tx) + (a.Y - ty) * (a.Y - ty)).CompareTo((b.X - tx) * (b.X - tx) + (b.Y - ty) * (b.Y - ty));
+            });
+            int want = 2 + (rnd.Next(100) < 55 ? 1 : 0);
+            for (int i = 0; i < cand.Count && inc.Agents.Count < want; i++)
+            {
+                cand[i].Cat = 3; cand[i].Flash = 30;
+                inc.Agents.Add(cand[i]);
+                AddFeed("[AST] ASSET " + cand[i].Id + " STANDING BY");
+            }
+        }
+
+        public float RemainingMetres(Mover a)
+        {
+            float rem = Math.Max(0f, a.Len - a.T);
+            if (a.Path != null)
+                for (int i = a.PathI; i + 1 < a.Path.Count; i++)
+                {
+                    float dx = G.NX[a.Path[i + 1]] - G.NX[a.Path[i]], dy = G.NY[a.Path[i + 1]] - G.NY[a.Path[i]];
+                    rem += (float)Math.Sqrt(dx * dx + dy * dy);
+                }
+            return rem;
+        }
+
+        // The show runs in minutes, the screensaver in seconds, so the time left is stretched.
+        public string Eta(Mover a)
+        {
+            float v = a.Spd * TS;
+            double secs = v <= 0f ? 0 : RemainingMetres(a) / v * 18.0;
+            int s = (int)Math.Max(0, secs);
+            return (s / 60).ToString("00") + ":" + (s % 60).ToString("00");
+        }
+
+        void Dispatch(Incident inc)
+        {
+            int target = G.Nearest(inc.X, inc.Y, 1);
+            foreach (Mover a in inc.Agents.ToArray())
+            {
+                List<int> path = G.Path(a.B, target, 1);
+                if (path == null) { inc.Agents.Remove(a); a.Cat = 0; continue; }
+                a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false;
+                double secs = 6 + rnd.NextDouble() * 3;
+                a.Spd = (float)((Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / secs / TS);
+                AddFeed("[AST] ASSET " + a.Id + " DISPATCHED TO " + inc.Label + " " + inc.Place + ". ETA " + Eta(a));
+            }
+            if (inc.Agents.Count == 0) AddFeed("[AST] NO ASSET IN RANGE. THREAT " + inc.Label + " ESCALATED");
+        }
+
+        // ------------------------------------------------------------------ what the Machine says
+
+        static readonly string[] Sources = {
+            "DMV RECORDS", "PHONE RECORDS", "TRANSIT CARDS", "CCTV ARCHIVE", "FINANCIAL RECORDS", "SATELLITE IMAGERY",
+            "EMAIL METADATA", "PARKING CAMERAS", "HOSPITAL ADMISSIONS", "AIRLINE MANIFESTS"
+        };
+
+        string Ssn() { return rnd.Next(100, 999) + "-" + rnd.Next(10, 99) + "-" + rnd.Next(1000, 9999); }
+
+        string Ambient()
+        {
+            switch (rnd.Next(26))
+            {
+                case 0: return "[SYS] SURVEILLANCE NODES ONLINE: " + rnd.Next(41000, 49999);
+                case 1: return "[CAM " + rnd.Next(1, 99).ToString("00") + "] SUBJECT " + rnd.Next(1000, 9999) + " ACQUIRED";
+                case 2: return "[ID ] FACIAL MATCH " + (88 + rnd.NextDouble() * 11).ToString("0.0", CultureInfo.InvariantCulture) + "%  RECORD LINKED";
+                case 3: case 4: return "[NET] CROSS-REFERENCING " + Sources[rnd.Next(Sources.Length)];
+                case 5: return "[NET] " + Sources[rnd.Next(Sources.Length)] + ": " + rnd.Next(2, 90) + " MATCHES";
+                case 6: NumbersToday++; return "[SYS] NUMBER RECEIVED " + Ssn();
+                case 7: return "[SYS] ANOMALY SCORE " + (rnd.Next(1, 90) / 100.0).ToString("0.00", CultureInfo.InvariantCulture) + " ON " + Sources[rnd.Next(Sources.Length)];
+                case 8: return "[SYS] " + rnd.Next(2, 40) + " NUMBERS UNDER OBSERVATION IN SECTOR " + rnd.Next(1, 40).ToString("00");
+                case 9: return "[SYS] NEURAL LINKS RECALCULATED, " + rnd.Next(100, 9000) + " SYNAPSES";
+                case 10: return "[SYS] THREAT MODEL UPDATED, " + rnd.Next(2, 60) + " NEW INDICATORS";
+                case 11: return "[SYS] BEHAVIOUR MODEL UPDATED, " + rnd.Next(2, 400) + " NEW PATTERNS";
+                case 12: return "[SYS] PREDICTING " + rnd.Next(2, 9) + " VIOLENT EVENTS IN THE NEXT HOUR";
+                case 13: return "[SYS] CORRELATING " + rnd.Next(120, 9000) + " PATTERNS ACROSS " + rnd.Next(3, 9) + " SOURCES";
+                case 14: return "[SYS] RELEVANT NUMBER " + rnd.Next(1000, 9999) + " QUEUED FOR ASSET REVIEW";
+                case 15: return "[AST] ASSET " + rnd.Next(1000, 9999) + " STANDING BY";
+                case 16: return "[SYS] ANALYZING " + rnd.Next(300, 900) + " SUBJECTS IN VIEW";
+                case 17: return "[NET] CELL TOWER " + rnd.Next(1, 60).ToString("00") + " HANDOVER, " + rnd.Next(80, 900) + " DEVICES";
+                case 18: return "[NET] " + rnd.Next(40, 400) + " NEW DEVICES JOINED THE REGISTRY";
+                case 19: return "[CAM " + rnd.Next(1, 99).ToString("00") + "] PLATE READ " + new[] { "01", "74", "73", "38", "69" }[rnd.Next(5)] + "-" + rnd.Next(100, 999) + "-" + (char)('A' + rnd.Next(26)) + (char)('A' + rnd.Next(26));
+                case 20: return "[SYS] LINK " + rnd.Next(1000, 9999) + " TO " + rnd.Next(1000, 9999) + " ESTABLISHED";
+                case 21: return "[ID ] VOICE MATCH " + (86 + rnd.NextDouble() * 13).ToString("0.0", CultureInfo.InvariantCulture) + "%  SPEAKER LINKED";
+                case 22: return "root@node-" + rnd.Next(1, 99).ToString("00") + ":~# " + new[] { "tcpdump -i eth0 -w cap.pcap", "nmap -sS -p- 10.0.0.0/24", "ssh -D 9050 relay-03", "traceroute -T 203.0.113.9" }[rnd.Next(4)];
+                case 23: return "[ OK ] " + new[] { "tunnel established via relay", "session token captured", "packet filter bypassed", "proxy chain ready (5 hops)", "logs wiped" }[rnd.Next(5)];
+                case 24: return "[WARN] " + new[] { "IDS signature match, rerouting", "latency spike on hop 3", "rate limit hit, rotating address" }[rnd.Next(3)];
+                default: return "[SYS] SUBJECT " + rnd.Next(1000, 9999) + " DOWNGRADED. IRRELEVANT";
+            }
+        }
+    }
+}

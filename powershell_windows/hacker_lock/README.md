@@ -1,75 +1,64 @@
 # Hacker Lock
 
-A live "hacking" screensaver for Windows in the style of Person of Interest. Matrix rain, a hacking
-terminal and, in the middle of it, the Machine watching a real map: Switzerland, or wherever you are
-in the world.
+A live screensaver in the style of Person of Interest. You are the analyst: the Machine tracks every
+single electronic device in a real city (Cessy, next to Geneva, by default), picks out the threats, and
+you watch the response live.
 
-- **A detailed real map.** Real country borders and coastlines, state and province borders, lakes, rivers,
-  motorways and main roads, railways, built-up areas, towns, airports (with their codes) and ports
-  (Natural Earth, public domain, about 7 MB in `world\`), with a latitude and longitude grid and a scale bar. A country that is not
-  huge (Switzerland, Japan, the UK and so on) fills the screen; for a big one (the USA, Russia,
-  Australia) the screen is centred on where you are. Your own country is a shade brighter than its
-  neighbours.
-- **The numbers.** The people under watch are numbers in and around the real cities, more where there
-  are more people, linked by a road-like network between the cities. Numbers are marked like in the
-  show: white irrelevant, yellow relevant (in brackets), blue asset, red threat. Signals fire along
-  the network all the time and new numbers keep arriving.
-- **It finds a threat and sends agents.** The Machine picks out a number as a threat (violent crime,
-  hostage situation, terrorist cell and so on) near a named city, locks on, weighs up the nearest
-  assets with their distances in km, and dispatches them across the network with an ETA. When they are
-  on site a reticle closes in, the threat is neutralised (or recruited as an asset) and the assets
-  withdraw. A card by each threat shows its type, place, confidence, stage and progress, the side list
-  shows each number's status, and the feed narrates every step ("ASSET 9608 DISPATCHED TO 6792 NEAR
-  ANNECY. ETA 04:24").
-- **A still overview, then a satellite zoom.** The map sits still while the Machine watches: a few
-  signals run along the network and numbers come and go. When a threat comes up, the camera zooms in on
-  it like a satellite, so you only see that part of the map (repainted sharp at the closer scale, with
-  viewfinder corners and a readout of the latitude, longitude and ground metres per pixel). Assets from
-  the area are dispatched to it live and you watch them arrive, the net closes, the threat is
-  neutralised, and the camera pulls back out to the overview. Then it is quiet again for a few seconds
-  until the next one.
-- **Calm on purpose.** No rain behind the map, no random glitches or alerts, the feed scrolls slowly,
-  and the "session locked" message stays in the top left corner with the feed in the bottom left.
-- **Status corner.** The place, subjects analyzed, threats active, assets deployed, numbers received
-  and threats resolved.
-- **The rest.** The feed carries the Machine's analysis lines with quotes from the show's opening
-  narration, next to the radar, scope, hex wall and terminal scenes.
+- **A real city.** The map is OpenStreetMap: every building, street, railway, river and lake, green
+  areas, place names and the CCTV cameras (24,000 buildings for Cessy, Gex and Divonne). A small town is
+  zoomed out until a couple of towns are in the picture; a big city fills the screen with the city itself.
+- **Every device.** Every house is a device (a dot on the building), every moving car (yellow) and every
+  phone on a walking person (green) is tracked and moves along the real streets. Devices ping, some are
+  flagged relevant (yellow brackets and their number), the Machine analyses them continuously.
+- **A still overview, then a satellite zoom.** The map sits still while the Machine watches. When a threat
+  comes up (a hostage situation in a house, a kidnapping in a car, an assassination attempt on a phone) the
+  camera zooms in on it like a satellite, so you only see that part of the map: the buildings, the real
+  street name ("ON CHEMIN DE LA NOYELLE, GEX"), the devices around it. Assets (cars of the area) are
+  dispatched to it over the street network and you watch them arrive, the net closes, the threat is
+  neutralised (or recruited as an asset) and the camera pulls back out to the overview. Then it is quiet
+  for a few seconds until the next one.
+- **One map only.** Display 1 shows the map. Other displays show the device registry (totals, kinds,
+  who matters, pings per second, a live device stream) and the case file (the current threat, the ones
+  resolved, the feed), so the map is never repeated.
+- **Calm and fast.** The map is painted once and copied to the screen; only the moving things are drawn
+  per frame (about 6 ms a frame). No rain, no random glitches, the "session locked" message stays in the
+  top left corner.
 
 Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver (after 10 minutes).
 
-## Where it shows
+## Other cities
 
-In order: a place you set yourself, where Windows' own location service says you are, the country of
-your Windows region, and Switzerland. The location is asked for each time the saver starts (the very
-first time it waits a few seconds for the answer), so the map follows you when you travel; if Windows
-cannot answer, the last answer is used. Nothing is sent anywhere: the answer is a small file in
-`%LOCALAPPDATA%\LockSavers`. Setting a place yourself, or `-Region`, stops the location being asked for.
-Windows' location can be rough (it may put you just over a border), so `-Name` is the predictable choice.
+    pwsh -File make-city.ps1 -Name Gex                 find the place by name
+    pwsh -File make-city.ps1 -Here -Use                the place Windows says you are at now
+    pwsh -File make-city.ps1 -Name Zurich -HalfKm 4 -Use
 
-    pwsh -File set-place.ps1 -Name Zurich              a city from the built-in list
-    pwsh -File set-place.ps1 -Lat 47.37 -Lon 8.54
-    pwsh -File set-place.ps1 -Auto                     follow Windows' location service again (the default)
-    pwsh -File set-place.ps1 -Region                   stop asking for the location; use your Windows region
-    pwsh -File set-place.ps1 -Clear                    forget the choices (back to following the location)
-    pwsh -File set-place.ps1 -Show                     say what is set
+`make-city.ps1` downloads the map from OpenStreetMap into `city\<name>`; `-Use` makes it the one shown (then
+run `install.ps1` again so the map is copied to the installed program). It is the only thing that uses the
+network, and only when you run it: the place name goes to nominatim.openstreetmap.org and the area to
+overpass-api.de. The saver itself never connects to anything. Map data (c) OpenStreetMap contributors, ODbL.
 
-The engine (scenes, glitches, radar, scope, lock switch and so on) is shared with Charge Lock and
-lives in `../screensaver_core`; read its README for what each display shows and how to test.
-
-## This folder
+## Files
 
 | File | What it is |
 | --- | --- |
-| `ThemePoi.cs` | Everything Hacker Lock says: feed lines, commands, alert headlines, the show's quotes |
-| `SaverWatch.cs` | The watch: the map scene, the numbers, the threats and the assets sent after them, and the camera that zooms in on them (plugs into the shared engine) |
-| `WorldMap.cs` | Loads the map data and works out where you are |
-| `world\` | The map data (gzipped): countries, lakes, roads, railways, rivers, built-up areas, state borders, plus `places.txt` (7,342 cities) and `points.txt` (airports and ports) |
-| `make-world.ps1`, `tools\MakeWorld.cs` | Rebuild `world\` from Natural Earth (only needed to refresh it) |
-| `set-place.ps1` | Choose the place |
-| `build.ps1` | Builds `HackerLock.exe` and `.scr` and puts `world\` beside it |
-| `install.ps1` | Installs it, makes it the idle screensaver (`-NoIdle` to skip that) |
-| `uninstall.ps1` | Removes it and restores your original screensaver settings |
+| `Program.cs` | Command line modes, the lock on wake, error handling |
+| `Saver.cs` | The window, one per display, and the parts every scene shares |
+| `MapScene.cs` | Display 1: the map pictures, the satellite camera, the devices and the threat on the map |
+| `Dash.cs` | The other displays: device registry and case file |
+| `Sim.cs` | The watch: devices moving on the streets, relevance, threats, assets, what the Machine says |
+| `Roads.cs` | The street network: where a car can drive, a person walk, and the shortest way between two places |
+| `CityData.cs` | Reads the city files |
+| `tools\MakeCity.cs`, `make-city.ps1` | Download a city from OpenStreetMap |
+| `city\` | The map data (gzipped) |
+| `build.ps1`, `install.ps1`, `uninstall.ps1`, `set-lock.ps1` | Build, install (to `%LOCALAPPDATA%\HackerLock`), remove, and the lock switch |
 
-Install: `pwsh -File install.ps1`. It installs to `%LOCALAPPDATA%\HackerLock`. The lock on wake
-follows the shared switch (`../screensaver_core/set-lock.ps1 on|off`), which starts off while testing.
-The map is real (the roads are the main road network, not every street); the people, threats and everything else on it are made up.
+## Testing without taking over the screen
+
+`HackerLock.exe /render shot.png 0 20` draws display 1 after 20 seconds of animation into a picture (scene
+0 map, 1 registry, 2 case file); a fifth argument folder saves a picture every half second, and the word
+`time` as that argument writes how long a frame takes. No window is created, so it never appears on screen.
+`/t` runs the real full-screen saver for 9 seconds. Errors go to `%LOCALAPPDATA%\HackerLock\error.log`
+(and Windows is locked, never left open).
+
+Install: `pwsh -File install.ps1`. The lock on wake starts off while testing (`set-lock.ps1 on` turns it on).
+The map is real; the devices, threats and everything else on it are made up.
