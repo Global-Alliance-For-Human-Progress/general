@@ -18,7 +18,7 @@ namespace ChargeLock
         Plot pTop, pPow, pLat, pCmd, pThr;
         readonly int[] topSites = new int[6];
         static readonly Color[] TopCols = { Color.FromArgb(255, 200, 70), Color.FromArgb(90, 230, 255), Color.FromArgb(120, 255, 150), Color.FromArgb(190, 140, 255), Color.FromArgb(255, 120, 200), Color.FromArgb(240, 240, 240) };
-        readonly TrafficMap traffic = new TrafficMap();
+        readonly StationWall wall = new StationWall();
         int[] kwOrder, opOrder = new int[0], cnOrder = new int[0];
         DateTime nextSort = DateTime.MinValue;
 
@@ -66,7 +66,7 @@ namespace ChargeLock
             Ink.T(g, "CANTON", look.Lab, Pal.Muted, rCan.X + 14f, rCan.Y + 30f);
             Ink.R(g, "MW", look.Lab, Pal.Muted, rCan.Right - 14f, rCan.Y + 30f);
             Panel(g, rDonut, "CONNECTOR STATUS AND POWER CLASS");
-            Panel(g, rMap, "EVERY DRIVER, LIVE");
+            Panel(g, rMap, "THE STATION WALL, LIVE");
             Panel(g, rAlarm, "ALARMS AND EVENTS");
             Ink.T(g, "TIME", look.Lab, Pal.Muted, rAlarm.X + 14f, rAlarm.Y + 30f); Ink.T(g, "SEV.", look.Lab, Pal.Muted, rAlarm.X + 80f, rAlarm.Y + 30f);
             Ink.T(g, "SOURCE", look.Lab, Pal.Muted, rAlarm.X + 128f, rAlarm.Y + 30f); Ink.T(g, "MESSAGE", look.Lab, Pal.Muted, rAlarm.X + 204f, rAlarm.Y + 30f);
@@ -98,7 +98,7 @@ namespace ChargeLock
             Gfx.Part(g, delegate { DrawOperators(g); });
             Gfx.Part(g, delegate { DrawCantons(g); });
             Gfx.Part(g, delegate { DrawDonut(g); });
-            Gfx.Part(g, delegate { RectangleF mi = Inset(rMap); float mh = Math.Min(mi.Height - 150f, mi.Width * (s.City.HalfH / s.City.HalfW) + 10f); traffic.Draw(g, new RectangleF(mi.X, mi.Y, mi.Width, mh), s, look, 0); DrawEnergyHours(g, new RectangleF(mi.X + 12f, mi.Y + mh + 8f, mi.Width - 24f, mi.Bottom - (mi.Y + mh + 8f) - 28f)); });
+            Gfx.Part(g, delegate { RectangleF mi = Inset(rMap); float mh = Math.Min(mi.Height - 150f, mi.Width * 0.95f); wall.Draw(g, new RectangleF(mi.X, mi.Y, mi.Width, mh), s, look); DrawEnergyHours(g, new RectangleF(mi.X + 12f, mi.Y + mh + 8f, mi.Width - 24f, mi.Bottom - (mi.Y + mh + 8f) - 28f)); });
             Gfx.Part(g, delegate { EventTable(g, rAlarm, 48f, (int)((rAlarm.Height - 60f) / 19f), 19f); DrawAlarmCounts(g); });
             Gfx.Part(g, delegate { DrawOcpp(g); });
             Gfx.Part(g, delegate { DrawTop(g); });
@@ -110,16 +110,12 @@ namespace ChargeLock
         void DrawEnergyHours(Graphics g, RectangleF r)
         {
             if (r.Height < 60f) return;
-            float ky = r.Y, kx = r.X;
-            string[] kn = { "ON THE ROAD", "ON THE WAY", "WAITING", "CHARGING" };
-            Color[] kc = { Color.FromArgb(140, 175, 220), Pal.Cyan, Pal.Queued, Pal.Charging };
-            for (int i = 0; i < 4; i++) { g.FillRectangle(Ink.B(kc[i]), kx, ky + 3f, 8f, 8f); Ink.T(g, kn[i], look.Lab, Pal.Muted, kx + 12f, ky); kx += 12f + kn[i].Length * 6.6f + 18f; }
             // the hours that have been recorded (the first hours of a run are empty)
             int first = 0; while (first < 23 && s.HrKwh[s.SlotBack(23 - first)] <= 0f) first++;
             int n = 24 - first;
-            Ink.T(g, "ENERGY DELIVERED PER HOUR, MWH, LAST " + n + " H", look.Lab, Pal.Muted, r.X, r.Y + 30f);
-            Ink.R(g, "TODAY " + Ui.F1(Anim.Roll("d.today", s.TodayKwh / 1000.0)) + " MWH", look.Tiny, Pal.Cyan, r.Right, r.Y + 28f);
-            RectangleF b = new RectangleF(r.X, r.Y + 66f, r.Width, r.Height - 66f - 16f);
+            Ink.T(g, "ENERGY DELIVERED PER HOUR, MWH, LAST " + n + " H", look.Lab, Pal.Muted, r.X, r.Y + 8f);
+            Ink.R(g, "TODAY " + Ui.F1(Anim.Roll("d.today", s.TodayKwh / 1000.0)) + " MWH", look.Tiny, Pal.Cyan, r.Right, r.Y + 6f);
+            RectangleF b = new RectangleF(r.X, r.Y + 44f, r.Width, r.Height - 44f - 16f);
             float mx = 1f; for (int i = first; i < 24; i++) mx = Math.Max(mx, s.HrKwh[s.SlotBack(23 - i)]);
             float bw = b.Width / n;
             for (int i = first; i < 24; i++)

@@ -196,10 +196,18 @@ namespace ChargeLock
 
         // ------------------------------------------------------------------ the log
 
+        // The log is for a person to read, so it does not run faster than a line every second or two: a line that comes too soon after
+        // the last one is dropped (the quiet ones, info and ok, need a longer gap than a warning or a critical alarm).
+        DateTime evNextAny = DateTime.MinValue, evNextLow = DateTime.MinValue;
+
         public void Ev(int sev, string src, string text)
         {
             if (warming) return;
-            OpEvent e = new OpEvent(); e.T = DateTime.Now; e.Sev = sev; e.Src = src; e.Text = text;
+            DateTime nw = DateTime.Now;
+            if (nw < evNextAny || (sev < Sev.Warn && nw < evNextLow)) return;
+            evNextAny = nw.AddSeconds(1.5 + rnd.NextDouble() * 1.0);
+            if (sev < Sev.Warn) evNextLow = nw.AddSeconds(3.2 + rnd.NextDouble() * 2.0);
+            OpEvent e = new OpEvent(); e.T = nw; e.Sev = sev; e.Src = src; e.Text = text;
             Events.Add(e);
             while (Events.Count > 150) Events.RemoveAt(0);
         }
