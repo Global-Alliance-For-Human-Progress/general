@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         WhatsApp Web Keep Alive and Emoji Triple Click
+// @name         WhatsApp Web Keep Alive, Emoji Triple Click and Chat List Scroll Lock
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.29
-// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, and lets a triple click anywhere on an emoji-only message select the whole message
+// @version      2026.12.31
+// @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
 // @grant        none
@@ -90,4 +90,88 @@
     sel.addRange(range);
     e.preventDefault();
   }, true);
+
+  // 6. Chat list scroll lock. Sending a message moves that chat to the top of the
+  //    list and WhatsApp scrolls the list back to the top with it, losing your place.
+  //    With the lock on, an upward jump that you did not cause (no wheel, click, key or
+  //    scrollbar drag inside the list) is undone. The on/off state is remembered.
+  const KEEP_KEY = 'tm-wa-keep-scroll';
+  let keepScroll = true;
+  try { keepScroll = localStorage.getItem(KEEP_KEY) !== '0'; } catch (e) { /* ignore */ }
+
+  let savedPane = null;
+  let savedTop = 0;
+  let lastUserInput = 0;
+  let pointerHeld = false;
+
+  const getPane = () => document.getElementById('pane-side');
+  const inPane = (e) => {
+    const pane = getPane();
+    return !!(pane && e.target && e.target.nodeType && pane.contains(e.target));
+  };
+  const userIsScrolling = () => pointerHeld || Date.now() - lastUserInput < 700;
+
+  ['wheel', 'touchstart', 'keydown'].forEach((type) => {
+    origAdd.call(document, type, (e) => { if (inPane(e)) lastUserInput = Date.now(); }, { capture: true, passive: true });
+  });
+  origAdd.call(document, 'pointerdown', (e) => {
+    if (inPane(e)) { pointerHeld = true; lastUserInput = Date.now(); }
+  }, { capture: true, passive: true });
+  ['pointerup', 'pointercancel', 'mouseup', 'blur'].forEach((type) => {
+    origAdd.call(window, type, () => { pointerHeld = false; lastUserInput = Date.now(); }, { capture: true, passive: true });
+  });
+
+  function restoreScroll(pane, target) {
+    let tries = 0;
+    const step = () => {
+      if (!keepScroll || userIsScrolling() || getPane() !== pane) return;
+      if (Math.abs(pane.scrollTop - target) > 2) pane.scrollTop = target;
+      if (++tries < 12) requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  // scroll does not bubble, so listen in the capture phase on the document
+  origAdd.call(document, 'scroll', (e) => {
+    const pane = e.target;
+    if (!pane || pane.id !== 'pane-side') return;
+    if (pane !== savedPane) { // list was rebuilt (search closed, archive opened, ...)
+      savedPane = pane;
+      savedTop = pane.scrollTop;
+      return;
+    }
+    if (keepScroll && !userIsScrolling() && pane.scrollTop < savedTop - 100) {
+      restoreScroll(pane, savedTop);
+      return;
+    }
+    savedTop = pane.scrollTop;
+  }, true);
+
+  function paintKeepButton(btn) {
+    btn.textContent = keepScroll ? '📌 Keep list scroll: ON' : '📌 Keep list scroll: OFF';
+    btn.style.background = keepScroll ? '#00a884' : '#667781';
+  }
+
+  function ensureKeepButton() {
+    if (!document.body || document.getElementById('tm-wa-keep-scroll-btn')) return;
+    const btn = document.createElement('button');
+    btn.id = 'tm-wa-keep-scroll-btn';
+    btn.type = 'button';
+    btn.title = 'When on, sending a message does not throw the chat list back to the top';
+    btn.style.cssText = 'position:fixed;left:76px;bottom:8px;z-index:2147483647;color:#fff;border:0;' +
+      'padding:6px 12px;border-radius:16px;font-size:12px;font-weight:600;cursor:pointer;' +
+      'box-shadow:0 2px 8px rgba(0,0,0,.35);opacity:.85;';
+    paintKeepButton(btn);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      keepScroll = !keepScroll;
+      try { localStorage.setItem(KEEP_KEY, keepScroll ? '1' : '0'); } catch (err) { /* ignore */ }
+      const pane = getPane();
+      if (pane) savedTop = pane.scrollTop;
+      paintKeepButton(btn);
+    });
+    document.body.appendChild(btn);
+  }
+  setInterval(ensureKeepButton, 1000);
+  origAdd.call(document, 'DOMContentLoaded', ensureKeepButton);
 })();
