@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cineby: Subtitle Fullscreen Fix + Popup Blocker
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.08
+// @version      2026.12.27
 // @description  Keeps subtitles visible in fullscreen on cineby.xyz, blocks ad popups / new tabs opened by clicks (e.g. on pause) and keeps arrow keys controlling the player after focus drifts
 // @author       Liam
 // @match        https://cineby.xyz/*
@@ -12,8 +12,8 @@
 // @run-at       document-start
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/cineby
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/cineby/cineby_subtitle_fullscreen_popup_block.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/cineby/cineby_subtitle_fullscreen_popup_block.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/cineby/cineby.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/cineby/cineby.user.js
 // ==/UserScript==
 
 (function () {

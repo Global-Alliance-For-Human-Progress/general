@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         rexx Keep Session Alive
 // @namespace    https://energie360.rexx-systems.com/
-// @version      2026.12.08
+// @version      2026.12.27
 // @description  Keeps the rexx portal session alive (periodic authenticated request plus simulated activity) and, if the session expires, redirects to the portal main page so single sign-on logs you back in
 // @match        https://energie360.rexx-systems.com/portal/*
 // @run-at       document-idle
 // @grant        none
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/rexx
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/rexx/rexx_keep_session_alive.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/rexx/rexx_keep_session_alive.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/rexx/rexx.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/rexx/rexx.user.js
 // ==/UserScript==
 
 (function () {

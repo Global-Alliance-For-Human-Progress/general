@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Spotify: Selectable Episode Titles and Descriptions
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.14
+// @version      2026.12.27
 // @description  Makes episode titles, show/playlist titles and episode descriptions on open.spotify.com selectable and copyable
 // @author       You
 // @match        https://open.spotify.com/*
@@ -10,8 +10,8 @@
 // @run-at       document-start
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/spotify
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/spotify/spotify_selectable_text.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/spotify/spotify_selectable_text.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/spotify/spotify.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/spotify/spotify.user.js
 // ==/UserScript==
 
 (function () {

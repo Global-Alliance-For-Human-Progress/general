@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Blinkist: Selectable Reader Text
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.27
+// @version      2026.12.27.1
 // @description  Makes the text of the blinks in the Blinkist reader (the sentence "shards", highlighted or not) selectable and copyable
 // @author       You
 // @match        https://www.blinkist.com/*
@@ -11,8 +11,8 @@
 // @run-at       document-start
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/blinkist
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/blinkist/blinkist_selectable_text.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/blinkist/blinkist_selectable_text.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/blinkist/blinkist.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/blinkist/blinkist.user.js
 // ==/UserScript==
 
 (function () {

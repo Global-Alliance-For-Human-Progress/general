@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Swisscom Data Usage Tracker - Dynamic Colors
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.14
+// @version      2026.12.27
 // @description  Colors the Swisscom cockpit data bar by burn rate and adds an ideal billing-period pace bar plus exact percentage
 // @author       You
 // @match        https://cockpit.swisscom.ch/cockpit/device/Postpaid/ServiceDetails*
@@ -9,8 +9,8 @@
 // @run-at       document-idle
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/swisscom
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/swisscom/swisscom_data_usage_tracker.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/swisscom/swisscom_data_usage_tracker.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/swisscom/swisscom.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/swisscom/swisscom.user.js
 // ==/UserScript==
 
 (function() {

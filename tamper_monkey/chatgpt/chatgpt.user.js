@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         ChatGPT Enter to Send, Shift+Enter for Newline
 // @namespace    https://chatgpt.com/
-// @version      2026.11.14
+// @version      2026.12.27
 // @description  Enter sends, Shift+Enter inserts newline
 // @match        https://chat.openai.com/*
 // @match        https://chatgpt.com/*
 // @grant        none
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/chatgpt
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/chatgpt/chatgpt_enter_to_send.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/chatgpt/chatgpt_enter_to_send.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/chatgpt/chatgpt.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/chatgpt/chatgpt.user.js
 // ==/UserScript==
 
 (function () {

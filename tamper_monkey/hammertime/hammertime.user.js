@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Hammertime Relative Time With Days
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.27.1
+// @version      2026.12.27.2
 // @description  On hammertime.cyou, keeps the relative timestamp row (R, e.g. "4 months ago") and adds the exact days next to it (e.g. "4 months ago (112 days ago)")
 // @author       You
 // @match        https://hammertime.cyou/*
@@ -10,8 +10,8 @@
 // @run-at       document-idle
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/hammertime
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/hammertime/hammertime_relative_with_days.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/hammertime/hammertime_relative_with_days.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/hammertime/hammertime.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/hammertime/hammertime.user.js
 // ==/UserScript==
 
 (function () {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.10
+// @version      2026.12.27
 // @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email, hovers Block, clicks the first option of its submenu and confirms the Block dialog with OK
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
@@ -10,8 +10,8 @@
 // @run-at       document-idle
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/outlook
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/outlook/outlook_junk_block_sender.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/outlook/outlook_junk_block_sender.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/outlook/outlook.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/outlook/outlook.user.js
 // ==/UserScript==
 
 (function () {

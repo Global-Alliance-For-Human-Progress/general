@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Render Billing Usage Tracker - Dynamic Colors
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.14
+// @version      2026.12.27
 // @description  Adds a dynamic target burn-rate progress bar matching Render's header/metrics layout
 // @author       You
 // @match        https://dashboard.render.com/w/*/billing
@@ -10,8 +10,8 @@
 // @run-at       document-idle
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/render
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/render/render_ideal_usage.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/render/render_ideal_usage.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/render/render.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/render/render.user.js
 // ==/UserScript==
 
 (function() {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LinkedIn Unfollow All
 // @namespace    linkedin-unfollow-all
-// @version      2026.11.14
+// @version      2026.12.27
 // @description  Finds people you follow in the feed and unfollows them (and hides ads), one post's control menu at a time
 // @author       Liam
 // @match        https://www.linkedin.com/*
@@ -9,8 +9,8 @@
 // @grant        none
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/linkedin
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/linkedin/linkedin_unfollow_all.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/linkedin/linkedin_unfollow_all.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/linkedin/linkedin.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/linkedin/linkedin.user.js
 // ==/UserScript==
 
 (function () {

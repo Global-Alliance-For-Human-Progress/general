@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         WhatsApp Web Keep Alive (Background Sync)
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.07
+// @version      2026.12.27
 // @description  Keeps WhatsApp Web connected and synced while its tab is in the background, so it does not show "Computer not connected" when you switch back
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
 // @grant        none
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/whatsapp
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/whatsapp/whatsapp_keep_alive_background_sync.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/whatsapp/whatsapp_keep_alive_background_sync.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/whatsapp/whatsapp.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/whatsapp/whatsapp.user.js
 // ==/UserScript==
 
 (function () {

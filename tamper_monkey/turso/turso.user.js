@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Turso Database Usage Percentage
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.14
+// @version      2026.12.27
 // @description  Shows exact color-coded usage percentages for Turso database reads, writes, and syncs
 // @author       You
 // @match        https://app.turso.tech/*
@@ -9,8 +9,8 @@
 // @run-at       document-idle
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/turso
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/turso/turso_usage_tracker.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/turso/turso_usage_tracker.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/turso/turso.user.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/turso/turso.user.js
 // ==/UserScript==
 
 (function() {
