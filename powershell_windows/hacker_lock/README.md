@@ -10,6 +10,13 @@ to look busy, not to be real output of real tools or about a real target.
   line by line: a packet capture, a hex dump, an archive being opened block by block with a progress bar, a system monitor that
   redraws in place, a log being followed, a disassembly, a compile, a sweep of a made up network, files being copied, a table of
   link status, a stream of data. When one ends the pane is cleared and another starts. Colours follow the usual terminal palette.
+- **A machine that looks at people.** One pane on display 1 is not a terminal: a street seen from above with people and cars
+  moving along it, each in a box. The machine picks one out, closes in on them, builds up a file (a number, a name, face, gait,
+  device, social graph, history, each with a bar) and sorts them: irrelevant (most), relevant (yellow, with a reason) or threat
+  (red). Everybody else is sorted in the background, and what has been sorted scrolls down the side. All of it is made up.
+- **No repeats.** There are 24 kinds of session. No two panes run the same kind at once, a kind is not picked again until about
+  ten others have been, and kinds that look alike (logs, monitors, code, progress bars, network) are spread over the screens. Inside
+  a session nothing comes twice before everything else has come once (log messages, kernel messages, and so on).
 - **Made up network.** Addresses are in private ranges and the host names are invented (`edge02`, `vault05`); the same ones come
   back in the different panes.
 - **Lock.** The "session locked" box stays in the top left of every display. Waking any display locks Windows with the same call
@@ -22,7 +29,8 @@ to look busy, not to be real output of real tools or about a real target.
 | `Program.cs` | Command line (`/s` run, `/c` settings, `/p` preview, `/t` test, `/render`, `/lock`) |
 | `Saver.cs` | One window per display, the lock box, waking up |
 | `Term.cs` | The panes: text with colours, typing, wrapping, redrawing in place, the layouts and the status bar |
-| `Scripts.cs` | What each pane runs, and the made up network |
+| `Scripts.cs`, `Scripts2.cs` | What each pane runs (24 kinds), how the next one is chosen, and the made up network |
+| `Analysis.cs` | The machine that looks at people (the one pane that draws itself) |
 | `build.ps1`, `install.ps1`, `uninstall.ps1`, `set-lock.ps1` | Build, install (to `%LOCALAPPDATA%\HackerLock`), remove, and the lock switch |
 
 `HackerLock.exe /render shot.png 0 6` draws display 0 (the number picks the layout) into a picture after 6 seconds, with no window.
