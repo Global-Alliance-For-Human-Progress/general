@@ -1,7 +1,6 @@
 // Downloads one city from OpenStreetMap (through the public Overpass API) and packs it into small files
-// that Charge Lock reads: buildings, streets, railways, rivers and lakes, green areas, place names, electric
-// car charging stations, power plants (also the big ones outside the view), substations, power lines and
-// rooftop solar, as metres east and north of the middle of the view.
+// that Charge Lock reads: buildings, streets, rivers and lakes, green areas, place names and electric car
+// charging stations, as metres east and north of the middle of the view.
 //
 // MakeCity <outdir> <name> <lat> <lon> [halfKm]
 //   halfKm 0 (default): the view is chosen automatically. A big city gets a city-sized view; a small town
@@ -84,22 +83,6 @@ static class MakeCity
         if (e.ContainsKey("lat") && e.ContainsKey("lon")) return new double[] { Mx(Num(e["lon"])), My(Num(e["lat"])) };
         if (e.ContainsKey("center")) { Dictionary<string, object> c = D(e["center"]); return new double[] { Mx(Num(c["lon"])), My(Num(c["lat"])) }; }
         return null;
-    }
-
-    // "1.2 GW", "365 MW", "500 kW", "30000000" (watts) as megawatts
-    static double Megawatts(string s)
-    {
-        if (string.IsNullOrEmpty(s)) return 0;
-        s = s.ToLowerInvariant().Replace(",", ".").Trim();
-        double v = 0; int i = 0;
-        while (i < s.Length && (char.IsDigit(s[i]) || s[i] == '.')) i++;
-        if (i == 0 || !double.TryParse(s.Substring(0, i), NumberStyles.Float, Ci, out v)) return 0;
-        string unit = s.Substring(i).Trim();
-        if (unit.StartsWith("gw")) return v * 1000;
-        if (unit.StartsWith("mw")) return v;
-        if (unit.StartsWith("kw")) return v / 1000.0;
-        if (unit.StartsWith("w")) return v / 1e6;
-        return v > 100000 ? v / 1e6 : v;
     }
 
     static List<double[]> Geom(object g)
@@ -246,21 +229,6 @@ static class MakeCity
             Save(outDir, "roads.txt", lines);
         }
 
-        if (Todo(outDir, "rail.txt"))
-        {
-            // railways
-            Console.WriteLine("railways");
-            lines = new List<string>();
-            foreach (object o in Query("way[\"railway\"~\"^(rail|tram|light_rail|subway|narrow_gauge)$\"](" + bbox + ");out geom;"))
-            {
-                Dictionary<string, object> el = D(o);
-                List<double[]> p = Geom(el.ContainsKey("geometry") ? el["geometry"] : null);
-                if (p.Count < 2) continue;
-                string rk = Tag(el, "railway"); lines.Add((rk == "tram" ? 1 : rk == "subway" ? 2 : rk == "light_rail" ? 3 : 0) + "||" + Enc(p));
-            }
-            Save(outDir, "rail.txt", lines);
-        }
-
         if (Todo(outDir, "water.txt"))
         {
             // water: lakes (polygons, kind 0) and rivers (lines, kind 1)
@@ -345,87 +313,6 @@ static class MakeCity
                 lines.Add(Math.Min(capN, 40) + "|" + nm + "|" + Math.Round(pt[0] * 10) + "," + Math.Round(pt[1] * 10));
             }
             Save(outDir, "chargers.txt", lines);
-        }
-
-        if (Todo(outDir, "plants.txt"))
-        {
-            // power plants (also big ones well outside the view, which the map shows as arrows) and other generators
-            Console.WriteLine("power plants");
-            lines = new List<string>();
-            foreach (object o in Query("(nwr[\"power\"=\"plant\"](around:45000," + lat0.ToString(Ci) + "," + lon0.ToString(Ci) + ");nwr[\"power\"=\"generator\"][\"generator:source\"~\"^(hydro|wind|biomass|gas|waste|nuclear|geothermal|biogas|oil|coal)$\"](" + bbox + "););out center tags;"))
-            {
-                Dictionary<string, object> el = D(o);
-                double[] pt = Centre(el);
-                if (pt == null) continue;
-                string src = Tag(el, "plant:source") ?? Tag(el, "generator:source") ?? "other";
-                string outp = Tag(el, "plant:output:electricity") ?? Tag(el, "generator:output:electricity") ?? "";
-                string nm = (Tag(el, "name") ?? Tag(el, "operator") ?? "").Replace("|", " ");
-                lines.Add(src.Split(';')[0] + "|" + nm + "|" + Math.Round(pt[0] * 10) + "," + Math.Round(pt[1] * 10) + "," + Math.Round(Megawatts(outp) * 10));
-            }
-            Save(outDir, "plants.txt", lines);
-        }
-
-        if (Todo(outDir, "solar.txt"))
-        {
-            // rooftop solar
-            Console.WriteLine("solar");
-            lines = new List<string>();
-            foreach (object o in Query("nwr[\"power\"=\"generator\"][\"generator:source\"=\"solar\"](" + bbox + ");out center tags;"))
-            {
-                Dictionary<string, object> el = D(o);
-                double[] pt = Centre(el);
-                if (pt == null) continue;
-                lines.Add("0||" + Math.Round(pt[0] * 10) + "," + Math.Round(pt[1] * 10) + "," + Math.Round(Megawatts(Tag(el, "generator:output:electricity") ?? "") * 1000));
-            }
-            // a sample is plenty
-            if (lines.Count > 900) { Random r = new Random(7); while (lines.Count > 900) lines.RemoveAt(r.Next(lines.Count)); }
-            Save(outDir, "solar.txt", lines);
-        }
-
-        if (Todo(outDir, "substations.txt"))
-        {
-            // substations
-            Console.WriteLine("substations");
-            lines = new List<string>();
-            foreach (object o in Query("nwr[\"power\"=\"substation\"](" + bbox + ");out center tags;"))
-            {
-                Dictionary<string, object> el = D(o);
-                double[] pt = Centre(el);
-                if (pt == null) continue;
-                lines.Add("0|" + (Tag(el, "name") ?? "").Replace("|", " ") + "|" + Math.Round(pt[0] * 10) + "," + Math.Round(pt[1] * 10));
-            }
-            Save(outDir, "substations.txt", lines);
-        }
-
-        if (Todo(outDir, "powerlines.txt"))
-        {
-            // power lines: 0 high voltage, 1 medium, 2 cable
-            Console.WriteLine("power lines");
-            lines = new List<string>();
-            foreach (object o in Query("way[\"power\"~\"^(line|minor_line|cable)$\"](" + bbox + ");out geom;"))
-            {
-                Dictionary<string, object> el = D(o);
-                List<double[]> p = Geom(el.ContainsKey("geometry") ? el["geometry"] : null);
-                if (p.Count < 2) continue;
-                string pw = Tag(el, "power");
-                lines.Add((pw == "line" ? 0 : pw == "minor_line" ? 1 : 2) + "||" + Enc(p));
-            }
-            Save(outDir, "powerlines.txt", lines);
-        }
-
-        if (Todo(outDir, "stations.txt"))
-        {
-            // railway stations and tram stops
-            Console.WriteLine("stations");
-            lines = new List<string>();
-            foreach (object o in Query("node[\"railway\"~\"^(station|halt|tram_stop)$\"](" + bbox + ");out;"))
-            {
-                Dictionary<string, object> el = D(o);
-                string nm = Tag(el, "name");
-                if (nm == null) continue;
-                lines.Add((Tag(el, "railway") == "tram_stop" ? 1 : 0) + "|" + nm.Replace("|", " ") + "|" + Math.Round(Mx(Num(el["lon"])) * 10) + "," + Math.Round(My(Num(el["lat"])) * 10));
-            }
-            Save(outDir, "stations.txt", lines);
         }
 
         File.WriteAllText(Path.Combine(outDir, "meta.txt"),

@@ -1,15 +1,15 @@
-// Charge Lock: a live control room for electricity and electric charging in a real city (Zurich by default).
-// Display 1 is an energy map that changes view every 20 to 40 seconds (power flowing along the lines, the
-// charging network, a close-up of a charging hub, an evening peak, a plant or feeder trip, rail traction);
-// the other displays are walls of live graphs (the power grid, the charging network). A day runs in 20 minutes
-// of real time and drives demand, generation, price and charging.
+// Charge Lock: a live view of electric charging in a real city (Zurich by default): the charging stations and the
+// drivers who use them. Display 1 is a map that glides between all the stations, a district, one busy station,
+// a single driver followed from the road to the connector and away, and the road drivers take to a station;
+// the other displays are walls of live graphs and tables (the stations, the drivers). A day runs in 20 minutes
+// of real time and drives how many drivers need a charge (the commutes).
 // Waking any display locks Windows with the same call Win+L uses (unless the lock is switched off with
 // set-lock.ps1, for testing).
 //
 // Modes (the standard screensaver command line):
 //   /s     run the saver          /c   settings (none)      /p   preview (ignored)
 //   /t     test run: exits by itself after 9 seconds, never locks
-//   /t <file.png> [scene]  same, and saves a picture of its own window (scene 0 map, 1 power grid, 2 charging network)
+//   /t <file.png> [scene]  same, and saves a picture of its own window (scene 0 map, 1 stations, 2 drivers)
 //   /render <file.png> [scene] [seconds] [folder]  draw one scene to a picture with NO window (for testing, so
 //          it never takes over the screen); with a folder it also saves a picture every half second into it
 //   /lock  ask Windows to start the configured screensaver right now
@@ -150,7 +150,20 @@ namespace ChargeLock
                     if (a.Primary != b.Primary) return a.Primary ? -1 : 1;
                     return a.Bounds.X.CompareTo(b.Bounds.X);
                 });
+                // The simulation runs through a whole day before the first picture (a few seconds), so black covers go up first:
+                // the desktop is never left showing while it loads.
+                List<Form> covers = new List<Form>();
+                foreach (Screen sc in screens)
+                {
+                    Form cv = new Form();
+                    cv.FormBorderStyle = FormBorderStyle.None; cv.StartPosition = FormStartPosition.Manual; cv.Bounds = sc.Bounds;
+                    cv.TopMost = true; cv.ShowInTaskbar = false; cv.BackColor = System.Drawing.Color.Black;
+                    cv.Show(); covers.Add(cv);
+                }
+                Application.DoEvents();
+                GetSim();
                 for (int i = 0; i < screens.Count; i++) new SaverForm(screens[i].Bounds, test, shot, i, forced).Show();
+                foreach (Form cv in covers) cv.Close();
                 Application.Run();
             }
             return 0;

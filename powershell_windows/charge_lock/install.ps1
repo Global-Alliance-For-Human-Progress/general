@@ -47,7 +47,7 @@ $s.TargetPath = Join-Path $dir "$exeName.exe"
 $s.Arguments = '/s'
 $s.Hotkey = $hotkey
 $s.WindowStyle = 7
-$s.Description = "Start $name now (electric cars, trains and the power grid in a real city)"
+$s.Description = "Start $name now (charging stations and electric drivers in a real city)"
 $s.Save()
 
 Write-Host "Installed $name to $dir. $hotkey starts it now."

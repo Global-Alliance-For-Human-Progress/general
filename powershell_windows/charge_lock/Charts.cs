@@ -1,5 +1,5 @@
 // The parts the dashboards are made of: panels, plots with axes, line and stacked area charts that scroll
-// every second, bars, gauges, histograms, heat maps and timelines. The still parts of a screen (panel frames,
+// every second, tiles and bars. The still parts of a screen (panel frames,
 // titles, fixed axes) are painted once into a picture and copied; only the live parts are drawn per frame.
 using System;
 using System.Collections.Generic;
@@ -10,6 +10,35 @@ using System.Globalization;
 
 namespace ChargeLock
 {
+    // Drawing that can not throw by itself: an arc with no sweep makes GDI+ throw (and a throw in a paint handler
+    // would end the saver), and a part of a frame that trips over something rare is skipped and logged.
+    static class Gfx
+    {
+        static int logged;
+
+        public static void Arc(Graphics g, Pen p, float x, float y, float w, float h, float start, float sweep)
+        {
+            if (!(w > 1f && h > 1f) || float.IsNaN(sweep) || float.IsNaN(start) || Math.Abs(sweep) < 0.5f) return;
+            if (sweep > 359.9f) sweep = 359.9f; else if (sweep < -359.9f) sweep = -359.9f;
+            g.DrawArc(p, x, y, w, h, start, sweep);
+        }
+
+        public static void Pie(Graphics g, Brush b, float x, float y, float w, float h, float start, float sweep)
+        {
+            if (!(w > 1f && h > 1f) || float.IsNaN(sweep) || float.IsNaN(start) || Math.Abs(sweep) < 0.5f) return;
+            if (sweep > 359.9f) sweep = 359.9f; else if (sweep < -359.9f) sweep = -359.9f;
+            g.FillPie(b, x, y, w, h, start, sweep);
+        }
+
+        // runs one part of a frame; if it throws, that part is skipped for this frame and the drawing state is put back
+        public static void Part(Graphics g, Action draw)
+        {
+            GraphicsState st = g.Save();
+            try { draw(); }
+            catch (Exception ex) { if (logged++ < 20) Program.Log(ex); }
+            finally { try { g.Restore(st); } catch (Exception) { } }
+        }
+    }
     // The drawing area of a chart and how values map onto it. Time runs to the right; the newest sample is at the
     // right edge, and the picture slides left as the seconds go by.
     class Plot
@@ -236,29 +265,7 @@ namespace ChargeLock
             g.Restore(st);
         }
 
-        // ------------------------------------------------------------------ gauges and bars
-
-        protected void Gauge(Graphics g, float cx, float cy, float r, double value, double max, double[] zones, Color[] zcols, string text, string unit)
-        {
-            float w = Math.Max(8f, r * 0.16f);
-            RectangleF box = new RectangleF(cx - r, cy - r, r * 2f, r * 2f);
-            // the coloured zones
-            double a = 0;
-            for (int i = 0; i < zones.Length; i++)
-            {
-                double b = Math.Min(max, zones[i]);
-                if (b <= a) continue;
-                g.DrawArc(Ink.P(Pal.A(210, zcols[i]), w), box, 180f + (float)(a / max * 180.0), (float)((b - a) / max * 180.0));
-                a = b;
-            }
-            double frac2 = Math.Max(0.0, Math.Min(1.0, value / max));
-            double ang = Math.PI * (1.0 - frac2);
-            float nx2 = cx + (float)Math.Cos(ang) * (r - w * 1.4f), ny2 = cy - (float)Math.Sin(ang) * (r - w * 1.4f);
-            g.DrawLine(Ink.P(Pal.White, 3f), cx, cy, nx2, ny2);
-            g.FillEllipse(Ink.B(Pal.White), cx - 6f, cy - 6f, 12f, 12f);
-            Ink.C(g, text, look.Kpi, Pal.Pale, cx, cy - r * 0.55f);
-            Ink.C(g, unit, look.Small, Pal.Muted, cx, cy + 10f);
-        }
+        // ------------------------------------------------------------------ tiles
 
         // a tile with one number, what it is, and a small line of how it has been going
         protected void KpiTile(Graphics g, RectangleF r, string label, string value, string unit, Color c, Series spark, int sparkN)
