@@ -1,15 +1,10 @@
-// Hacker Lock: a Person of Interest style screensaver. You are the analyst: the Machine tracks every
-// house, car and phone in a made up but realistic world, picks out one person, follows them from orbit to the street and
-// breaks into their phone. Waking any display locks Windows with the same call Win+L uses (unless the lock is switched
-// off with set-lock.ps1, for testing).
-//
-// Display 1 shows the map; the other displays show the device registry and the case file, so the map
-// is never repeated.
+// Hacker Lock: a Person of Interest style screensaver, built up one step at a time.
+// Waking any display locks Windows with the same call Win+L uses (unless the lock is switched off with
+// set-lock.ps1, for testing).
 //
 // Modes (the standard screensaver command line):
 //   /s     run the saver          /c   settings (none)      /p   preview (ignored)
 //   /t     test run: exits by itself after 9 seconds, never locks
-//   /t <file.png> [scene]  same, and saves a picture of its own window (scene 0 world, 1 registry, 2 case file, 3 the home town's street level)
 //   /render <file.png> [scene] [seconds] [folder]  draw one scene to a picture with NO window (for testing, so
 //          it never takes over the screen); with a folder it also saves a picture every half second into it
 //   /lock  ask Windows to start the configured screensaver right now
@@ -33,8 +28,6 @@ namespace HackerLock
 
         // True for a real run: waking the saver then locks Windows (same as Win+L).
         public static bool LockOnExit;
-        public static Watch Shared;
-        public static Globe SharedGlobe;
 
         public static string SettingsDir
         {
@@ -67,49 +60,6 @@ namespace HackerLock
             Environment.Exit(1);
         }
 
-        public static WorldData SharedWorld;
-
-        // the made up world, the same every time
-        public static WorldData GetWorld()
-        {
-            if (SharedWorld == null) SharedWorld = WorldData.Generate();
-            return SharedWorld;
-        }
-
-        // the one watch every display looks at: the city named in city.txt next to the settings, else the world's home city
-        public static Watch GetWatch()
-        {
-            if (Shared == null)
-            {
-                WorldData w = GetWorld();
-                WCity pick = w.HomeCity;
-                try
-                {
-                    string f = Path.Combine(SettingsDir, "city.txt");
-                    if (File.Exists(f))
-                    {
-                        string want = File.ReadAllText(f).Trim();
-                        foreach (WCity wc in w.Cities) if (string.Equals(wc.Name, want, StringComparison.OrdinalIgnoreCase)) pick = wc;
-                    }
-                }
-                catch (Exception) { }
-                Shared = new Watch(CityGen.Generate(w, pick));
-            }
-            return Shared;
-        }
-
-        // the whole world, with the home town's street level watch inside it
-        public static Globe GetGlobe()
-        {
-            if (SharedGlobe == null)
-            {
-                Watch local = GetWatch();
-                local.Manual = true;   // the world decides when a threat comes up in the home town
-                SharedGlobe = new Globe(GetWorld(), local);
-            }
-            return SharedGlobe;
-        }
-
         const int WM_SYSCOMMAND = 0x0112;
         static readonly IntPtr SC_SCREENSAVE = new IntPtr(0xF140);
 
@@ -117,12 +67,10 @@ namespace HackerLock
         static int Main(string[] args)
         {
             string mode = args.Length > 0 ? args[0].Trim().ToLowerInvariant() : "/c";
-            // big map pictures are made while the screen runs: do not let the collector stop the screen for them
-            try { System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency; } catch (Exception) { }
 
             if (mode.StartsWith("/c") || mode.StartsWith("-c"))
             {
-                MessageBox.Show("Hacker Lock has no settings.\n\nPress Ctrl+Alt+H to start it now.\nIt also starts after the idle time set in Screen Saver Settings, and locks Windows when you wake it.\n\nThe world is made up, the same every time. To start in another city, put its name in city.txt next to the settings.",
+                MessageBox.Show("Hacker Lock has no settings.\n\nPress Ctrl+Alt+H to start it now.\nIt also starts after the idle time set in Screen Saver Settings, and locks Windows when you wake it.",
                     "Hacker Lock", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 0;
             }
