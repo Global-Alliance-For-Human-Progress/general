@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Web Keep Alive, Emoji Triple Click, Chat List Scroll Lock and Hidden Chats Search
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.31.9
+// @version      2026.12.31.10
 // @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar. Both buttons show just an emoji (the text appears on hover), can be dragged anywhere and remember their position
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
@@ -303,27 +303,25 @@
   // keep dragged buttons on screen if the window shrinks
   origAdd.call(window, 'resize', () => {
     document.querySelectorAll('.tm-wa-btn').forEach((btn) => {
-      if (btn.style.bottom === 'auto') {
-        const r = btn.getBoundingClientRect();
-        placeButton(btn, r.left, r.top);
-      }
+      const r = btn.getBoundingClientRect();
+      placeButton(btn, r.left, r.top);
     });
   });
 
   // Diagnostics for a browser where the option does not seem to work
-  console.log('[WhatsApp helper] running, version 2026.12.31.9, hide chats until Enter:', privateSearch ? 'ON' : 'OFF');
+  console.log('[WhatsApp helper] running, version 2026.12.31.10, hide chats until Enter:', privateSearch ? 'ON' : 'OFF');
   setTimeout(() => {
     if (!getSearchInput()) console.warn('[WhatsApp helper] search box not found, hide chats until Enter cannot work here');
     if (!getPane()) console.warn('[WhatsApp helper] chat list (#pane-side) not found');
   }, 15000);
 
-  function makeToggleButton(id, bottom, title, labelOn, labelOff, isOn, setOn) {
+  function makeToggleButton(id, top, title, labelOn, labelOff, isOn, setOn) {
     if (!document.body || document.getElementById(id)) return;
     const btn = document.createElement('button');
     btn.id = id;
     btn.className = 'tm-wa-btn';
     btn.type = 'button';
-    btn.style.cssText = 'position:fixed;left:76px;bottom:' + bottom + 'px;z-index:2147483647;color:#fff;border:0;' +
+    btn.style.cssText = 'position:fixed;left:8px;top:' + top + 'px;z-index:2147483647;color:#fff;border:0;' +
       'padding:6px 10px;border-radius:16px;font-size:16px;line-height:1;cursor:pointer;' +
       'box-shadow:0 2px 8px rgba(0,0,0,.35);opacity:.85;touch-action:none;user-select:none;';
     // Only the emoji is shown; the text, with the current state, appears on hover
@@ -348,7 +346,8 @@
   }
 
   function ensureButtons() {
-    makeToggleButton('tm-wa-keep-scroll-btn', 8,
+    // Default place: in the left nav rail, under its icons (a dragged position overrides it)
+    makeToggleButton('tm-wa-keep-scroll-btn', 432,
       'When on, sending a message does not throw the chat list back to the top',
       '📌 Keep list scroll: ON', '📌 Keep list scroll: OFF',
       () => keepScroll,
@@ -358,7 +357,7 @@
         const pane = getPane();
         if (pane) savedTop = pane.scrollTop;
       });
-    makeToggleButton('tm-wa-private-search-btn', 44,
+    makeToggleButton('tm-wa-private-search-btn', 486,
       'When on, chats and search results stay hidden until you press Enter in the search bar',
       '🙈 Hide chats until Enter: ON', '🙈 Hide chats until Enter: OFF',
       () => privateSearch,
