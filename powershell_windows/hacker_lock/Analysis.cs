@@ -727,6 +727,8 @@ namespace HackerLock
         void NextCycle()
         {
             sel = null; mode = Mode.Search; lastOverview = false; failed = false; lost = false; huntLock = false; failAt = -1;
+            Person pt = pendingThreat; pendingThreat = null;
+            if (pt != null && !pt.Neut && IncidentOf(pt) != null) { FocusThreat(pt); return; }
             if (rnd.NextDouble() < 0.35) { StartHunt(); return; }
             sweeps = rnd.NextDouble() < 0.35 ? 2 : 1; camNote = "SWEEP"; StartSweep();
         }
@@ -752,6 +754,13 @@ namespace HackerLock
             }
             else { huntLock = false; selCls = r < 0.86 ? 0 : r < 0.96 ? 1 : 2; }
             hunting = false;
+            BuildFile();
+            MoveTo(sel.X, sel.Y, 1.5f + 1.3f * (float)rnd.NextDouble(), 1.0 + rnd.NextDouble() * 2.3);
+        }
+
+        // the file on the subject that the side panel and the lock draw from
+        void BuildFile()
+        {
             sel.Flag = Flags[rnd.Next(Flags.Length)]; sel.Grid = Sector(sel.X, sel.Y);
             for (int i = 0; i < 5; i++) sel.Score[i] = selCls == 0 ? 0.35f + (float)rnd.NextDouble() * 0.6f : 0.6f + (float)rnd.NextDouble() * 0.39f;
             style = rnd.Next(4); attempt = 0; failed = false; lost = false; failAt = -1;
@@ -761,7 +770,21 @@ namespace HackerLock
             for (int i = 0; i < 3; i++) { int j = i + rnd.Next(pool.Length - i); string tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp; callouts[i] = pool[i]; }
             trail.Clear();
             for (int i = 24; i >= 1; i--) trail.Add(new PointF(sel.X - sel.Hx * i * 0.9f, sel.Y - sel.Hy * i * 0.9f));
-            MoveTo(sel.X, sel.Y, 1.5f + 1.3f * (float)rnd.NextDouble(), 1.0 + rnd.NextDouble() * 2.3);
+        }
+
+        // a threat the machine finds on the map (while sorting everybody in view) takes over the camera: it drops what it was doing and goes to them
+        Person pendingThreat;
+        bool OnThreat() { return sel != null && sel.Cls == 2 && IncidentOf(sel) != null; }
+
+        void FocusThreat(Person p)
+        {
+            if (p == sel || p.Cls != 2 || IncidentOf(p) == null) return;
+            if (OnThreat()) { if (pendingThreat == null) pendingThreat = p; return; }      // already on one: this one is next
+            pendingThreat = null;
+            sel = p; selCls = 2; hunting = false; huntLock = false; huntBanner = ""; cands.Clear();
+            BuildFile();
+            mode = Mode.Acquire; camNote = "THREAT FOUND"; acqT0 = t; progSeed = rnd.Next();
+            MoveTo(sel.X, sel.Y, 1.3f + 0.6f * (float)rnd.NextDouble(), 1.4 + rnd.NextDouble() * 1.2);
         }
 
         void Director()
@@ -838,7 +861,12 @@ namespace HackerLock
                 nextAuto = t + 0.35 + rnd.NextDouble() * 0.7;
                 List<Person> open = new List<Person>();
                 foreach (Person p in people) if (p.Cls < 0 && p != sel && InView(p.X, p.Y, 0f)) open.Add(p);
-                if (open.Count > 0) { double r = rnd.NextDouble(); Classify(open[rnd.Next(open.Count)], r < 0.94 ? 0 : r < 0.98 ? 1 : 2); }
+                if (open.Count > 0)
+                {
+                    double r = rnd.NextDouble(); Person f = open[rnd.Next(open.Count)];
+                    Classify(f, r < 0.94 ? 0 : r < 0.99 ? 1 : 2);
+                    FocusThreat(f);
+                }
             }
             classified += (long)(dt * (2200 + rnd.Next(2400)));
             // the people live around the camera: those left far behind (and those that have been sorted) are replaced out of sight, near it
