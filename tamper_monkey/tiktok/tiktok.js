@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TikTok Helper (No Carousel Autoplay, Image Copier, Image & Video Downloader)
 // @namespace    tiktok-no-autoplay
-// @version      2026.11.29.2
+// @version      2026.12.15
 // @description  Disables TikTok photo auto-scrolling and provides a button to copy the current image to the clipboard (for a paused video, the frame on screen), plus download buttons for all slide images and videos. Buttons can be dragged anywhere and remember their position
 // @match        https://www.tiktok.com/*
 // @grant        GM_download
@@ -195,15 +195,31 @@
   function getVideoId(v) {
     const m = location.pathname.match(/\/(?:video|photo)\/(\d+)/);
     if (m) return m[1];
-    // Feed / profile: look for a permalink near the playing video
+    // Home feed / profile: the address has no video id, so read it from the page around the
+    // playing video. Stop at the enclosing <article> so a neighbouring video is never picked.
     let el = v;
-    for (let i = 0; el && i < 12; i++, el = el.parentElement) {
+    for (let i = 0; el && el !== document.body && i < 14; i++, el = el.parentElement) {
+      // The player wrapper carries the id: xgwrapper-<index>-<videoId>
+      const wrap = /^xgwrapper-\d+-(\d{10,})$/.test(el.id || '') ? el : (el.querySelector && el.querySelector('[id^="xgwrapper-"]'));
+      const wm = wrap && wrap.id.match(/^xgwrapper-\d+-(\d{10,})$/);
+      if (wm) return wm[1];
+      const dataId = el.getAttribute && (el.getAttribute('data-video-id') || el.getAttribute('data-item-id'));
+      if (dataId && /^\d{10,}$/.test(dataId)) return dataId;
+      // A permalink to the video (share link, caption, timestamp)
       const a = el.querySelector && el.querySelector('a[href*="/video/"], a[href*="/photo/"]');
       if (a) {
         const mm = a.getAttribute('href').match(/\/(?:video|photo)\/(\d+)/);
         if (mm) return mm[1];
       }
+      if (el.tagName === 'ARTICLE') break;
     }
+    // Log what surrounds the video, so a page layout change can be diagnosed from the console
+    try {
+      const trail = [];
+      let e = v;
+      for (let i = 0; e && i < 8; i++, e = e.parentElement) trail.push(e.tagName.toLowerCase() + (e.id ? '#' + e.id : ''));
+      console.log('[TikTok helper] no video id found for the visible video; surrounding elements:', trail.join(' < '));
+    } catch (e) { /* ignore */ }
     return null;
   }
 
