@@ -9,7 +9,7 @@
 // Modes (the standard screensaver command line):
 //   /s     run the saver          /c   settings (none)      /p   preview (ignored)
 //   /t     test run: exits by itself after 9 seconds, never locks
-//   /t <file.png> [scene]  same, and saves a picture of its own window (scene 0 map, 1 registry, 2 case file)
+//   /t <file.png> [scene]  same, and saves a picture of its own window (scene 0 world, 1 registry, 2 case file, 3 the home town's street level)
 //   /render <file.png> [scene] [seconds] [folder]  draw one scene to a picture with NO window (for testing, so
 //          it never takes over the screen); with a folder it also saves a picture every half second into it
 //   /lock  ask Windows to start the configured screensaver right now
@@ -34,6 +34,7 @@ namespace HackerLock
         // True for a real run: waking the saver then locks Windows (same as Win+L).
         public static bool LockOnExit;
         public static Watch Shared;
+        public static Globe SharedGlobe;
 
         public static string SettingsDir
         {
@@ -76,6 +77,18 @@ namespace HackerLock
                 Shared = new Watch(c);
             }
             return Shared;
+        }
+
+        // the whole world, with the home town's street level watch inside it
+        public static Globe GetGlobe()
+        {
+            if (SharedGlobe == null)
+            {
+                Watch local = GetWatch();
+                local.Manual = true;   // the world decides when a threat comes up in the home town
+                SharedGlobe = new Globe(WorldData.Load(), local);
+            }
+            return SharedGlobe;
         }
 
         const int WM_SYSCOMMAND = 0x0112;

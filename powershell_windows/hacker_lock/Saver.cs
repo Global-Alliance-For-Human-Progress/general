@@ -65,6 +65,7 @@ namespace HackerLock
         public readonly Look Look = new Look();
         public readonly int Index;
         public readonly Watch Watch;
+        public readonly Globe Globe;
         public Bitmap Frame;
         public int W, H;
         public DateTime Started = DateTime.UtcNow;
@@ -88,7 +89,8 @@ namespace HackerLock
             ShowInTaskbar = false;
             BackColor = Color.Black;
             DoubleBuffered = true;
-            Watch = Program.GetWatch();
+            Globe = Program.GetGlobe();
+            Watch = Globe.Local;
         }
 
         protected override void OnShown(EventArgs e)
@@ -104,7 +106,7 @@ namespace HackerLock
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             sceneNo = forced >= 0 ? forced : (Index == 0 ? 0 : 1 + (Index - 1) % 2);
-            scene = sceneNo == 0 ? (Scene)new MapScene(this) : sceneNo == 1 ? (Scene)new RegistryScene(this) : new CaseScene(this);
+            scene = sceneNo == 0 ? (Scene)new WorldScene(this) : sceneNo == 1 ? (Scene)new RegistryScene(this) : sceneNo == 2 ? (Scene)new CaseScene(this) : new MapScene(this);
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;
@@ -121,6 +123,7 @@ namespace HackerLock
         void Advance()
         {
             Watch.Tick();
+            Globe.Tick();
             scene.Step();
             double t = (DateTime.UtcNow - Started).TotalSeconds;
             if (shotPath != null && !shotDone && t > 7)
@@ -199,7 +202,7 @@ namespace HackerLock
         {
             string a = "CAM " + (Index + 1).ToString("00");
             string b = DateTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
-            string c = "DEVICES TRACKED " + Watch.DevicesTracked.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+            string c = "DEVICES TRACKED " + Globe.Devices.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             SizeF sb = g.MeasureString(b, Look.Mid), sc = g.MeasureString(c, Look.Small), sa = g.MeasureString(a, Look.Mid);
             float right = W - 40f;
             using (SolidBrush strip = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))
