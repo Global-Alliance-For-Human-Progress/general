@@ -550,7 +550,7 @@ namespace ChargeLock
                     List<LotBay> bays = BaysOf(l);
                     if (l.Free < Math.Min(n, 3)) continue;
                     int total = bays.Count;
-                    if (total - l.Free + n > Math.Max(3f, total * 0.4f)) continue;      // most of a car park is for everyone else
+                    if (total - l.Free + n > Math.Max(3f, total * 0.22f)) continue;      // most of a car park is for everyone else
                     // the entrance is on the street nearest to the car park
                     int node = g.Nearest(l.Cx, l.Cy, 1, true);
                     if (node < 0) continue;

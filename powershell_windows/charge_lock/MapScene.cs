@@ -456,7 +456,9 @@ namespace ChargeLock
         {
             // a big station is not shown whole: the camera comes in on a handful of its bays, so the cars and the markings are big enough to see
             float ex = Math.Min(2f * st.Hw, 46f) + 22f, ey = Math.Min(2f * st.Hh, 30f) + 12f;
-            return Math.Max(14f * zs, Math.Min(110f * zs, Math.Min(Math.Max(380f, W - 470f - 640f) * 0.9f / ex, 0.6f * H / ey) / k0));
+            // not too close: from nearer than about 4 pixels a metre the cars and bays look wrong (and the picture is much too sharp for the map)
+            float hi = 4.2f / k0, lo = 2.2f / k0;
+            return Math.Max(lo, Math.Min(hi, Math.Min(Math.Max(380f, W - 470f - 640f) * 0.9f / ex, 0.6f * H / ey) / k0));
         }
 
         void SetupHub(View v)

@@ -243,9 +243,9 @@ namespace ChargeLock
                     float dx = o.X - c.X, dy = o.Y - c.Y;
                     if (dx * dx + dy * dy < 40f * 40f) { s = o; break; }
                 }
-                if (s != null) { s.Cap = Math.Min(40, s.Cap + Math.Max(1, c.Cap)); if (s.Name.Length == 0 && c.Name != null) s.Name = c.Name; continue; }
+                if (s != null) { s.Cap = Math.Min(16, s.Cap + Math.Max(1, c.Cap)); if (s.Name.Length == 0 && c.Name != null) s.Name = c.Name; continue; }
                 s = new Site();
-                s.X = c.X; s.Y = c.Y; s.Cap = Math.Max(1, Math.Min(40, c.Cap)); s.Name = c.Name ?? "";
+                s.X = c.X; s.Y = c.Y; s.Cap = Math.Max(1, Math.Min(16, c.Cap)); s.Name = c.Name ?? "";
                 list.Add(s);
             }
             List<Site> ok = new List<Site>();
@@ -263,7 +263,7 @@ namespace ChargeLock
             }
             // The rest of the network: public charge points all over the city, in small groups at the kerb and in bigger ones at
             // the real car parks, until the whole network has exactly ChargePoints charge points.
-            int[] sizes = { 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4, 4, 6, 6, 8, 8, 12, 16, 24, 40 };
+            int[] sizes = { 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 4, 4, 4, 6, 6, 8, 8, 12, 16 };
             int need = ChargePoints - have;
             for (int guard = 0; need > 0 && G.CarNodes.Count > 0 && guard < 60000; guard++)
             {
@@ -432,6 +432,48 @@ namespace ChargeLock
             }
         }
 
+        // cars keep their distance: the cars on the street, by cell, so that each can see the one in front of it
+        readonly Dictionary<long, List<Car>> carCells = new Dictionary<long, List<Car>>();
+        const float CellM = 16f;
+
+        static long CellKey(int x, int y) { return ((long)x << 32) ^ (uint)y; }
+
+        void BuildCarCells()
+        {
+            foreach (List<Car> l in carCells.Values) l.Clear();
+            foreach (Car m in Cars)
+            {
+                if (m.State >= 2) continue;
+                long k = CellKey((int)Math.Floor(m.X / CellM), (int)Math.Floor(m.Y / CellM));
+                List<Car> l;
+                if (!carCells.TryGetValue(k, out l)) { l = new List<Car>(); carCells[k] = l; }
+                l.Add(m);
+            }
+        }
+
+        // how far it is to the car in front in the same lane (a big number when there is none), and how fast that one goes
+        float GapAhead(Car m, out float aheadSpeed)
+        {
+            float best = 1e9f; aheadSpeed = 0f;
+            int cx = (int)Math.Floor(m.X / CellM), cy = (int)Math.Floor(m.Y / CellM);
+            for (int ix = cx - 2; ix <= cx + 2; ix++)
+                for (int iy = cy - 2; iy <= cy + 2; iy++)
+                {
+                    List<Car> l;
+                    if (!carCells.TryGetValue(CellKey(ix, iy), out l)) continue;
+                    foreach (Car o in l)
+                    {
+                        if (o == m) continue;
+                        float dx = o.X - m.X, dy = o.Y - m.Y;
+                        float along = dx * m.Dx + dy * m.Dy, lat = Math.Abs(-dx * m.Dy + dy * m.Dx);
+                        if (along <= 0.2f || along >= best || along > 34f || lat > 1.7f) continue;
+                        if (o.Dx * m.Dx + o.Dy * m.Dy < 0.3f) continue;       // coming the other way, or across
+                        best = along; aheadSpeed = o.Cur;
+                    }
+                }
+            return best;
+        }
+
         void MoveCar(Car m, float dt, double dSim)
         {
             if (m.State >= 2) return;
@@ -440,6 +482,8 @@ namespace ChargeLock
             if (m.Wait > 0f) { m.Wait -= ds; m.Cur = 0f; return; }
             float target = m.Spd;
             if (m.Path == null && m.Len - m.T < 30f && G.Adj[m.B].Count >= 3) target *= 0.4f;
+            float aheadV; float gap = GapAhead(m, out aheadV);
+            if (gap < 34f) target = gap < 8f ? 0f : Math.Min(target, aheadV + (gap - 8f) * 0.7f);
             if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + 2.2f * ds);
             else m.Cur = Math.Max(target, m.Cur - 4f * ds);
             // the battery runs down while the car is driving
@@ -500,6 +544,7 @@ namespace ChargeLock
             RollHour();
             rhoNow = Rho(Hour);
 
+            BuildCarCells();
             foreach (Car m in Cars) MoveCar(m, dt, dSim);
             StepSites(now, dt, dSim);
             StepSeekers();

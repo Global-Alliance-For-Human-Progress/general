@@ -27,7 +27,7 @@ from the street. The small stations are along the kerb of a real street, paralle
 Real stations stand where the map says they do, the rest of the network on real car parks and kerbs, at most about
 40% of a car park. Close up you see asphalt, kerbs and pavements, painted lines, zebra crossings where the map has
 them, the other cars parked in the free bays and along the kerb, roofs with shadows, trees and water; the charging bays
-are green. Cars drive in from the street, along the aisle and into their bay, and out again.
+are green. Cars drive in from the street, along the aisle and into their bay, and out again. On the street they keep their distance and stop behind the car in front; drivers of the rest of the network fade in at the gate and out in the street. A car park gives at most about a fifth of its bays to charging, and a station has at most 16 connectors.
 
 Cars only drive where a street is. The street is cut at the spot nearest to the car park (or to the first bay at the
 kerb) and the cars turn in right there, never from some far corner across the map: a car park that is more than 30 m
@@ -93,7 +93,7 @@ The map is the whole country (`city\switzerland`): the main roads (motorways dow
 towns and villages and every charging station of OpenStreetMap all over Switzerland, and, in the big cities (Zurich, Bern,
 Basel, Geneva, Lausanne, Lucerne, St. Gallen, Winterthur, Lugano), every street, building, car park, parking bay, tree and
 crossing for about 8 x 5 km round the middle. The camera comes down from the whole country to a single bay (a dive takes
-a number of pictures, each sharper than the last, so the first dive takes a while). Stations outside the cities, where no
+a number of pictures, each sharper than the last, so the first dive takes a while; it never comes closer than about 0.25 m a pixel, because from nearer the cars and bays would not look right). Stations outside the cities, where no
 car park is mapped, get a small car park of their own beside the nearest street. The number plates are those of the cantons.
 
     pwsh -File make-switzerland-cities.ps1     download the big cities into data-src\<city>    (about an hour)
