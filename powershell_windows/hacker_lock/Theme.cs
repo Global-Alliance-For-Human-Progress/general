@@ -154,7 +154,7 @@ namespace Lock
             t.Name = "Hacker Lock";
             t.Accent = Yellow; t.Accent2 = Pale; t.Accent3 = Blue;
             t.ClassColors = new[] { Pale, Yellow, Red, Blue };
-            t.CatThresholds = new[] { 58, 76, 88 };
+            t.CatThresholds = new[] { 62, 80, 86 };   // threats are rare: about 6%
             t.StateNames = new[] { "IRRELEVANT", "RELEVANT", "THREAT", "ASSET" };
             t.VerdictNames = t.StateNames;
             t.Quotes = new[] {
@@ -270,7 +270,7 @@ namespace Lock
             t.Name = "Charge Lock";
             t.Accent = Ampeco; t.Accent2 = Chargebee; t.Accent3 = Odoo;
             t.ClassColors = new[] { Green, Yellow, Red, Blue };
-            t.CatThresholds = new[] { 40, 52, 60 };
+            t.CatThresholds = new[] { 42, 54, 58 };   // faults are rare: about 4%
             t.StateNames = new[] { "AVAILABLE", "RESERVED", "FAULTED", "CHARGING" };
             t.VerdictNames = new[] { "IRRELEVANT", "RELEVANT", "THREAT", "ASSET" };
             t.Quotes = new[] {
