@@ -152,7 +152,6 @@ namespace HackerLock
             }
             DrawFrame();
             Frame.Save(path, ImageFormat.Png);
-            if (Environment.GetEnvironmentVariable("HL_CRASH") != null) System.IO.File.WriteAllText(path + ".crash.txt", "frames " + CityScene.OverlapFrames + "  mean overlapping car pairs " + ((double)CityScene.OverlapSum / Math.Max(1, CityScene.OverlapFrames)).ToString("0.000"));
         }
 
         protected override void OnPaint(PaintEventArgs e)

@@ -2,22 +2,28 @@
 
 A Person of Interest style screensaver, built up one step at a time.
 
-## Where it is now: step 5
+## Where it is now: step 6
 
-- **Display 1** is a made up city seen from above (districts with their own street grids, avenues and a ring road, a river
-  and a lake, parks, lots and buildings), with thousands of people and cars on its streets. Every crossing has a traffic
-  light (two phases of a 30 second round, each crossing a little out of step): cars stop at a red and queue behind each
-  other, people wait at the kerb for the green, and the lights are drawn at the crossings. People keep to the pavement and
-  cars to their lane, at about 40 to 60 km/h.
+- **Display 1** is a real city seen from above: Midtown Manhattan, New York, from OpenStreetMap (the streets, buildings, parks,
+  rivers, bridges and zebra crossings are where they really are; map data (c) OpenStreetMap contributors, ODbL, in
+  `city\newyork`, made by `..\charge_lock\make-city.ps1`). Thousands of people and cars move along the real streets,
+  people on the pavement and cars in their lane, each on the right of the way they go, at about 40 km/h and a brisk walk.
+  Real junctions with at least three streets and a real street among them have traffic lights (two phases of a 30
+  second round): cars stop at a red and queue behind each other, people wait at the kerb for the green, and the lights
+  are drawn at the stop lines. At junctions without lights the car nearer to it goes first. The Machine puts a box round
+  every person and car (white irrelevant, yellow relevant, red threat) and writes the number of the relevant ones. Four live
+  charts scroll at the bottom right (people and cars in view, numbers classified a second, match confidence, network traffic).
 - **The Machine analyses, then breaks in, then starts again.** The camera starts far out over the whole city with a radar
   sweep and three candidate places turning up. It dives in on the first, picks out a person, compares them with the target
   (a percentage climbing, then NO MATCH), pulls out and dives in on the second, then the third is the target: MATCH,
   a box closing in on them, their file (number, name, class, where, speed, time) top right and a terminal breaking into
   their phone step by step (silent message, handshake, exploits, one refused and retried, root access, contacts, messages,
   location history, microphone, COMPROMISED). Then the camera pulls back out over the city and does it all again somewhere
-  else. Every person and car carries a box and a number (white irrelevant, yellow relevant, red threat).
-- **Display 2 and up** show what the Machine knows: the counters, the list of numbers as they are classified, how many are
-  classified every second, the subject, what the Machine is doing now and the break-in as it goes.
+  else.
+- **Display 2 and up** show what the Machine knows, all of it moving: the counters, the list of numbers as they are
+  classified, a map of the city with every person and car as a moving dot and a frame where display 1 is looking, scrolling
+  charts of people and vehicles in view and how many are classified every second, the subject, what the Machine is doing
+  now and the break-in as it goes.
 - The "session locked" message is in the top left corner of every display and waking any display locks Windows.
 
 Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver (after 10 minutes).
@@ -27,7 +33,8 @@ Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver
 | File | What it is |
 | --- | --- |
 | `Program.cs` | Command line modes, the lock on wake, error handling |
-| `City.cs` | The city: the layout, the painting of the big picture, the people and cars, the boxes and the camera following one person |
+| `RealCity.cs` | The real city: the map data, the network of real streets with its traffic lights, and the big picture painted from them |
+| `City.cs` | The people and cars on the streets, the boxes, what the Machine does (survey, analyse, find, break in) and the camera |
 | `Intel.cs` | What the Machine knows (counters, the list of classified numbers, the subject) and display 2 |
 | `Saver.cs` | The window, one per display, the colours and fonts, the "session locked" corner |
 | `build.ps1`, `install.ps1`, `uninstall.ps1`, `set-lock.ps1` | Build, install (to `%LOCALAPPDATA%\HackerLock`), remove, and the lock switch |
