@@ -116,7 +116,7 @@ class LPSP_QRBill {
 	}
 
 	/** Render the payload as an SVG QR code (error correction M) with the Swiss cross overlay. */
-	public static function svg( $payload, $px = 230 ) {
+	public static function svg( $payload, $px = 230, $cross = true ) {
 		$qr = new QRCode();
 		$qr->setErrorCorrectLevel( QR_ERROR_CORRECT_LEVEL_M );
 		$qr->addData( $payload, QR_MODE_8BIT_BYTE );
@@ -150,13 +150,15 @@ class LPSP_QRBill {
 		$arm_l = $sq * 20 / 32;
 		$arm_w = $sq * 6 / 32;
 
-		$svg  = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' . $size . ' ' . $size . '" width="' . (int) $px . '" height="' . (int) $px . '" role="img" aria-label="Swiss QR code" shape-rendering="crispEdges">';
+		$svg  = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' . $size . ' ' . $size . '" width="' . (int) $px . '" height="' . (int) $px . '" role="img" aria-label="QR code" shape-rendering="crispEdges">';
 		$svg .= '<rect width="' . $size . '" height="' . $size . '" fill="#fff"/>';
 		$svg .= '<path d="' . $path . '" fill="#000"/>';
-		$svg .= '<rect x="' . ( $mid - $box / 2 ) . '" y="' . ( $mid - $box / 2 ) . '" width="' . $box . '" height="' . $box . '" fill="#fff"/>';
-		$svg .= '<rect x="' . ( $mid - $sq / 2 ) . '" y="' . ( $mid - $sq / 2 ) . '" width="' . $sq . '" height="' . $sq . '" fill="#000"/>';
-		$svg .= '<rect x="' . ( $mid - $arm_w / 2 ) . '" y="' . ( $mid - $arm_l / 2 ) . '" width="' . $arm_w . '" height="' . $arm_l . '" fill="#fff"/>';
-		$svg .= '<rect x="' . ( $mid - $arm_l / 2 ) . '" y="' . ( $mid - $arm_w / 2 ) . '" width="' . $arm_l . '" height="' . $arm_w . '" fill="#fff"/>';
+		if ( $cross ) {
+			$svg .= '<rect x="' . ( $mid - $box / 2 ) . '" y="' . ( $mid - $box / 2 ) . '" width="' . $box . '" height="' . $box . '" fill="#fff"/>';
+			$svg .= '<rect x="' . ( $mid - $sq / 2 ) . '" y="' . ( $mid - $sq / 2 ) . '" width="' . $sq . '" height="' . $sq . '" fill="#000"/>';
+			$svg .= '<rect x="' . ( $mid - $arm_w / 2 ) . '" y="' . ( $mid - $arm_l / 2 ) . '" width="' . $arm_w . '" height="' . $arm_l . '" fill="#fff"/>';
+			$svg .= '<rect x="' . ( $mid - $arm_l / 2 ) . '" y="' . ( $mid - $arm_w / 2 ) . '" width="' . $arm_l . '" height="' . $arm_w . '" fill="#fff"/>';
+		}
 		$svg .= '</svg>';
 		return $svg;
 	}

@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: LatePoint Toolkit (iCloud Sync, Swiss Payments)
- * Description: Free LatePoint add-ons. Two-way Apple iCloud Calendar sync over CalDAV with ntfy alerts, plus fee-free Swiss payment options: QR-bill bank transfer, manual TWINT and prepaid voucher codes. Companion plugin, LatePoint must be active.
- * Version: 1.5.6
+ * Description: Free LatePoint add-ons. Two-way Apple iCloud Calendar sync over CalDAV with ntfy alerts, plus fee-free Swiss payment options: QR-bill bank transfer, manual TWINT and prepaid voucher codes, plus discount promo links with QR codes. Companion plugin, LatePoint must be active.
+ * Version: 1.7.0
  * Author: Liam Bartsch
  * License: GPL-2.0-or-later
  * Requires PHP: 7.4
@@ -25,6 +25,9 @@
  *   - latepoint_process_payment_for_order_intent         (redeem voucher)
  *   - latepoint_step_confirmation_head_info_after,
  *     latepoint_order_created                            (payment instructions)
+ * The promo links module (includes/promos/) uses these price hooks:
+ *   - latepoint_full_amount_for_service, latepoint_deposit_amount_for_service,
+ *     latepoint_booking_form_display_service_price, latepoint_order_created
  * QR-bill and TWINT are "pay later" methods (instructions after booking, the
  * owner records the payment in LatePoint). Vouchers are "pay now".
  */
@@ -46,7 +49,7 @@ if ( defined( 'LPICS_VERSION' ) ) {
 	return;
 }
 
-define( 'LPICS_VERSION', '1.5.6' );
+define( 'LPICS_VERSION', '1.7.0' );
 define( 'LPICS_FILE', __FILE__ );
 define( 'LPICS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'LPICS_SETTINGS_SLUG', 'lpics-settings' );
@@ -72,7 +75,10 @@ require_once LPICS_DIR . 'includes/payments/class-lpsp-vouchers.php';
 require_once LPICS_DIR . 'includes/payments/class-lpsp-methods.php';
 require_once LPICS_DIR . 'includes/payments/class-lpsp-settings.php';
 require_once LPICS_DIR . 'includes/schedule/class-lpws-schedule.php';
+require_once LPICS_DIR . 'includes/promos/class-lpdp-promos.php';
+require_once LPICS_DIR . 'includes/promos/class-lpdp-settings.php';
 
 register_activation_hook( __FILE__, array( 'LPSP_Vouchers', 'install' ) );
+register_activation_hook( __FILE__, array( 'LPDP_Promos', 'install' ) );
 
 require_once LPICS_DIR . 'includes/bootstrap.php';

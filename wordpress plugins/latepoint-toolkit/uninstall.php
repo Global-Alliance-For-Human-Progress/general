@@ -41,6 +41,10 @@ foreach ( $payment_keys as $key ) {
 	delete_option( 'lpsp_' . $key );
 }
 
+// Promo links module options. The promo tables (wp_lpdp_promos, wp_lpdp_promo_uses) are kept on purpose.
+delete_option( 'lpdp_booking_url' );
+delete_option( 'lpdp_db_version' );
+
 global $wpdb;
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_lpics\_busy\_%'" );
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_timeout\_lpics\_busy\_%'" );
