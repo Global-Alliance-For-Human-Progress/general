@@ -1,46 +1,35 @@
 # Hacker Lock
 
-A live screensaver for the world's best hacker, in the spirit of Watch Dogs. The Machine can see everyone: 8.2
-billion people. You pick one, take over everything around them, and follow them through the streets of a
-real city somewhere in the world until your assets catch them.
+A live screensaver for the world's best hacker: a satellite looking down on the world's cities, picking out
+people, breaking into their phones and classifying them.
 
 - **The world.** Display 1 starts on a globe turning slowly (Natural Earth: countries, borders, lakes, 7,000
-  cities), lit by the people on it, with a counter of everyone on Earth (8,200,000,000 and counting up).
-  Blue diamonds are your assets, four in every region (standing by, on the move, or engaged in red).
-- **A different place every time.** The Machine runs through the faces of people in one town after another,
-  settles on one of the cities that have a street map (New York, London, Paris, Tokyo, Hong Kong, Rio, Dubai,
-  Sydney, Singapore, Berlin, Mexico City, Mumbai, Cape Town, Chicago, Istanbul, Buenos Aires and the home
-  town, see below for adding more), and the view dives in to the real streets (OpenStreetMap), close enough to
-  see individual people and cars (about 0.4 m a pixel).
-- **Never the same twice.** Cities come in a shuffled order (all of them before any repeats). The globe looks at
-  a random number of towns, some close up and some from afar. Each follow is a different story: on foot from
-  home or already driving; a chase, a quiet tail that just goes into a building, or a chase after the
-  Machine spoofs their navigation and diverts them; one to three interceptors and up to two chasers; hacks
-  that sometimes get refused and are retried; extra hacks (smartwatch, cloud account) now and then. The
-  camera keeps changing how close it is: right in on them, a street or two, or the whole neighbourhood with
-  the assets coming in.
-- **ctOS.** Everyone around the subject is profiled (name, age, job, income); the subject gets a full card.
-  Every traffic light is live (green, yellow, red, with queues at the red ones). Cars keep their distance and
-  their lane and give way at crossings.
-- **Taking over.** A made up person walks a few steps to their car. The Machine breaks into their handset
-  (root, microphone, messages, calls), their car (CAN bus), cameras they pass, and the traffic signals on
-  their route: signals ahead turn green for them and red for the cross traffic (cyan rings), with a live
-  terminal (commands, hex dumps, `ACCESS GRANTED`, `uid=0(root)`) and a panel of the systems under control.
-- **The chase.** Assets are sent after them: one chases from behind, two go ahead to an intercept point,
-  and the Machine forces a red light (or cuts the engine over the CAN bus) so the subject is held there.
-  The assets arrive with their routes, ETAs and sirens, arrows at the edge of the screen point to the ones
-  off screen, and the subject is intercepted. Then the view pulls back out to the globe and it picks someone
-  else somewhere else.
+  cities), lit by the people on it, with a counter of everyone on Earth (8,200,000,000 and counting up). It
+  looks at a random number of towns, some close and some from afar, then dives down to one.
+- **A satellite picture.** The city looks like satellite imagery, painted from the real streets and buildings of
+  OpenStreetMap: roofs in different colours with shadows, asphalt with kerbs and lane marks, grass and trees,
+  water, and place names. Cars and people move on it as seen from above (a roof and a shadow), and every
+  traffic light is live. 16 real cities (New York, London, Paris, Tokyo, Hong Kong, Rio, Dubai, Sydney,
+  Singapore, Berlin, Mexico City, Mumbai, Cape Town, Chicago, Istanbul, Buenos Aires) plus the home town; they
+  come in a shuffled order, all of them before any repeats.
+- **The camera never stops.** It drops onto a busy street, tracks someone, sweeps across the town, pulls back
+  to the whole neighbourhood, and goes somewhere else, with different distances each time (about 0.3 to 1.7
+  metres a pixel). The pictures are painted ahead of the camera in the background.
+- **Picking people out.** People near the middle get a box, most grey (irrelevant), a few yellow. Every few
+  seconds someone is detected, tracked, and broken into: a ring fills while the phone is attacked in steps
+  (resolving the handset, baseband exploit, root shell, pulling the profile, cross referencing), sometimes
+  refused and retried. Then they are classified (irrelevant, relevant, possible victim, possible perpetrator,
+  unknown) with a score and what was found, and the card fades away. Everything about them is made up.
 - **Other displays.** Display 2: population by region, what the Machine controls (counting up), live
   intrusions by city, live graphs (new people and devices, camera queries, face matches, network load,
-  threat index), a 24 hour activity heat map and assets by region (active, engaged, standing by).
-  Display 3: the subject file (who, where in the chase, the systems under control, the log, a speed graph,
-  the cameras hijacked, the people followed so far). The map is never repeated on another display.
+  threat index), a 24 hour activity heat map and how many people were classified as what. Display 3: the
+  target file (everyone being worked on with their progress, who was classified, a chart by type). The map is
+  never repeated on another display.
 - **No camera pictures.** They would have to be made up, and real live cameras cannot be used by a
   screensaver.
-- **Calm and fast.** The maps are painted into pictures ahead of the camera and copied to the screen; only
-  the moving things are drawn per frame (about 10 ms). The next city is loaded in the background while the
-  globe turns. The "session locked" message stays in the top left corner.
+- **Calm and fast.** The satellite pictures are copied to the screen and only the moving things are drawn per
+  frame (about 10 ms). The next city is loaded in the background while the globe turns. The "session locked"
+  message stays in the top left corner.
 
 Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver (after 10 minutes).
 
@@ -63,10 +52,10 @@ overpass-api.de. The saver itself never connects to anything. Map data (c) OpenS
 | --- | --- |
 | `Program.cs` | Command line modes, the lock on wake, error handling |
 | `Saver.cs` | The window, one per display, and the parts every scene shares |
-| `WorldScene.cs`, `GlobeRender.cs` | Display 1: the globe, choosing a person, diving in and pulling back out |
+| `WorldScene.cs`, `GlobeRender.cs` | Display 1: the globe, choosing a town, diving in and pulling back out |
 | `WorldSim.cs`, `WorldData.cs` | The world: population, live graphs, pings; Natural Earth data |
-| `MapScene.cs` | The home town from above: the map pictures, the devices, the camera that follows a person |
-| `Follow.cs` | One person's stretch of day, the systems the Machine breaks into, and the assets that chase and intercept them |
+| `SatScene.cs` | The satellite view of a city: the painted pictures, the camera director, the people and cars, the target cards |
+| `Targets.cs` | The people the Machine picks out: detect, track, break into, classify |
 | `Dash.cs` | The other displays: registry and subject file |
 | `Sim.cs` | The watch: devices moving on the streets, relevance, threats, assets, what the Machine says |
 | `Roads.cs` | The street network: where a car can drive, a person walk, and the shortest way between two places |
