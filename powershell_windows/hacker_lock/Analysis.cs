@@ -689,13 +689,40 @@ namespace HackerLock
             else if (mode == Mode.Analyse && sel != null && !(lost && sel.Cls < 0))
             {
                 float k = 1f - (float)Math.Exp(-dt * 5.0), tx = sel.X, ty = sel.Y;
-                Clamp(ref tx, ref ty, camZ);
-                camX += (tx - camX) * k; camY += (ty - camY) * k;
-                // a threat with units on the way: pull back so they can be seen coming in
-                if (sel.Cls == 2 && IncidentOf(sel) != null) { float tz = Math.Max(MinZoom(), 0.85f); if (camZ > tz) camZ += (tz - camZ) * (1f - (float)Math.Exp(-dt * 1.3)); }
+                Incident fi = sel.Cls == 2 ? IncidentOf(sel) : null; float fz;
+                if (fi != null && fi.State < 2 && FrameIncident(fi, out tx, out ty, out fz))
+                {
+                    // a threat with units on the way: the camera keeps the threat and the units in view, so it moves in as they close
+                    float kc = 1f - (float)Math.Exp(-dt * 2.2);
+                    camZ += (fz - camZ) * (1f - (float)Math.Exp(-dt * 1.6));
+                    Clamp(ref tx, ref ty, camZ);
+                    camX += (tx - camX) * kc; camY += (ty - camY) * kc;
+                }
+                else { Clamp(ref tx, ref ty, camZ); camX += (tx - camX) * k; camY += (ty - camY) * k; }
             }
             Clamp(ref camX, ref camY, camZ);
         }
+
+        // the box round the threat and the units that can be fitted in with it (nearest first, as far as the widest zoom out allows): where to look and how far to zoom
+        bool FrameIncident(Incident inc, out float cx, out float cy, out float zoom)
+        {
+            cx = inc.T.X; cy = inc.T.Y; zoom = 1f;
+            float x0 = inc.T.X, x1 = inc.T.X, y0 = inc.T.Y, y1 = inc.T.Y, zmin = MinZoom();
+            List<Unit> us = new List<Unit>();
+            foreach (Unit u in inc.U) if (!u.Leaving) us.Add(u);
+            Person tg = inc.T; us.Sort((a, b) => Dist(a.X, a.Y, tg.X, tg.Y).CompareTo(Dist(b.X, b.Y, tg.X, tg.Y)));
+            foreach (Unit u in us)
+            {
+                float nx0 = Math.Min(x0, u.X), nx1 = Math.Max(x1, u.X), ny0 = Math.Min(y0, u.Y), ny1 = Math.Max(y1, u.Y);
+                if (FitZoom(nx1 - nx0, ny1 - ny0) < zmin) continue;
+                x0 = nx0; x1 = nx1; y0 = ny0; y1 = ny1;
+            }
+            cx = (x0 + x1) / 2f; cy = (y0 + y1) / 2f;
+            zoom = Math.Max(zmin, Math.Min(2.6f, FitZoom(x1 - x0, y1 - y0)));
+            return true;
+        }
+
+        float FitZoom(float w, float h) { return Math.Min(mapW * 0.7f / Math.Max(w, 260f), mapH * 0.7f / Math.Max(h, 260f)); }
 
         // a few pings on people near a point: the machine checks them against the file and throws them out
         void Ping(float cx, float cy, float rad, bool viewOnly, int lo, int hi)
@@ -1292,7 +1319,18 @@ namespace HackerLock
                             for (int q = 0; q < 2; q++) { float a = ang + q * 1.5708f; g.DrawLine(pen, sx - (float)Math.Cos(a) * 2f * r, sy - (float)Math.Sin(a) * 2f * r, sx + (float)Math.Cos(a) * 2f * r, sy + (float)Math.Sin(a) * 2f * r); }
                         using (SolidBrush b = new SolidBrush(lc)) g.FillEllipse(b, sx - 1.8f * k, sy - 1.8f * k, 3.6f * k, 3.6f * k);
                     }
-                    if (!u.OnScene) using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 84, 163, 255))) g.DrawString(label, small, b, sx + 9f * k, sy - small.Height / 2f - 9f * k, sf);
+                    if (!u.Leaving)
+                    {
+                        // the assets are marked like the people: brackets (a ring that pulses while they are on the way) and a tag
+                        float bh = Math.Max(7f, (u.Kind == 3 ? 14f : 9f) * k);
+                        using (Pen hp = new Pen(Color.FromArgb(fl || u.OnScene ? 255 : 170, 84, 163, 255), 1.6f)) Brackets(g, hp, sx, sy, bh);
+                        if (!u.OnScene)
+                        {
+                            float pr = bh + 4f + (float)((t * 18.0) % 14.0);
+                            using (Pen rp = new Pen(Color.FromArgb((int)(150 * (1.0 - ((t * 18.0) % 14.0) / 14.0)), 84, 163, 255), 1f)) g.DrawEllipse(rp, sx - pr, sy - pr, 2 * pr, 2 * pr);
+                        }
+                        using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 84, 163, 255))) g.DrawString(label, small, b, sx + bh + 3f, sy - small.Height / 2f - bh, sf);
+                    }
                 }
             }
         }
