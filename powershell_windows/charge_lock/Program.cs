@@ -1,4 +1,4 @@
-// Charge Lock: a live view of electric charging in a real city (Zurich by default): the charging stations and the
+// Charge Lock: a live view of electric charging in the whole of Switzerland: the charging stations and the
 // drivers who use them. Display 1 is a map that glides between all the stations, a district, one busy station,
 // a single driver followed from the road to the connector and away, and the road drivers take to a station;
 // the other displays are walls of live graphs and tables (the stations, the drivers). A day runs in 20 minutes

@@ -109,6 +109,7 @@ namespace ChargeLock
         public float Hw, Hh;              // half size of the layout in metres
         public float Qx, Qy, Qdx = -1f, Qdy;   // where the line of waiting cars starts and which way it runs
         public bool OnLot;                // in a car park (else on the kerb of a street)
+        public bool Detail = true;        // where the map has every street and building (the close views keep to these)
         public float Gx, Gy, Gap;         // where the way in meets the car park, and how long the driveway from the street is
         public float Tx = 1f, Ty;         // which way the street runs where the cars turn in
         public int Busy, Faults, Charging, Plugging;
@@ -216,6 +217,19 @@ namespace ChargeLock
         static readonly string[] Brands = { "EWZ", "Migrol", "Electra", "Swisscharge", "Tesla", "Green Motion", "Plug'n Roll", "energie360" };
 
         public Geo Geo;
+        public bool AnyDetail;            // some stations are where the map has every street and building (then the close views keep to those)
+
+        // number plates of the cantons, more of them where more people live
+        static readonly string[] Cantons = { "ZH", "BE", "VD", "AG", "SG", "GE", "LU", "TI", "VS", "FR", "BS", "BL", "SO", "TG", "GR", "SZ", "NE", "ZG", "SH", "JU", "AR", "NW", "UR", "OW", "GL", "AI" };
+        static readonly int[] CantonW = { 20, 12, 9, 8, 6, 6, 5, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1 };
+
+        string NewPlate()
+        {
+            if (City.Name != "Switzerland") return PlatePrefix + " " + rnd.Next(100000, 999999);
+            int r = rnd.Next(100), k = 0;
+            while (k < Cantons.Length - 1 && (r -= CantonW[k]) >= 0) k++;
+            return Cantons[k] + " " + rnd.Next(100000, 999999);
+        }
 
         void BuildSites()
         {
@@ -275,6 +289,8 @@ namespace ChargeLock
                 s.Title = s.Name.Length == 0 ? where : s.Name.ToUpperInvariant() + (s.Name.Length <= 14 ? " " + where : "");
                 s.Id = Code + "-" + (10000 + (i * 7919 + 13) % 90000);
                 MakeConnectors(s);
+                s.Detail = City.InDetail(s.X, s.Y);
+                if (s.Detail) AnyDetail = true;
             }
             Sites = ok.ToArray();
         }
@@ -339,7 +355,7 @@ namespace ChargeLock
         {
             Car m = new Car();
             m.Id = rnd.Next(1000, 9999);
-            m.Plate = PlatePrefix + " " + rnd.Next(100000, 999999);
+            m.Plate = NewPlate();
             m.Fac = 0.8f + (float)rnd.NextDouble() * 0.4f;
             m.Paint = rnd.Next(6);
             int start = G.CarNodes[rnd.Next(G.CarNodes.Count)];
@@ -560,7 +576,7 @@ namespace ChargeLock
             Car m = new Car();
             m.Net = true; m.State = 6;
             m.Id = rnd.Next(1000, 9999);
-            m.Plate = PlatePrefix + " " + rnd.Next(100000, 999999);
+            m.Plate = NewPlate();
             m.Paint = rnd.Next(6);
             Profile(m);
             Conn cn = s.Cn[pick];

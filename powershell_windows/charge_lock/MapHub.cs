@@ -56,14 +56,14 @@ namespace ChargeLock
         // how much of the close-up to show: none while the station is small on the screen
         float HubDetailAmount(Site st, float kk)
         {
-            if (camZ < 4f) return 0f;
+            if (zn < 4f) return 0f;
             float px = 2f * Math.Max(st.Hw, st.Hh) * kk;
             return Pal.Smooth((px - 70f) / 70f);
         }
 
         void DrawHubDetail(Graphics g, float kk)
         {
-            if (camZ < 4f) return;
+            if (zn < 4f) return;
             for (int i = 0; i < s.Sites.Length; i++)
             {
                 Site st = s.Sites[i];

@@ -18,11 +18,18 @@ namespace ChargeLock
         static readonly Color[] RoadDim = { Color.FromArgb(112, 126, 142), Color.FromArgb(96, 110, 126), Color.FromArgb(80, 94, 110), Color.FromArgb(66, 78, 94), Color.FromArgb(54, 66, 80), Color.FromArgb(42, 54, 66), Color.FromArgb(32, 42, 52) };
         static readonly Color[] RoadReal = { Color.FromArgb(70, 72, 76), Color.FromArgb(68, 70, 74), Color.FromArgb(64, 66, 70), Color.FromArgb(62, 64, 68), Color.FromArgb(60, 62, 66), Color.FromArgb(58, 60, 64), Color.FromArgb(104, 96, 82) };
 
+        // which streets are drawn at this scale: a whole country shows its motorways and main roads, a city every lane
+        static int MaxClass(float kk) { return kk < 0.008f ? 1 : kk < 0.02f ? 2 : kk < 0.06f ? 3 : kk < 0.2f ? 4 : 6; }
+
+        // too small to see at this scale
+        static bool Tiny(Poly p, float kk) { return (p.MaxX - p.MinX) * kk < 1.5f && (p.MaxY - p.MinY) * kk < 1.5f; }
+
         // the real map. real: 0 is the dim map, 1 the photograph
         void Paint(Graphics g, float fx, float fy, float ax, float ay, float kk, float x0, float y0, float x1, float y1)
         {
             float real = Pal.Smooth((kk - 0.5f) / 1.1f);
             RectangleF clip = g.ClipBounds;
+            int maxCls = MaxClass(kk);
             g.SmoothingMode = SmoothingMode.HighSpeed;
 
             // the ground
@@ -34,7 +41,7 @@ namespace ChargeLock
             // a faint grid, every so many metres (only on the dim map)
             if (real < 0.99f)
             {
-                float[] steps = { 100f, 250f, 500f, 1000f, 2000f, 5000f };
+                float[] steps = { 100f, 250f, 500f, 1000f, 2000f, 5000f, 10000f, 25000f, 50000f };
                 float gs = steps[steps.Length - 1];
                 foreach (float st in steps) if (st * kk >= 130f) { gs = st; break; }
                 using (Pen grid = new Pen(Color.FromArgb((int)(14 * (1f - real)), 150, 190, 230), 1f))
@@ -49,7 +56,7 @@ namespace ChargeLock
             Color[] greenReal = { Color.FromArgb(70, 96, 54), Color.FromArgb(46, 72, 44), Color.FromArgb(104, 112, 62) };
             foreach (Poly p in c.Green)
             {
-                if (!Hit(p, x0, y0, x1, y1) || p.X.Length < 3) continue;
+                if (!Hit(p, x0, y0, x1, y1) || p.X.Length < 3 || Tiny(p, kk)) continue;
                 int k = Math.Min(2, p.Kind);
                 PointF[] pts = Pts(p, fx, fy, ax, ay, kk);
                 using (SolidBrush b = new SolidBrush(Art.Lerp(greenDim[k], greenReal[k], real))) g.FillPolygon(b, pts);
@@ -62,7 +69,7 @@ namespace ChargeLock
             {
                 foreach (Poly p in c.Water)
                 {
-                    if (!Hit(p, x0, y0, x1, y1)) continue;
+                    if (!Hit(p, x0, y0, x1, y1) || (p.Kind != 1 && Tiny(p, kk))) continue;
                     if (p.Kind == 1) { if (p.X.Length >= 2) g.DrawLines(river, Pts(p, fx, fy, ax, ay, kk)); }
                     else if (p.X.Length >= 3) g.FillPolygon(water, Pts(p, fx, fy, ax, ay, kk));
                 }
@@ -88,14 +95,14 @@ namespace ChargeLock
                 for (int cls = 5; cls >= 1; cls--)
                 {
                     float w = (WidthM[cls] + 2f * Pavement[cls]) * kk;
-                    if (w < 2f) continue;
+                    if (w < 2f || cls > maxCls) continue;
                     using (Pen pen = new Pen(Color.FromArgb((int)(255 * Pal.Smooth((real - 0.2f) / 0.5f)), 118, 117, 111), w))
                     {
                         pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
                         foreach (Poly p in c.Roads) if (p.Kind == cls && Hit(p, x0, y0, x1, y1) && p.X.Length >= 2) g.DrawLines(pen, Pts(p, fx, fy, ax, ay, kk));
                     }
                 }
-            for (int cls = 6; cls >= 0; cls--)
+            for (int cls = Math.Min(6, maxCls); cls >= 0; cls--)
                 using (Pen pen = new Pen(Art.Lerp(RoadDim[cls], RoadReal[cls], real), Math.Max(MinPx[cls], WidthM[cls] * kk)))
                 {
                     pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
@@ -155,6 +162,7 @@ namespace ChargeLock
             {
                 if (pl.X < x0 - 250f / kk || pl.X > x1 + 250f / kk || pl.Y < y0 || pl.Y > y1) continue;
                 if (pl.Kind == 3 && kk < 0.3f) continue;
+                if ((pl.Kind == 1 && kk < 0.012f) || (pl.Kind == 2 && kk < 0.05f)) continue;
                 string name = pl.Kind <= 1 ? Spaced(pl.Name.ToUpperInvariant()) : pl.Name.ToUpperInvariant();
                 Font font = pl.Kind <= 1 ? look.Small : look.Tiny;
                 SizeF sz = g.MeasureString(name, font);
@@ -175,6 +183,7 @@ namespace ChargeLock
 
         void DrawRoofs(Graphics g, float fx, float fy, float ax, float ay, float kk, float x0, float y0, float x1, float y1, float real)
         {
+            if (kk < 0.1f) return;
             bool outline = kk > 0.3f;
             using (SolidBrush dimB = new SolidBrush(Color.FromArgb(15, 22, 31)))
             using (Pen dimEdge = new Pen(Color.FromArgb(34, 48, 64), 1f))
