@@ -7,7 +7,7 @@ A Person of Interest style screensaver, built up one step at a time.
 - **Display 1** is a made up city from above (districts with their own street grids, avenues and a ring road, a river and
   a lake, parks, lots and buildings) with the camera drifting over it and thousands of people (white dots) and cars (amber
   bars) on its streets. They keep to the streets that are really there, people on the pavement and cars in their lane, each
-  going its own way on its own side, and they keep their distance and stop behind the one in front. The Machine puts a box
+  going its own way on its own side, and they keep their distance, stop behind the one in front, give way at crossings (the one nearer to it goes first), and do not turn or turn round into someone. Cars go at about 40 to 60 km/h and people at a brisk walk. The Machine puts a box
   round every one of them (white: irrelevant, yellow: relevant, red: threat) and writes the number of the relevant ones.
   Every half minute or so it picks one person who matters, the camera goes to them and follows them for a while, with
   their trail behind them and their file (number, name, class, where, speed, how long) top right, then lets go.

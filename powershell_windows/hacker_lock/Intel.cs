@@ -150,7 +150,7 @@ namespace HackerLock
                 double since = (DateTime.UtcNow - Started).TotalSeconds - Intel.SubSince;
                 string[] lines = {
                     "NAME      " + Intel.SubName, "CLASS     " + Intel.ClassName[Intel.SubClass], "WHERE     " + Intel.SubWhere,
-                    "SPEED     " + (Intel.SubSpeed * 0.27f).ToString("0.0", ci) + " M/S", "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
+                    "SPEED     " + (Intel.SubSpeed * 1.3f).ToString("0.0", ci) + " M/S", "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
                 for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(lines[i], look.Term, b, sx + 14f, sy + 120f + i * 24f);
             }
         }
