@@ -77,38 +77,34 @@ namespace ChargeLock
         void DrawHub(Graphics g, Site st, int si, float h, float kk)
         {
             double t = Secs();
-            const float off = 5.85f;   // from the middle of a bay to the middle of its lane
-            // the car park
-            PointF a = S(st.X - st.Hw, st.Y + st.Hh);
-            float sw = st.Hw * 2f * kk, sh = st.Hh * 2f * kk;
-            g.FillRectangle(Ink.B(Pal.Af(0.74 * h, Color.FromArgb(14, 20, 28))), a.X, a.Y, sw, sh);
-            g.DrawRectangle(Ink.P(Pal.Af(0.55 * h, Pal.Cyan), 1.4f), a.X, a.Y, sw, sh);
-            // the lanes the cars drive in
-            List<float> lanes = new List<float>();
-            foreach (Conn cn in st.Cn) { float ly = cn.By + cn.Face * off; bool have = false; foreach (float q in lanes) if (Math.Abs(q - ly) < 0.5f) have = true; if (!have) lanes.Add(ly); }
-            foreach (float ly in lanes)
-            {
-                PointF p0 = S(st.X - st.Hw + 1f, ly), p1 = S(st.X + st.Hw - 1f, ly);
-                Pen dash = new Pen(Pal.Af(0.30 * h, Pal.Muted), 1.2f); dash.DashPattern = new float[] { 6f, 6f };
-                g.DrawLine(dash, p0, p1); dash.Dispose();
-            }
-            // the bays
+            // the bays: the state of each one as a tint on the ground, and the charger post
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             for (int j = 0; j < st.Cn.Length; j++)
             {
                 Conn cn = st.Cn[j];
-                PointF bp = S(cn.Bx, cn.By);
-                float bw = 3.0f * kk, bh = 5.0f * kk;
                 Color bc = ConnColor(cn);
-                g.FillRectangle(Ink.B(Pal.Af((cn.Car != null ? 0.18 : 0.10) * h, bc)), bp.X - bw / 2f, bp.Y - bh / 2f, bw, bh);
-                g.DrawRectangle(Ink.P(Pal.Af((cn.Car != null ? 0.85 : 0.5) * h, bc), 1.2f), bp.X - bw / 2f, bp.Y - bh / 2f, bw, bh);
-                // the charger post at the lane end of the bay: purple for fast (DC), light blue for slow (AC)
-                PointF pp = S(cn.Bx, cn.By + cn.Face * 2.9f);
-                float ps = Math.Max(5f, 0.7f * kk);
-                g.FillRectangle(Ink.B(Pal.Af(h, cn.Dc ? Pal.Dc : Pal.Ac)), pp.X - ps / 2f, pp.Y - ps / 2f, ps, ps);
+                float len = st.OnLot ? Geo.BayL : 5.4f, wid = st.OnLot ? Geo.BayW : 2.3f;
+                float px = -cn.Fy, py = cn.Fx, hl = len / 2f, hw = wid / 2f;
+                PointF[] q = {
+                    S(cn.Bx + cn.Fx * hl + px * hw, cn.By + cn.Fy * hl + py * hw), S(cn.Bx + cn.Fx * hl - px * hw, cn.By + cn.Fy * hl - py * hw),
+                    S(cn.Bx - cn.Fx * hl - px * hw, cn.By - cn.Fy * hl - py * hw), S(cn.Bx - cn.Fx * hl + px * hw, cn.By - cn.Fy * hl + py * hw) };
+                g.FillPolygon(Ink.B(Pal.Af((cn.Car != null ? 0.26 : 0.16) * h, bc)), q);
+                g.DrawPolygon(Ink.P(Pal.Af((cn.Car != null ? 0.9 : 0.55) * h, bc), 1.4f), q);
+                // the charger post: a small pedestal with a light on top, purple for fast (DC), light blue for slow (AC)
+                PointF pp = S(cn.Postx, cn.Posty);
+                float ps = Math.Max(4f, 0.5f * kk);
+                GraphicsState gs = g.Save();
+                g.TranslateTransform(pp.X, pp.Y); g.RotateTransform((float)(Math.Atan2(-cn.Fy, cn.Fx) * 180.0 / Math.PI));
+                g.FillRectangle(Ink.B(Pal.Af(0.5 * h, Color.Black)), -ps * 0.5f + ps * 0.25f, -ps * 0.7f + ps * 0.3f, ps, ps * 1.4f);
+                g.FillRectangle(Ink.B(Pal.Af(h, Color.FromArgb(206, 210, 214))), -ps * 0.5f, -ps * 0.7f, ps, ps * 1.4f);
+                g.FillRectangle(Ink.B(Pal.Af(h, cn.Dc ? Pal.Dc : Pal.Ac)), -ps * 0.5f, -ps * 0.7f, ps * 0.45f, ps * 1.4f);
+                g.Restore(gs);
+                PointF bp = S(cn.Bx, cn.By);
                 if (kk * 3.2f > 34f && cn.Car == null)
-                    Ink.C(g, cn.State == 2 ? "FAULT" : (int)cn.MaxKw + " KW", look.Lab, Pal.Af(h, bc), bp.X, bp.Y - 6f);
+                    Ink.C(g, cn.State == 2 ? "FAULT" : (int)cn.MaxKw + " KW", look.Lab, Pal.Af(h, Color.FromArgb(236, 240, 244)), bp.X, bp.Y - 6f);
                 if (cn.State == 2)
                 {
+                    float bw = wid * kk;
                     Pen x = Ink.P(Pal.Af(0.9 * h, Pal.Fault), 2f);
                     g.DrawLine(x, bp.X - bw * 0.3f, bp.Y - bw * 0.3f, bp.X + bw * 0.3f, bp.Y + bw * 0.3f);
                     g.DrawLine(x, bp.X - bw * 0.3f, bp.Y + bw * 0.3f, bp.X + bw * 0.3f, bp.Y - bw * 0.3f);
@@ -124,6 +120,8 @@ namespace ChargeLock
             foreach (Conn cn in st.Cn) if (cn.Car != null && cn.Car.Net) DrawHubCar(g, cn.Car, st, kk, h, t);
             for (int li = 0; li < s.leaving.Count; li++) { Car m = s.leaving[li]; if (m.Net && m.Site == si) DrawHubCar(g, m, st, kk, h, t); }
             // the line of waiting cars
+            PointF a = S(st.X - st.Hw, st.Y + st.Hh);
+            float sh = st.Hh * 2f * kk;
             if (st.Queue.Count > 0)
             {
                 float qx, qy; s.QueuePos(st, 0, out qx, out qy);
@@ -151,26 +149,20 @@ namespace ChargeLock
             if (!On(p, 60f)) return;
             // which way it points
             double dx, dy;
-            if (m.State == 4 || m.State == 3) { Conn cn0 = st.Cn[Math.Max(0, Math.Min(st.Cn.Length - 1, m.Conn))]; dx = 0.0; dy = cn0.Face; if (m.State == 3) { dx = m.Tx - m.Px; dy = m.Ty - m.Py; } }
-            else if (m.State == 5) { dx = m.Tx - m.Px; dy = m.Ty - m.Py; }
-            else { dx = 1.0; dy = 0.0; }
-            if (Math.Abs(dx) + Math.Abs(dy) < 0.01) dy = 1.0;
+            if (m.State == 4) { Conn cn0 = st.Cn[Math.Max(0, Math.Min(st.Cn.Length - 1, m.Conn))]; dx = cn0.Fx; dy = cn0.Fy; }
+            else if (m.State == 2) { dx = -st.Qdx; dy = -st.Qdy; }
+            else { dx = m.Hx; dy = m.Hy; }
+            if (Math.Abs(dx) + Math.Abs(dy) < 0.01) dx = 1.0;
             float ang = (float)(Math.Atan2(-dy, dx) * 180.0 / Math.PI);
-            float L = 4.4f * kk, Wd = 1.9f * kk;
-            Color paint = Paints[Math.Abs(m.Paint) % Paints.Length];
-            GraphicsState gs = g.Save();
-            g.TranslateTransform(p.X, p.Y); g.RotateTransform(ang);
-            g.FillRectangle(Ink.B(Pal.Af(0.97 * h, paint)), -L / 2f, -Wd / 2f, L, Wd);
-            g.FillRectangle(Ink.B(Pal.Af(0.85 * h, Color.FromArgb(20, 26, 34))), L * 0.12f, -Wd * 0.38f, L * 0.24f, Wd * 0.76f);
-            g.FillRectangle(Ink.B(Pal.Af(0.95 * h, Pal.White)), L / 2f - 2f, -Wd * 0.4f, 2f, Math.Max(2f, Wd * 0.22f));
-            g.FillRectangle(Ink.B(Pal.Af(0.95 * h, Pal.White)), L / 2f - 2f, Wd * 0.18f, 2f, Math.Max(2f, Wd * 0.22f));
-            g.DrawRectangle(Ink.P(Pal.Af(0.8 * h, m.State == 2 ? Pal.Queued : Pal.Pale), 1f), -L / 2f, -Wd / 2f, L, Wd);
-            g.Restore(gs);
+            float L = 4.4f * kk, Wd = 1.8f * kk;
+            Color paint = Art.CarColours[Math.Abs(m.Paint * 3 + m.Id) % Art.CarColours.Length];
+            Art.Car(g, p.X, p.Y, ang, L, Wd, paint, h);
+            if (m.State == 2) g.DrawRectangle(Ink.P(Pal.Af(0.5 * h, Pal.Queued), 1.2f), p.X - Wd * 0.9f, p.Y - Wd * 0.9f, Wd * 1.8f, Wd * 1.8f);
             if (m.State == 2) { Ink.T(g, (int)Math.Round(m.Soc * 100f) + "%", look.Lab, Pal.Af(h, Pal.Queued), p.X - 10f, p.Y - Wd / 2f - 14f); }
             if (m.State != 4) return;
             Conn cn = st.Cn[m.Conn];
             // the beam from the charger post into the car: thicker and brighter for more power; violet when held back
-            PointF pp = S(cn.Bx, cn.By + cn.Face * 2.9f);
+            PointF pp = S(cn.Postx, cn.Posty);
             bool held = st.Fac < 0.9f;
             Color bcol = held ? Pal.Violet : cn.Dc ? Pal.Dc : Pal.Charging;
             float bwid = 1.5f + 4.5f * Math.Min(1f, m.Kw / 150f);

@@ -142,82 +142,6 @@ namespace ChargeLock
             return r;
         }
 
-        // the real map, dim: streets, buildings, water and green areas, only so the stations and the cars have a place to be
-        void Paint(Graphics g, float fx, float fy, float ax, float ay, float kk, float x0, float y0, float x1, float y1)
-        {
-            // a faint grid, every so many metres
-            float[] steps = { 100f, 250f, 500f, 1000f, 2000f, 5000f };
-            float gs = steps[steps.Length - 1];
-            foreach (float st in steps) if (st * kk >= 130f) { gs = st; break; }
-            g.SmoothingMode = SmoothingMode.HighSpeed;
-            using (Pen grid = new Pen(Color.FromArgb(14, 150, 190, 230), 1f))
-            {
-                for (float gx = (float)Math.Ceiling(x0 / gs) * gs; gx < x1; gx += gs)
-                {
-                    float sx = ax + kk * (gx - fx);
-                    g.DrawLine(grid, sx, ay - kk * (y1 - fy), sx, ay - kk * (y0 - fy));
-                }
-                for (float gy = (float)Math.Ceiling(y0 / gs) * gs; gy < y1; gy += gs)
-                {
-                    float sy = ay - kk * (gy - fy);
-                    g.DrawLine(grid, ax + kk * (x0 - fx), sy, ax + kk * (x1 - fx), sy);
-                }
-            }
-
-            // green areas and water
-            Color[] greens = { Color.FromArgb(8, 24, 20), Color.FromArgb(7, 20, 17), Color.FromArgb(8, 18, 16) };
-            foreach (Poly p in c.Green)
-            {
-                if (!Hit(p, x0, y0, x1, y1) || p.X.Length < 3) continue;
-                using (SolidBrush b = new SolidBrush(greens[Math.Min(2, p.Kind)])) g.FillPolygon(b, Pts(p, fx, fy, ax, ay, kk));
-            }
-            using (SolidBrush water = new SolidBrush(Color.FromArgb(7, 20, 40)))
-            using (Pen river = new Pen(Color.FromArgb(24, 62, 120), Math.Max(1.2f, 3f * kk)))
-                foreach (Poly p in c.Water)
-                {
-                    if (!Hit(p, x0, y0, x1, y1)) continue;
-                    if (p.Kind == 1) { if (p.X.Length >= 2) g.DrawLines(river, Pts(p, fx, fy, ax, ay, kk)); }
-                    else if (p.X.Length >= 3) g.FillPolygon(water, Pts(p, fx, fy, ax, ay, kk));
-                }
-
-            // buildings
-            bool outline = kk > 0.3f;
-            using (SolidBrush bf = new SolidBrush(Color.FromArgb(15, 22, 31)))
-            using (Pen edge = new Pen(Color.FromArgb(34, 48, 64), 1f))
-                foreach (Poly p in c.Buildings)
-                {
-                    if (!Hit(p, x0, y0, x1, y1) || p.X.Length < 3) continue;
-                    PointF[] pts = Pts(p, fx, fy, ax, ay, kk);
-                    g.FillPolygon(bf, pts);
-                    if (outline) g.DrawPolygon(edge, pts);
-                }
-
-            // streets: the small ones first so the big ones lie on top
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            float[] widthM = { 14f, 10f, 8f, 7f, 5.5f, 3.5f, 1.6f };
-            float[] minPx = { 1.9f, 1.6f, 1.4f, 1.2f, 1.0f, 0.8f, 0.6f };
-            Color[] roadCol = { Color.FromArgb(112, 126, 142), Color.FromArgb(96, 110, 126), Color.FromArgb(80, 94, 110), Color.FromArgb(66, 78, 94), Color.FromArgb(54, 66, 80), Color.FromArgb(42, 54, 66), Color.FromArgb(32, 42, 52) };
-            for (int cls = 6; cls >= 0; cls--)
-                using (Pen pen = new Pen(roadCol[cls], Math.Max(minPx[cls], widthM[cls] * kk)))
-                {
-                    pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
-                    foreach (Poly p in c.Roads) if (p.Kind == cls && Hit(p, x0, y0, x1, y1) && p.X.Length >= 2) g.DrawLines(pen, Pts(p, fx, fy, ax, ay, kk));
-                }
-
-            // places
-            foreach (Place pl in c.Places)
-            {
-                if (pl.X < x0 - 250f / kk || pl.X > x1 + 250f / kk || pl.Y < y0 || pl.Y > y1) continue;
-                if (pl.Kind == 3 && kk < 0.3f) continue;
-                string name = pl.Kind <= 1 ? Spaced(pl.Name.ToUpperInvariant()) : pl.Name.ToUpperInvariant();
-                Font font = pl.Kind <= 1 ? look.Small : look.Tiny;
-                SizeF sz = g.MeasureString(name, font);
-                float sx = ax + kk * (pl.X - fx), sy = ay - kk * (pl.Y - fy);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(pl.Kind <= 1 ? 120 : 84, 170, 200, 225)))
-                    g.DrawString(name, font, b, sx - sz.Width / 2f, sy - 7f);
-            }
-        }
-
         static string Spaced(string str)
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
@@ -523,7 +447,8 @@ namespace ChargeLock
 
         float HubZoomOf(Site st)
         {
-            float ex = 2f * st.Hw + 24f, ey = 2f * st.Hh + 12f;
+            // a big station is not shown whole: the camera comes in on a handful of its bays, so the cars and the markings are big enough to see
+            float ex = Math.Min(2f * st.Hw, 46f) + 22f, ey = Math.Min(2f * st.Hh, 30f) + 12f;
             return Math.Max(14f, Math.Min(110f, Math.Min(Math.Max(380f, W - 470f - 640f) * 0.9f / ex, 0.6f * H / ey) / k0));
         }
 
@@ -531,7 +456,11 @@ namespace ChargeLock
         {
             int si = BusySite(true);
             Site st = s.Sites[si];
-            v.Site = si; v.Fx = st.X - 8f; v.Fy = st.Y;
+            v.Site = si;
+            // on the bay that is doing the most
+            Conn focus = null; float fk = -1f;
+            foreach (Conn cn in st.Cn) { float sc = (cn.Car != null ? 10f + cn.Kw : 0f) + (float)rnd.NextDouble() * 6f; if (sc > fk) { fk = sc; focus = cn; } }
+            if (focus != null && st.Cn.Length > 8) { v.Fx = focus.Bx - 6f; v.Fy = focus.By; } else { v.Fx = st.X - 8f; v.Fy = st.Y; }
             v.Zoom = HubZoomOf(st);
             v.Dur = 22.0 + rnd.NextDouble() * 14.0;
         }
@@ -939,7 +868,9 @@ namespace ChargeLock
                     case 4: col = Pal.Charging; al = 1f; break;
                     default: col = Pal.Free; al = 0.9f; break;
                 }
-                if (detail && (m.State == 0 || m.State == 1 || m.State == 5))
+                if (detail && kk * 4.2f > 16f && (m.State == 0 || m.State == 1 || m.State == 5))
+                    Art.Car(g, p.X, p.Y, (float)(Math.Atan2(-m.Dy, m.Dx) * 180.0 / Math.PI), carLen, carW, Art.CarColours[Math.Abs(m.Paint * 3 + m.Id) % Art.CarColours.Length], 1f);
+                else if (detail && (m.State == 0 || m.State == 1 || m.State == 5))
                     g.DrawLine(Ink.P(Pal.Af(al, col), carW), p.X - m.Dx * carLen / 2f, p.Y + m.Dy * carLen / 2f, p.X + m.Dx * carLen / 2f, p.Y - m.Dy * carLen / 2f);
                 else
                 {

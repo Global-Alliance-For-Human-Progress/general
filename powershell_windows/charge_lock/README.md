@@ -1,8 +1,9 @@
 # Charge Lock
 
 A live view of electric charging in a real city (Zurich by default): the charging stations and the drivers who
-use them, and nothing else. The map is real (OpenStreetMap: streets, buildings, water, and every real charging
-station with its connectors), but dim, so the stations and the cars stand out. The numbers are made up, but they
+use them, and nothing else. The map is real (OpenStreetMap: streets, buildings, water, trees, crossings, the car parks
+and every real charging station with its connectors). From far away it is dim, so the stations and the cars stand out;
+as the camera comes close it turns into what an aerial photograph of the same place shows. The numbers are made up, but they
 follow one consistent simulation, so what the map shows and what the graphs show always agree.
 
 ## The size of the network
@@ -16,6 +17,17 @@ station a few wait. The 1,400 drivers you see on the streets are a sample of the
 and look for a station when their battery is low, and the "on the way" and "on the road" numbers for the whole fleet
 are scaled from them. A few hundred charge points are out of service at any time. At the start the whole day before
 is simulated (about six seconds).
+
+## Where the bays are
+
+No bay floats in a box. Every charging bay is on a real car park of the city (the polygons and the mapped parking
+bays of OpenStreetMap), laid out the way a car park is: rows of bays aligned with the car park (or with the bays that
+are mapped in it), two rows nose to nose with an aisle between, a charger post at the head of each bay, the way in
+from the street. The small stations are along the kerb of a real street, parallel to it, on the side traffic keeps to.
+Real stations stand where the map says they do, the rest of the network on real car parks and kerbs, at most about
+40% of a car park. Close up you see asphalt, kerbs and pavements, painted lines, zebra crossings where the map has
+them, the other cars parked in the free bays and along the kerb, roofs with shadows, trees and water; the charging bays
+are green. Cars drive in from the street, along the aisle and into their bay, and out again.
 
 ## The drivers and the day
 
@@ -72,7 +84,7 @@ Hacker Lock holds that slot, only one of them can start by itself.
     pwsh -File make-city.ps1 -Name Bern                find the place by name
     pwsh -File make-city.ps1 -Here -Use                the place Windows says you are at now
 
-`make-city.ps1` downloads the map from OpenStreetMap into `city\<name>`; `-Use` makes it the one shown (then run
+`make-city.ps1` downloads the map from OpenStreetMap (streets, buildings, water, green areas, car parks, parking bays, trees, crossings, charging stations) into `city\<name>`; `-Use` makes it the one shown (then run
 `install.ps1` again so the map is copied to the installed program). It is the only thing that uses the network,
 and only when you run it. The saver itself never connects to anything. Map data
 (c) OpenStreetMap contributors, ODbL.
@@ -88,6 +100,8 @@ and only when you run it. The saver itself never connects to anything. Map data
 | `Series.cs` | The one-sample-a-second windows the graphs read |
 | `MapScene.cs` | Display 1: the map pictures, the camera, the director, the stations and the drivers |
 | `MapHub.cs` | Display 1: the station close-up, the cards, the network box |
+| `MapPaint.cs`, `Art.cs` | The ground: the dim map from far away and the aerial look close up (asphalt, markings, parked cars, roofs, trees); the car and tree pictures |
+| `Lots.cs` | Where the bays are: real car parks and street kerbs, bay layout, the way in from the street |
 | `Charts.cs`, `Dash.cs` | Displays 2 and 3: chart parts and the two dashboards |
 | `Roads.cs` | The street network and shortest ways over it |
 | `CityData.cs` | Reads the city files |

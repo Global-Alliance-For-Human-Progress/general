@@ -315,6 +315,65 @@ static class MakeCity
             Save(outDir, "chargers.txt", lines);
         }
 
+        if (Todo(outDir, "parking.txt"))
+        {
+            // car parks (surface ones and street side ones, not underground or multi storey): kind 0 surface, 1 street side; the name field holds the capacity
+            Console.WriteLine("car parks");
+            lines = new List<string>();
+            foreach (object o in Query("way[\"amenity\"=\"parking\"](" + bbox + ");out geom;"))
+            {
+                Dictionary<string, object> el = D(o);
+                string type = Tag(el, "parking") ?? "surface";
+                if (type == "underground" || type == "multi-storey" || type == "rooftop") continue;
+                if (Tag(el, "access") == "private" && Tag(el, "parking") == null) continue;
+                List<double[]> p = Geom(el.ContainsKey("geometry") ? el["geometry"] : null);
+                if (p.Count < 4) continue;
+                string cap = Tag(el, "capacity") ?? "";
+                int capN; if (!int.TryParse(cap, out capN)) capN = 0;
+                lines.Add((type == "street_side" || type == "lane" ? 1 : 0) + "|" + capN + "|" + Enc(p));
+            }
+            Save(outDir, "parking.txt", lines);
+        }
+
+        if (Todo(outDir, "spaces.txt"))
+        {
+            // the single parking bays that are mapped: kind 0 normal, 1 disabled
+            Console.WriteLine("parking bays");
+            lines = new List<string>();
+            foreach (object o in Query("way[\"amenity\"=\"parking_space\"](" + bbox + ");out geom;"))
+            {
+                Dictionary<string, object> el = D(o);
+                List<double[]> p = Geom(el.ContainsKey("geometry") ? el["geometry"] : null);
+                if (p.Count < 4) continue;
+                lines.Add((Tag(el, "parking_space") == "disabled" ? 1 : 0) + "||" + Enc(p));
+            }
+            Save(outDir, "spaces.txt", lines);
+        }
+
+        if (Todo(outDir, "trees.txt"))
+        {
+            Console.WriteLine("trees");
+            lines = new List<string>();
+            foreach (object o in Query("node[\"natural\"=\"tree\"](" + bbox + ");out skel;"))
+            {
+                Dictionary<string, object> el = D(o);
+                lines.Add(Math.Round(Mx(Num(el["lon"])) * 10) + "," + Math.Round(My(Num(el["lat"])) * 10));
+            }
+            Save(outDir, "trees.txt", lines);
+        }
+
+        if (Todo(outDir, "crossings.txt"))
+        {
+            Console.WriteLine("crossings");
+            lines = new List<string>();
+            foreach (object o in Query("node[\"highway\"=\"crossing\"](" + bbox + ");out skel;"))
+            {
+                Dictionary<string, object> el = D(o);
+                lines.Add(Math.Round(Mx(Num(el["lon"])) * 10) + "," + Math.Round(My(Num(el["lat"])) * 10));
+            }
+            Save(outDir, "crossings.txt", lines);
+        }
+
         File.WriteAllText(Path.Combine(outDir, "meta.txt"),
             "name=" + name + "\nlat0=" + lat0.ToString("0.000000", Ci) + "\nlon0=" + lon0.ToString("0.000000", Ci) +
             "\nhalfw=" + halfW.ToString("0", Ci) + "\nhalfh=" + halfH.ToString("0", Ci) +
