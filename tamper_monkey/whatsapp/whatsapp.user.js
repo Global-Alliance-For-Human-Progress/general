@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Web Keep Alive, Emoji Triple Click, Chat List Scroll Lock and Hidden Chats Search
 // @namespace    https://web.whatsapp.com/
-// @version      2026.12.31.8
+// @version      2026.12.31.9
 // @description  Keeps WhatsApp Web connected and synced while its tab is in the background, lets a triple click anywhere on an emoji-only message select the whole message, and has an on/off button that keeps the chat list scrolled where you left it when a sent message would otherwise throw it back to the top, and a second on/off button that hides all chats and search results until you press Enter in the search bar. Both buttons show just an emoji (the text appears on hover), can be dragged anywhere and remember their position
 // @match        https://web.whatsapp.com/*
 // @run-at       document-start
@@ -193,8 +193,11 @@
   // opacity 0 (not display or visibility) keeps the list laid out so search and Enter still work
   // underneath, and it also hides children that set their own visibility: visible
   const hideStyle = document.createElement('style');
-  hideStyle.textContent = 'html.tm-wa-hide-chats #pane-side,' +
-    'html.tm-wa-hide-chats [data-testid="chat-list-search-container"] ~ * { opacity: 0 !important; pointer-events: none !important; }';
+  // Children set pointer-events: auto themselves (the chat list does), which beats the parent's
+  // none, so the rules also cover every descendant or the hidden chats could still be clicked
+  const HIDE_ROOTS = 'html.tm-wa-hide-chats #pane-side, html.tm-wa-hide-chats [data-testid="chat-list-search-container"] ~ *';
+  hideStyle.textContent = HIDE_ROOTS + ' { opacity: 0 !important; }' +
+    HIDE_ROOTS.split(', ').map((r) => r + ', ' + r + ' *').join(', ') + ' { pointer-events: none !important; }';
   document.documentElement.appendChild(hideStyle);
 
   const getSearchInput = () => document.querySelector(SEARCH_INPUT);
@@ -308,7 +311,7 @@
   });
 
   // Diagnostics for a browser where the option does not seem to work
-  console.log('[WhatsApp helper] running, version 2026.12.31.8, hide chats until Enter:', privateSearch ? 'ON' : 'OFF');
+  console.log('[WhatsApp helper] running, version 2026.12.31.9, hide chats until Enter:', privateSearch ? 'ON' : 'OFF');
   setTimeout(() => {
     if (!getSearchInput()) console.warn('[WhatsApp helper] search box not found, hide chats until Enter cannot work here');
     if (!getPane()) console.warn('[WhatsApp helper] chat list (#pane-side) not found');
