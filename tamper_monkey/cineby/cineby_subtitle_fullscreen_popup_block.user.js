@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cineby: Subtitle Fullscreen Fix + Popup Blocker
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.06
+// @version      2026.12.08
 // @description  Keeps subtitles visible in fullscreen on cineby.xyz, blocks ad popups / new tabs opened by clicks (e.g. on pause) and keeps arrow keys controlling the player after focus drifts
 // @author       Liam
 // @match        https://cineby.xyz/*
@@ -19,6 +19,9 @@
 (function () {
     'use strict';
 
+    // DEBUG (temporary): proves the script was injected, before any early return.
+    console.log('[cineby-debug] injected', location.href, 'frame:', window !== window.top, performance.now().toFixed(0) + 'ms');
+
     // ---- Popup / new tab blocker ----
     // Runs at document-start in every frame (the player iframe included) so the overrides
     // are in place before the page's ad code. Ads open tabs via window.open, via
@@ -27,9 +30,16 @@
     const CINEBY = /(^|\.)cineby\.[a-z]+$/i;
     const hostOf = u => { try { return new URL(u).hostname; } catch (e) { return ''; } };
     const ancestors = (location.ancestorOrigins && Array.from(location.ancestorOrigins)) || [];
+    const isFrame = window !== window.top;
+    // The player iframe uses referrerpolicy="no-referrer" and Firefox has no ancestorOrigins,
+    // so in that case the embedding page cannot be seen. A frame with no visible parent info
+    // is treated as embedded, otherwise the blockers would never run inside the player.
+    const parentUnknown = isFrame && ancestors.length === 0 && !document.referrer;
     const inCineby = CINEBY.test(location.hostname) ||
         ancestors.some(o => CINEBY.test(hostOf(o))) ||
-        (document.referrer && CINEBY.test(hostOf(document.referrer)));
+        (document.referrer && CINEBY.test(hostOf(document.referrer))) ||
+        parentUnknown;
+    console.log('[cineby-debug] gate', { inCineby, isFrame, ancestors, referrer: document.referrer });
     if (!inCineby) return;
 
     const isBlankTarget = t => {
