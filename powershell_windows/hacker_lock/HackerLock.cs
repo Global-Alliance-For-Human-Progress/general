@@ -12,7 +12,7 @@
 //
 // Each display shows something different, as one wide extended screen rather than copies:
 //   primary  the main scene: Matrix rain, hacking terminal, relationship graph, SESSION LOCKED
-//   next     RELATIONSHIP GRAPH: a large live graph of subjects with a live subject list
+//   next     RELATIONSHIP GRAPH: a large live graph of subjects over dimmed rain, with a live subject list
 //   next     NETWORK: a full-height terminal beside a drifting node graph
 //   next     NUMBERS: rain with a "number received" card and analysis bars
 // (a fifth display starts the cycle again from RELATIONSHIP GRAPH)
@@ -265,7 +265,7 @@ namespace HackerLock
             back = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
             using (Graphics g = Graphics.FromImage(back))
             {
-                g.Clear(Color.FromArgb(5, 8, 7));
+                g.Clear(role == 1 ? Color.Transparent : Color.FromArgb(5, 8, 7)); // the graph display lets the rain show through
                 using (Pen fine = new Pen(Color.FromArgb(16, 120, 255, 170), 1f))
                 using (Pen coarse = new Pen(Color.FromArgb(30, 120, 255, 170), 1f))
                 {
@@ -377,7 +377,7 @@ namespace HackerLock
         void Advance()
         {
             frames++;
-            if (role == 0 || role == 3) StepRain();
+            if (role == 0 || role == 1 || role == 3) StepRain();
             if (role == 2) StepNodes();
             if (role == 3) StepNumbers();
             if (role == 0 || role == 1) StepPeople();
@@ -616,7 +616,17 @@ namespace HackerLock
         {
             Graphics g = e.Graphics;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            if (role == 1 || role == 2) g.DrawImageUnscaled(back, 0, 0); else g.DrawImageUnscaled(buf, 0, 0);
+            if (role == 2) g.DrawImageUnscaled(back, 0, 0);
+            else
+            {
+                g.DrawImageUnscaled(buf, 0, 0);
+                if (role == 1)
+                {
+                    // Rain behind the graph, dimmed so the labels stay readable, with the grid over it.
+                    using (SolidBrush shade = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shade, 0, 0, Width, Height);
+                    g.DrawImageUnscaled(back, 0, 0);
+                }
+            }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             if (role == 0 || role == 1) DrawPeople(g);
             if (role == 2) DrawNodes(g);
