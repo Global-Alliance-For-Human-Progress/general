@@ -41,7 +41,7 @@ namespace HackerLock
         readonly List<float> candZoom = new List<float>();
         readonly List<string> candLink = new List<string>();       // why the Machine went from the previous place to this one
         readonly List<int> deck = new List<int>();                  // the cities not visited yet in this round
-        double TurnSecs = 7.0, PerCity = 0.95;
+        double TurnSecs = 7.0, PerCity = 4.5;
         int subjKind, nextCity = -1;
         string subjName = "";
 
@@ -223,8 +223,8 @@ namespace HackerLock
             }
             // the scans are a trail: every place is tied to the one before it (a call, a transfer, a flight, a shared
             // device) and the trail ends at the subject. It is built backwards from the subject's city.
-            int looks = 3 + rnd.Next(4);
-            PerCity = 1.7 + rnd.NextDouble() * 1.3;
+            int looks = 3 + rnd.Next(3);
+            PerCity = 4.5 + rnd.NextDouble() * 1.5;      // long enough to see the link run and read it
             List<int> chain = new List<int>();
             chain.Add(nextCity);
             for (int i = 0; i < looks; i++) chain.Insert(0, LinkedCity(chain[0], chain));
