@@ -200,14 +200,8 @@ The map is real; the charging, the drivers and everything else on it are made up
 
 ## Starting
 
-The map is read, the road network built, the 23,599 charge points placed and half a day before the start run in the
-background (about 15 seconds) while every display shows a loading screen: the country coming together, a dot for every
-charge point as it is placed, a sweep, and how far it has got. Waking the screen during that locks Windows as usual.
-The pictures of the map for the camera dives are painted by a thread of their own, so the screen never waits for one.
-
-## Activity all over the country
-
-The drivers on the map start in the cities (next to the buildings) and spread over the whole country, one cell of roads as
-likely as the next, so Valais, Graubuenden, central Switzerland and Ticino have drivers on the road too. The rings and glows on
-the map are shared out a few to a cell, the busiest first, so the middle and the south light up as much as the cities, and a
-session at a station with few stations around it is shown as a ring more often than one in a city.
+The displays do not wait. For about a second a loading screen covers them while the map and the road network are read (the
+country coming together, a bar, the parts coming online). Then every display starts: the real map and the real panels, with an
+empty network (no stations, no drivers, zeros and empty charts). The rest is built in the background (`Program.Boot`: the 23,599
+charge points, the drivers and the day before, about ten seconds) and the displays swap to it when it is ready. Waking the screen
+at any time locks Windows as usual.

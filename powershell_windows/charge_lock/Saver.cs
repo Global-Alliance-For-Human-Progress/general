@@ -178,7 +178,7 @@ namespace ChargeLock
     {
         public readonly Look Look = new Look();
         public readonly int Index;
-        public readonly Sim Sim;
+        public Sim Sim;
         public Bitmap Frame;
         public int W, H;
         public DateTime Started = DateTime.UtcNow;
@@ -202,7 +202,7 @@ namespace ChargeLock
             ShowInTaskbar = false;
             BackColor = Color.Black;
             DoubleBuffered = true;
-            Sim = Program.GetSim();
+            Sim = Program.Live ? Program.Current() : Program.GetSim();
         }
 
         protected override void OnShown(EventArgs e)
@@ -218,7 +218,7 @@ namespace ChargeLock
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             sceneNo = forced >= 0 ? forced : (Index == 0 ? 0 : 1 + (Index - 1) % 2);
-            scene = sceneNo == 0 ? (Scene)new MapScene(this) : sceneNo == 1 ? (Scene)new StationsScene(this) : new DriversScene(this);
+            MakeScene();
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;
@@ -232,8 +232,21 @@ namespace ChargeLock
             Cursor.Hide();
         }
 
+        void MakeScene()
+        {
+            scene = sceneNo == 0 ? (Scene)new MapScene(this) : sceneNo == 1 ? (Scene)new StationsScene(this) : new DriversScene(this);
+        }
+
         void Advance()
         {
+            // the real network is ready: swap the empty one it started with for it
+            if (Program.Live && Program.Ready && Sim != Program.Shared)
+            {
+                Sim = Program.Shared;
+                try { MakeScene(); }
+                catch (Exception ex) { Program.Fail(ex); }
+            }
+            if (Program.Live && Program.BootError != null) Program.Fail(Program.BootError);
             Sim.Tick();
             // a scene that trips over something rare skips that frame and is logged; only a steady stream of
             // them ends the saver

@@ -8,6 +8,9 @@ to look busy, not to be real output of real tools or about a real target.
   cursor); the others show a hollow cursor.
 - **Slow enough to read.** The output of a session runs at half speed and no line comes faster than about one every 0.14 seconds, so logs
   and dumps scroll at a pace that looks like a person watching them (typing speed is unchanged).
+- **Progress bars that behave.** A progress bar (the archive being opened, the sweep, the file copy, the build percentage) never
+  ramps up smoothly: it runs fast for a while, then slow, sticks at some odd percentage for a few seconds (the rate drops and the ETA
+  grows while it does), bursts ahead, crawls over the last per cent and sometimes hangs at 99% before it finishes.
 - **Sessions that look typed.** Each pane types a command at a human speed (with the odd hesitation), then its output arrives
   line by line: a packet capture, a hex dump, an archive being opened block by block with a progress bar, a system monitor that
   redraws in place, a log being followed, a disassembly, a compile, a sweep of a made up network, files being copied, a table of

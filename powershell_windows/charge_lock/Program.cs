@@ -51,6 +51,12 @@ namespace ChargeLock
         // True for a real run: waking the saver then locks Windows (same as Win+L).
         public static bool LockOnExit;
         public static Sim Shared;
+        public static volatile Sim Standin;       // the empty network shown while the real one is built
+        public static volatile bool Ready;        // the real network is built
+        public static volatile Exception BootError;
+        public static bool Live;                  // a real run (not a test picture): the displays start at once and fill in
+
+        public static Sim Current() { return Shared ?? Standin; }
 
         public static string SettingsDir
         {
@@ -108,6 +114,26 @@ namespace ChargeLock
             return Shared;
         }
 
+        // Reads the map and builds the road network (a second or so), then the real network in the background (the charge points, the
+        // drivers, the day before: about ten seconds). As soon as the map is there the displays start with an empty network
+        // (Standin) and swap to the real one when it is ready.
+        public static void Boot()
+        {
+            try
+            {
+                Loading.Set("READING THE MAP", 0.02f);
+                City c = City.LoadChosen(SettingsDir);
+                if (c == null) throw new InvalidOperationException("No city map found: run make-city.ps1, then install.ps1 again.");
+                Loading.Map = c;
+                Loading.Set("BUILDING THE ROAD NETWORK", 0.25f);
+                RoadGraph g = new RoadGraph(c.Roads);
+                Standin = new Sim(c, g, true);
+                Shared = new Sim(c, g);
+                Ready = true; Loading.Done = true; Loading.Write();
+            }
+            catch (Exception ex) { BootError = ex; Loading.Done = true; }
+        }
+
         const int WM_SYSCOMMAND = 0x0112;
         static readonly IntPtr SC_SCREENSAVE = new IntPtr(0xF140);
 
@@ -140,6 +166,14 @@ namespace ChargeLock
                 SetProcessDPIAware();
                 System.Drawing.Rectangle area = Screen.PrimaryScreen.Bounds;
                 if (Dbg.SizeW > 200 && Dbg.SizeH > 200) area = new System.Drawing.Rectangle(0, 0, Dbg.SizeW, Dbg.SizeH);
+                // test only: CHARGELOCK_BOOT=1 renders the real start (the empty network first, the real one swapped in when ready)
+                if (Environment.GetEnvironmentVariable("CHARGELOCK_BOOT") != null)
+                {
+                    Live = true;
+                    System.Threading.Thread bt = new System.Threading.Thread(Boot); bt.IsBackground = true; bt.Start();
+                    while (Standin == null && BootError == null) System.Threading.Thread.Sleep(20);
+                    if (BootError != null) { Log(BootError); return 1; }
+                }
                 SaverForm pic = new SaverForm(area, true, null, 0, scene);
                 pic.RenderPicture(args[1], Math.Max(1, secs), args.Length > 4 ? args[4] : null);
                 return 0;
@@ -200,16 +234,13 @@ namespace ChargeLock
                 List<Form> covers = new List<Form>();
                 for (int i = 0; i < screens.Count; i++) { LoadingForm lf = new LoadingForm(screens[i].Bounds, i); lf.Show(); covers.Add(lf); }
                 Application.DoEvents();
-                Exception loadError = null;
-                System.Threading.Thread loader = new System.Threading.Thread(delegate ()
-                {
-                    try { GetSim(); } catch (Exception ex) { loadError = ex; }
-                    Loading.Done = true;
-                });
+                Live = true;
+                System.Threading.Thread loader = new System.Threading.Thread(Boot);
                 loader.IsBackground = true;
                 loader.Start();
-                while (!Loading.Done) { foreach (Form cv in covers) cv.Invalidate(); Application.DoEvents(); System.Threading.Thread.Sleep(16); }
-                if (loadError != null) Fail(loadError);
+                // only the map and the roads are waited for (a second or so); the rest of the network fills in on the displays
+                while (Standin == null && BootError == null) { foreach (Form cv in covers) cv.Invalidate(); Application.DoEvents(); System.Threading.Thread.Sleep(16); }
+                if (BootError != null) Fail(BootError);
                 for (int i = 0; i < screens.Count; i++) new SaverForm(screens[i].Bounds, test, shot, i, forced).Show();
                 foreach (Form cv in covers) cv.Close();
                 Application.Run();

@@ -161,6 +161,7 @@ namespace ChargeLock
 
         void StepOps()
         {
+            if (s.Sites.Length == 0) return;      // the empty network at the start: nothing can go wrong yet
             double now = Secs();
             if (depots == null && s.Sites.Length > 0) PickDepots();
             // the ones in progress

@@ -134,6 +134,48 @@ namespace HackerLock
             return new Sx(name).Prompt(Ps, Rd(0.5, 2.0)).Cmd(cmd);
         }
 
+        // One tick of a progress: how far it has got, how long until the next tick, and whether it is crawling or stuck.
+        class Tick { public double F, Wait; public bool Slow; }
+
+        // A progress that behaves like a real one and never like a smooth ramp: fast for a while, then slow, now and then stuck at
+        // some odd percentage for a few seconds (and then off again), bursts, a crawl near the end, and sometimes it hangs at 99%.
+        static List<Tick> Pace(double tick)
+        {
+            List<Tick> l = new List<Tick>();
+            double f = 0.0, speed = Rd(0.02, 0.08);
+            List<double> stalls = new List<double>();
+            for (int i = Ri(1, 3); i > 0; i--) stalls.Add(Rd(0.06, 0.93));
+            if (R.NextDouble() < 0.4) stalls.Add(Rd(0.95, 0.995));
+            stalls.Sort();
+            int next = 0;
+            while (f < 1.0 && l.Count < 400)
+            {
+                double r = R.NextDouble();
+                if (r < 0.14) speed = Rd(0.003, 0.02);           // slow
+                else if (r < 0.26) speed = Rd(0.07, 0.2);         // a burst
+                else if (r < 0.5) speed = Rd(0.02, 0.07);
+                f += speed * Rd(0.4, 1.6);
+                if (next < stalls.Count && f >= stalls[next])
+                {
+                    f = stalls[next++];
+                    int hang = Ri(2, 7);
+                    for (int k = 0; k < hang; k++) l.Add(new Tick { F = f, Wait = Rd(0.5, 1.4), Slow = true });
+                    continue;
+                }
+                if (f >= 0.97 && f < 1.0 && R.NextDouble() < 0.7)
+                {
+                    // the last few per cent take their time
+                    f = Math.Min(0.999, f);
+                    l.Add(new Tick { F = f, Wait = Rd(0.4, 1.6), Slow = true });
+                    f += Rd(0.001, 0.008);
+                    continue;
+                }
+                l.Add(new Tick { F = Math.Min(1.0, f), Wait = tick * Rd(0.6, 1.8), Slow = speed < 0.012 });
+            }
+            if (l.Count == 0 || l[l.Count - 1].F < 1.0) l.Add(new Tick { F = 1.0, Wait = tick });
+            return l;
+        }
+
         static string Bar(double frac, int w)
         {
             int n = (int)Math.Round(Math.Max(0, Math.Min(1, frac)) * w);
@@ -200,16 +242,17 @@ namespace HackerLock
             s.L(T.B("[*]") + " cipher aes-256-xts   kdf argon2id   blocks 4096", 0.4);
             s.L(T.B("[*]") + " key schedule " + T.G("ok") + "   header mac " + T.G("ok"), 0.6);
             int total = 4096, done = 0;
-            DateTime t0 = DateTime.Now;
-            while (done < total)
+            foreach (Tick k in Pace(0.3))
             {
-                int step = Ri(24, 90); int to = Math.Min(total, done + step);
+                int to = Math.Min(total, (int)(k.F * total));
                 for (int b = done; b < to; b += Ri(3, 9))
                     s.L(T.K("block " + (b + 1).ToString("0000") + "/" + total) + "  " + Hex(8) + "..." + Hex(4) + "  " + (R.NextDouble() < 0.97 ? T.G("ok") : T.Y("retry")), 0.02);
-                done = to;
+                if (to > done) done = to;
                 double f = done / (double)total;
-                s.Foot("", Bar(f, 40) + " " + (f * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%   " + Ri(280, 360) + " MB/s   eta 00:" + ((int)((1 - f) * 40)).ToString("00"));
-                s.Wait(Rd(0.15, 0.5));
+                double rate = k.Slow ? Rd(2, 40) : Rd(280, 360);
+                int eta = (int)((1 - f) * (k.Slow ? Rd(90, 240) : Rd(30, 50)));
+                s.Foot("", Bar(f, 40) + " " + (f * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%   " + ((int)rate) + " MB/s   eta " + (eta / 60).ToString("00") + ":" + (eta % 60).ToString("00"));
+                s.Wait(k.Wait);
             }
             s.FootOff().L("").L(T.G("[+]") + " all " + total + " blocks verified").L(T.G("[+]") + " archive opened: 218 files, 1.9 GiB");
             return s.Prompt(Ps, Rd(3, 7));
@@ -328,7 +371,8 @@ namespace HackerLock
                 int pct = i * 100 / total;
                 string d = pairs[i - 1].Split('/')[0], f = pairs[i - 1].Split('/')[1];
                 bool cpp = R.NextDouble() < 0.5;
-                s.L(T.G("[" + pct.ToString().PadLeft(3) + "%]") + " Building " + (cpp ? "CXX" : "C") + " object src/" + d + "/CMakeFiles/" + d + ".dir/" + f + (cpp ? ".cpp.o" : ".c.o"), Rd(0.02, 0.2));
+                double cr = R.NextDouble();      // most files are quick, some are big, now and then one takes a long time
+                s.L(T.G("[" + pct.ToString().PadLeft(3) + "%]") + " Building " + (cpp ? "CXX" : "C") + " object src/" + d + "/CMakeFiles/" + d + ".dir/" + f + (cpp ? ".cpp.o" : ".c.o"), cr < 0.7 ? Rd(0.05, 0.3) : cr < 0.93 ? Rd(0.5, 1.3) : Rd(1.8, 4.5));
                 if (R.NextDouble() < 0.03) s.L(T.Y("src/" + d + "/" + f + ".c:" + Ri(10, 400) + ":" + Ri(3, 40) + ": warning: unused variable 'tmp' [-Wunused-variable]"), 0.05);
             }
             s.L(T.G("[100%]") + " Linking C executable relay").L(T.G("[100%]") + " Built target relay", 0.5);
@@ -342,16 +386,18 @@ namespace HackerLock
             Sx s = Begin("sweep", "./nodesweep " + Net.Prefix + "0/24 --fast");
             s.L(T.B("[*]") + " nodesweep 2.4   range " + Net.Prefix + "0/24   256 addresses", 0.6);
             int up = 0;
-            for (int i = 0; i < 256; i += Ri(6, 14))
+            int shown = 0;
+            foreach (Tick k in Pace(0.25))
             {
-                int end = Math.Min(255, i + 12);
-                if (R.NextDouble() < 0.5)
+                int end = Math.Min(255, (int)(k.F * 256));
+                if (end > shown && R.NextDouble() < 0.5)
                 {
-                    Node n = Net.Nodes[R.Next(Net.Nodes.Count)];
-                    s.L(T.G("[+]") + " " + n.Ip.PadRight(15) + " " + n.Name.PadRight(10) + " up   rtt " + (R.NextDouble() * 6 + 0.3).ToString("0.0", CultureInfo.InvariantCulture) + " ms   ports " + Pick("22,443", "22,80,443", "443", "22", "80,8080", "5432"), 0.03);
+                    Node nd = Net.Nodes[R.Next(Net.Nodes.Count)];
+                    s.L(T.G("[+]") + " " + nd.Ip.PadRight(15) + " " + nd.Name.PadRight(10) + " up   rtt " + (R.NextDouble() * 6 + 0.3).ToString("0.0", CultureInfo.InvariantCulture) + " ms   ports " + Pick("22,443", "22,80,443", "443", "22", "80,8080", "5432"), 0.03);
                     up++;
                 }
-                s.Foot(Bar(end / 255.0, 40) + " " + end + "/256   " + up + " up").Wait(Rd(0.12, 0.4));
+                shown = Math.Max(shown, end);
+                s.Foot(Bar(k.F, 40) + " " + end + "/256   " + up + " up").Wait(k.Wait);
             }
             s.FootOff().L("").L(T.B("[*]") + " done: " + up + " hosts up of 256 in " + Rd(8, 40).ToString("0.0", CultureInfo.InvariantCulture) + " s");
             return s.Prompt(Ps, Rd(3, 7));
@@ -364,18 +410,18 @@ namespace HackerLock
             Node n = Net.Any();
             Sx s = Begin("sync", "rsync -avz --progress ./shards/ deploy@" + n.Ip + ":/srv/store/");
             s.L("sending incremental file list", 0.6);
-            int files = Ri(6, 14);
+            int files = Ri(3, 5);
             for (int i = 0; i < files; i++)
             {
                 string name = "shard_" + Ri(1000, 9999) + ".bin";
                 long size = Ri(20, 900) * 1000000L;
                 s.L(name, 0.1);
-                long sent = 0;
-                while (sent < size)
+                foreach (Tick k in Pace(0.15))
                 {
-                    sent = Math.Min(size, sent + Ri(40, 180) * 1000000L / 8);
-                    double f = sent / (double)size;
-                    s.Foot(sent.ToString("N0", CultureInfo.InvariantCulture).PadLeft(15) + " " + ((int)(f * 100)).ToString().PadLeft(3) + "%   " + Rd(30, 90).ToString("0.00", CultureInfo.InvariantCulture) + "MB/s    0:00:" + ((int)((1 - f) * 12)).ToString("00")).Wait(Rd(0.05, 0.2));
+                    long sent = (long)(k.F * size);
+                    double rate = k.Slow ? Rd(0.0, 4.0) : Rd(30, 90);
+                    int eta = (int)((1 - k.F) * (k.Slow ? Rd(40, 200) : Rd(8, 14)));
+                    s.Foot(sent.ToString("N0", CultureInfo.InvariantCulture).PadLeft(15) + " " + ((int)(k.F * 100)).ToString().PadLeft(3) + "%   " + rate.ToString("0.00", CultureInfo.InvariantCulture) + "MB/s    " + (eta / 3600) + ":" + (eta / 60 % 60).ToString("00") + ":" + (eta % 60).ToString("00")).Wait(k.Wait);
                 }
                 s.FootOff().L(size.ToString("N0", CultureInfo.InvariantCulture).PadLeft(15) + " 100%   " + Rd(30, 90).ToString("0.00", CultureInfo.InvariantCulture) + "MB/s    0:00:" + Ri(1, 9).ToString("00") + " (xfr#" + (i + 1) + ", to-chk=" + (files - i - 1) + "/" + files + ")", 0.05);
             }
