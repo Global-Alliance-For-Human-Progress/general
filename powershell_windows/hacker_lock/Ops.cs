@@ -49,6 +49,7 @@ namespace HackerLock
         public readonly List<FieldAsset> Team = new List<FieldAsset>();
         public string[] HackText = new string[0];
         public float[] HackAt = new float[0];
+        public float Bias;                    // how much more the camera likes this one, settled once so it does not flicker
         public float Compare;                 // 0 to 1, how far the comparison with the target has got
         public double Elapsed { get { return Ops.Now - T0; } }
         public float P { get { return (float)Math.Max(0.0, Math.Min(1.0, (Ops.Now - T0) / Math.Max(0.5, Dur))); } }
@@ -119,7 +120,7 @@ namespace HackerLock
             i.Name = Intel.NewName(); i.Num = Intel.NewNumber(); i.Cls = sev >= 3 ? 2 : 1;
             i.Fp = rnd.NextDouble() < 0.22; i.Flees = sev >= 2 && rnd.NextDouble() < 0.4; i.Armed = sev >= 3 && rnd.NextDouble() < 0.55;
             i.Needed = sev == 1 ? 1 : sev == 2 ? 1 + rnd.Next(2) : sev == 3 ? 2 : 2 + rnd.Next(2);
-            i.State = 0; i.T0 = Now; i.Dur = Rnd(4, 8); i.Born = Now; i.LastSeen = Now - rnd.Next(30);
+            i.Bias = (float)(rnd.NextDouble() * 3.5); i.State = 0; i.T0 = Now; i.Dur = Rnd(4, 8); i.Born = Now; i.LastSeen = Now - rnd.Next(30);
             i.X = x; i.Y = y;
             i.Compare = i.Fp ? Rnd(0.2, 0.55) : Rnd(0.93, 0.995);
             i.Line = "UNIDENTIFIED SIGNAL";
