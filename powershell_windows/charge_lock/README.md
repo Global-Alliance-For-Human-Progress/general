@@ -56,8 +56,9 @@ every counter is already full of real history.
 
 Every display is drawn like the HUD of a suit (`Hud.cs`): glass panels with two cut corners, gold brackets and a small ruler on
 the edge, titles with a hexagon and a rule, a hexagon grid behind the dashboards, roads drawn as a faint blue hologram, an arc
-reactor that turns beside the title (and in the "session locked" box), turning target reticles on every incident, and tick rings
-with a gold arc round the connector status ring.
+reactor that turns beside the title (and in the "session locked" box) and tick rings round the connector status ring. The land
+behind the map is tinted wherever there are streets, water, towns or stations, spread over the gaps (the Alps), so no part of the
+country is a black hole.
 
 ## Display 1: the map
 
@@ -68,8 +69,8 @@ drivers waiting, a glow where power is flowing and the drivers on the way, each 
 **Incidents pop up on it and get solved** (`MapOps.cs`): a connector fails, a queue forms, a station hits its limit. Each
 gets a number, a marker on the station and a label, and goes through detected, diagnosing and then the control code fixes it
 by itself (an OCPP reset, a rollback, a meter restart, drivers sent to the next station with room, the limit raised). The
-code does not always succeed (about three faults in ten): then a technician is sent from the nearest of six depots (a dashed
-dispatch line and an ETA), repairs on site, and it is solved. A connector that is fixed really comes back in the simulation.
+code does not always succeed (about three faults in ten): then a technician is sent from the nearest of six depots and drives
+the real roads there at about 80 km/h (the day runs 72 times faster, so a long way takes tens of seconds), with the road drawn and an ETA, repairs on site, and it is solved. A connector that is fixed really comes back in the simulation.
 The panel on the right counts what is open and solved, how much was solved by the code and the median time to fix.
 
 The card on the right says what the view is about, the box bottom right shows the day clock, the drivers arriving

@@ -88,7 +88,7 @@ namespace ChargeLock
             busy.Sort(delegate (Site a, Site b) { return b.LoadKw.CompareTo(a.LoadKw); });
             g.SmoothingMode = SmoothingMode.AntiAlias;
             double t = Environment.TickCount / 1000.0;
-            for (int i = 0; i < busy.Count && i < 60; i++)
+            for (int i = 0; i < busy.Count && i < 12; i++)
             {
                 Site site = busy[i];
                 float sx = r.X + ox + k * site.X, sy = r.Y + oy - k * site.Y;

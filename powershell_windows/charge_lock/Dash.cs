@@ -158,7 +158,6 @@ namespace ChargeLock
                 a += sweep;
             }
             Hud.Ticks(g, cx, cy, r + w * 0.5f + 12f, 72, 7f, Pal.Cyan, 0.8, 0.0);
-            Gfx.Arc(g, Ink.P(Pal.A(200, Hud.Gold), 2f), cx - (r + w * 0.5f + 20f), cy - (r + w * 0.5f + 20f), (r + w * 0.5f + 20f) * 2f, (r + w * 0.5f + 20f) * 2f, (float)(Environment.TickCount / 40 % 360), 70f);
             Ink.C(g, N0(total > 0 ? (ch + pl) * 100.0 / total : 0) + "%", look.Kpi, Pal.Pale, cx, cy - 20f);
             Ink.C(g, "IN USE", look.Small, Pal.Muted, cx, cy + 12f);
             float lx = rDonut.X + rDonut.Width * 0.58f, ly = rDonut.Y + 34f;

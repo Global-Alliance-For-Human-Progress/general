@@ -757,16 +757,14 @@ namespace ChargeLock
                 if (st.X < vx0 || st.X > vx1 || st.Y < vy0 || st.Y > vy1) continue;
                 double kw = st.LoadKw + st.QN * 15.0;
                 if (kw < thr) continue;
-                if (++glows > 120) break;
+                if (++glows > 60) break;
                 double inten = Math.Min(1.0, kw / Math.Max(60.0, st.LimitKw * 0.8));
                 PointF p = S(st.X, st.Y);
                 float rM = 110f + 28f * (float)Math.Sqrt(st.Cn.Length);
                 float r = Math.Min(150f * Math.Max(1f, zn * 0.8f), rM * camZ * k0 * (0.55f + 0.45f * (float)inten));
                 Color hot = Pal.Lerp(Pal.Charging, Pal.Plugging, inten);
                 g.SmoothingMode = SmoothingMode.HighSpeed;
-                g.FillEllipse(Ink.B(Pal.Af(0.06, hot)), p.X - r, p.Y - r, r * 2f, r * 2f);
-                g.FillEllipse(Ink.B(Pal.Af(0.09, hot)), p.X - r * 0.55f, p.Y - r * 0.55f, r * 1.1f, r * 1.1f);
-                g.FillEllipse(Ink.B(Pal.Af(0.14, hot)), p.X - r * 0.22f, p.Y - r * 0.22f, r * 0.44f, r * 0.44f);
+                g.FillEllipse(Ink.B(Pal.Af(0.10, hot)), p.X - r * 0.6f, p.Y - r * 0.6f, r * 1.2f, r * 1.2f);
             }
             g.SmoothingMode = SmoothingMode.AntiAlias;
         }
@@ -816,7 +814,7 @@ namespace ChargeLock
             }
             else vis = visOrder.FindAll(delegate (int i) { Site q = s.Sites[i]; return q.X >= vx0 && q.X <= vx1 && q.Y >= vy0 && q.Y <= vy1 && HubDetailAmount(q, kk) <= 0.5f; });
             // a few thousand stations cannot all be drawn as rings: the busiest are, the rest are a dot coloured by how busy they are
-            int ringBudget = zn >= 5f ? 160 : zn >= 2.5f ? 110 : zn >= 1.4f ? 60 : 30;
+            int ringBudget = zn >= 5f ? 160 : zn >= 2.5f ? 110 : zn >= 1.4f ? 60 : 18;
             List<RectangleF>[] dots = new List<RectangleF>[6];
             for (int k = 0; k < dots.Length; k++) dots[k] = new List<RectangleF>();
             int rank = 0;
@@ -919,9 +917,7 @@ namespace ChargeLock
                 PointF p = S(st.X, st.Y);
                 float r = (10f + (float)a * 60f) * ms * (zn > 6f ? 0.4f : 1f);
                 Color pc = pl.Kind == 0 ? Pal.Free : Pal.Charging;
-                g.FillEllipse(Ink.B(Pal.Af((1.0 - a) * 0.10, pc)), p.X - r, p.Y - r, r * 2f, r * 2f);
-                g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.95, pc), 2.2f), p.X - r, p.Y - r, r * 2f, r * 2f);
-                g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.5, pc), 1.2f), p.X - r * 0.55f, p.Y - r * 0.55f, r * 1.1f, r * 1.1f);
+                g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.8, pc), 1.6f), p.X - r, p.Y - r, r * 2f, r * 2f);
             }
         }
 

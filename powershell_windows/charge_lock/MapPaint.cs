@@ -25,6 +25,70 @@ namespace ChargeLock
         static bool Tiny(Poly p, float kk) { return (p.MaxX - p.MinX) * kk < 1.5f && (p.MaxY - p.MinY) * kk < 1.5f; }
 
         // the real map. real: 0 is the dim map, 1 the photograph
+        // The land: where the map has any streets, water, towns or stations, a faint blue tint, spread over the gaps between
+        // (the Alps have hardly any mapped roads, and without it they look like a hole in the country). Made once, as a small
+        // picture that is scaled up smoothly, so the edge of the land is soft.
+        Bitmap landBmp;
+        readonly object landLock = new object();
+        const float LandCell = 4000f;
+
+        Bitmap Land()
+        {
+            lock (landLock)
+            {
+                if (landBmp != null) return landBmp;
+                int nx = (int)Math.Ceiling(2f * c.HalfW / LandCell), ny = (int)Math.Ceiling(2f * c.HalfH / LandCell);
+                float[,] v = new float[nx, ny];
+                Action<float, float, float> add = delegate (float x, float y, float w)
+                {
+                    int ix = (int)((x + c.HalfW) / LandCell), iy = (int)((c.HalfH - y) / LandCell);
+                    if (ix >= 0 && iy >= 0 && ix < nx && iy < ny) v[ix, iy] += w;
+                };
+                foreach (Poly p in c.Roads) if (p.Kind <= 4) for (int i = 0; i < p.X.Length; i++) add(p.X[i], p.Y[i], 0.5f);
+                foreach (Poly p in c.Water) add(p.Cx, p.Cy, 1f);
+                foreach (Poly p in c.Green) add(p.Cx, p.Cy, 0.5f);
+                foreach (Place pl in c.Places) add(pl.X, pl.Y, 2f);
+                foreach (Charger ch in c.Chargers) add(ch.X, ch.Y, 1f);
+                for (int ix = 0; ix < nx; ix++) for (int iy = 0; iy < ny; iy++) v[ix, iy] = Math.Min(1f, v[ix, iy] / 6f);
+                // spread it over the gaps, a little weaker with every cell
+                for (int pass = 0; pass < 4; pass++)
+                {
+                    float[,] w = (float[,])v.Clone();
+                    for (int ix = 0; ix < nx; ix++)
+                        for (int iy = 0; iy < ny; iy++)
+                        {
+                            float m = 0f;
+                            for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) { int jx = ix + dx, jy = iy + dy; if (jx >= 0 && jy >= 0 && jx < nx && jy < ny) m = Math.Max(m, v[jx, jy]); }
+                            w[ix, iy] = Math.Max(v[ix, iy], m * 0.72f);
+                        }
+                    v = w;
+                }
+                Bitmap b = new Bitmap(nx, ny, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                for (int ix = 0; ix < nx; ix++)
+                    for (int iy = 0; iy < ny; iy++)
+                    {
+                        float k = v[ix, iy];
+                        b.SetPixel(ix, iy, k < 0.04f ? Color.FromArgb(0, 0, 0, 0) : Color.FromArgb((int)(22 + 78 * k), 18, 58, 88));
+                    }
+                landBmp = b;
+                return landBmp;
+            }
+        }
+
+        void DrawLand(Graphics g, float fx, float fy, float ax, float ay, float kk)
+        {
+            Bitmap b = Land();
+            RectangleF dst = new RectangleF(ax + kk * (-c.HalfW - fx), ay - kk * (c.HalfH - fy), kk * 2f * c.HalfW, kk * 2f * c.HalfH);
+            InterpolationMode im = g.InterpolationMode; PixelOffsetMode po = g.PixelOffsetMode;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.Half;
+            using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
+            {
+                ia.SetWrapMode(WrapMode.TileFlipXY);
+                g.DrawImage(b, Rectangle.Round(dst), 0, 0, b.Width, b.Height, GraphicsUnit.Pixel, ia);
+            }
+            g.InterpolationMode = im; g.PixelOffsetMode = po;
+        }
+
         void Paint(Graphics g, float fx, float fy, float ax, float ay, float kk, float x0, float y0, float x1, float y1)
         {
             float real = 0f;   // the dim map at every scale: no aerial picture (roofs, markings, parked cars, trees)
@@ -38,6 +102,7 @@ namespace ChargeLock
                 using (SolidBrush gb = new SolidBrush(Art.Lerp(Bg, Color.FromArgb(70, 72, 66), real))) g.FillRectangle(gb, clip);
                 using (TextureBrush tb = Art.GrainBrush(real * 0.9f)) g.FillRectangle(tb, clip);
             }
+            if (kk < 0.03f) DrawLand(g, fx, fy, ax, ay, kk);
             // a faint grid, every so many metres (only on the dim map)
             if (real < 0.99f)
             {

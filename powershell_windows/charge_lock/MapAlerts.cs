@@ -107,7 +107,6 @@ namespace ChargeLock
                     float pulse = (float)(0.5 + 0.5 * Math.Sin(now * 3.0 + k));
                     float r = (14f + 2.2f * (float)Math.Sqrt(st.Cn.Length)) * ms + 4f * pulse;
                     g.DrawEllipse(Ink.P(Pal.Af(0.9, Pal.Plugging), 2f), p.X - r, p.Y - r, r * 2f, r * 2f);
-                    g.DrawEllipse(Ink.P(Pal.Af(0.35 * pulse, Pal.Plugging), 1.2f), p.X - r - 7f, p.Y - r - 7f, (r + 7f) * 2f, (r + 7f) * 2f);
                     string tag = "#" + (k + 1);
                     SizeF ts = g.MeasureString(tag, look.Mid);
                     g.FillRectangle(Ink.B(Pal.Af(0.8, Pal.Black)), p.X - ts.Width / 2f - 3f, p.Y - r - ts.Height - 2f, ts.Width + 6f, ts.Height);
@@ -123,8 +122,6 @@ namespace ChargeLock
                 float al = (float)(Pal.Smooth((float)(age / 0.5)) * (1.0 - Pal.Smooth((float)((age - (AlertLife - 1.2)) / 1.2))));
                 if (al < 0.03f) continue;
                 // a ring that spreads from the station
-                float rr = 12f + (float)((age * 14.0) % 34.0);
-                g.DrawEllipse(Ink.P(Pal.Af(0.8 * al * (1.0 - (rr - 12f) / 34f), a.Col), 2f), p.X - rr, p.Y - rr, rr * 2f, rr * 2f);
                 g.DrawEllipse(Ink.P(Pal.Af(al, a.Col), 2f), p.X - 13f * ms, p.Y - 13f * ms, 26f * ms, 26f * ms);
                 SizeF s1 = g.MeasureString(a.Title, look.Small), s2 = g.MeasureString(a.Text, look.Tiny);
                 float bw = Math.Max(s1.Width, s2.Width) + 26f, bh = s1.Height + s2.Height + 8f;
