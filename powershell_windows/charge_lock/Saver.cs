@@ -315,7 +315,7 @@ namespace ChargeLock
         // the camera, the time and the state of the system, top right
         public void DrawHud(Graphics g)
         {
-            string a = "CAM " + (Index + 1).ToString("00");
+            string a = "DISPLAY " + (Index + 1).ToString("00");
             string b = DateTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
             Sim s = Sim;
             string c = "DAY " + s.Clock() + "   CHARGING " + s.ChargingNow + "   WAITING " + s.QueuedNow + "   " + (s.ChargeKw / 1000.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " MW";
@@ -325,14 +325,9 @@ namespace ChargeLock
             Ink.T(g, b, Look.Mid, Pal.Pale, right - sb.Width, 36f);
             Ink.T(g, c, Look.Small, Pal.Pale, right - sc.Width, 36f + sb.Height);
             Ink.T(g, a, Look.Mid, Pal.Pale, right - sb.Width - sa.Width - 100f, 36f);
-            Ink.T(g, "REC", Look.Small, Pal.Pale, right - sb.Width - 50f, 40f);
+            Ink.T(g, "LIVE", Look.Small, Pal.Pale, right - sb.Width - 50f, 40f);
             if ((Environment.TickCount / 600) % 2 == 0) g.FillEllipse(Ink.B(Pal.Red), right - sb.Width - 66f, 42f, 12f, 12f);
         }
-
-        static readonly string[] Quotes = {
-            "Every connector accounted for.", "Every driver, every plug.", "Power to move a city.",
-            "Charge. Move. Repeat.", "Fast enough for the next stop.", "Cars in, kilowatts out."
-        };
 
         // "session locked", always in the same corner (top left)
         public void DrawLockBox(Graphics g)
@@ -341,10 +336,9 @@ namespace ChargeLock
             string title = "SESSION LOCKED" + (cursorOn ? "_" : " ");
             string sub = "move the mouse or press any key to sign in";
             string clock = DateTime.Now.ToString("HH:mm:ss");
-            string quote = Quotes[(Environment.TickCount / 5000) % Quotes.Length];
-            SizeF ts = g.MeasureString(title, Look.Big), ss = g.MeasureString(sub, Look.Mid), cs = g.MeasureString(clock, Look.Mid), qs = g.MeasureString(quote, Look.Small);
-            float w = Math.Max(Math.Max(ts.Width, ss.Width), qs.Width) + 80f;
-            float h = ts.Height + ss.Height + cs.Height + qs.Height + 76f;
+            SizeF ts = g.MeasureString(title, Look.Big), ss = g.MeasureString(sub, Look.Mid), cs = g.MeasureString(clock, Look.Mid);
+            float w = Math.Max(ts.Width, ss.Width) + 80f;
+            float h = ts.Height + ss.Height + cs.Height + 56f;
             RectangleF cb = new RectangleF(36f, 36f, w, h);
             g.FillRectangle(Look.Panel, cb);
             g.DrawRectangle(Look.Border, cb.X, cb.Y, cb.Width, cb.Height);
@@ -352,13 +346,12 @@ namespace ChargeLock
             Ink.T(g, title, Look.Big, Color.FromArgb(120, 235, 255), mx - ts.Width / 2f, cb.Y + 20f);
             Ink.T(g, sub, Look.Mid, Color.FromArgb(60, 190, 230), mx - ss.Width / 2f, cb.Y + 30f + ts.Height);
             Ink.T(g, clock, Look.Mid, Color.FromArgb(60, 190, 230), mx - cs.Width / 2f, cb.Y + 40f + ts.Height + ss.Height);
-            Ink.T(g, quote, Look.Small, Pal.Cyan, mx - qs.Width / 2f, cb.Y + 52f + ts.Height + ss.Height + cs.Height);
         }
 
         // the sign-in hint along the bottom of the displays that have no lock box
         public void DrawBanner(Graphics g)
         {
-            string text = "DISPLAY " + (Index + 1) + "   SESSION LOCKED   move the mouse or press any key to sign in   " + Quotes[(Environment.TickCount / 5000) % Quotes.Length];
+            string text = "DISPLAY " + (Index + 1) + "   SESSION LOCKED   move the mouse or press any key to sign in";
             SizeF ts = g.MeasureString(text, Look.Small);
             g.FillRectangle(Ink.B(Color.FromArgb(185, 0, 10, 0)), 0, H - 38f, W, 38f);
             Ink.T(g, text, Look.Small, Pal.Cyan, (W - ts.Width) / 2f, H - 28f);

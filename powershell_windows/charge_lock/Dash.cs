@@ -14,6 +14,9 @@ namespace ChargeLock
     {
         RectangleF[] kpi = new RectangleF[6];
         RectangleF rPow, rBy, rDonut, rMap, rFeed, rFlog, rOcpp;
+        Plot pTop, pFreeP, pFaultP;
+        readonly int[] topSites = new int[6];
+        static readonly Color[] TopCols = { Color.FromArgb(255, 200, 70), Color.FromArgb(90, 230, 255), Color.FromArgb(120, 255, 150), Color.FromArgb(190, 140, 255), Color.FromArgb(255, 120, 200), Color.FromArgb(240, 240, 240) };
         readonly TrafficMap traffic = new TrafficMap();
         Plot pPow, pMsg;
         int[] kwOrder;
@@ -30,6 +33,10 @@ namespace ChargeLock
             rFlog = Cols(5, 8, yB, hB); rOcpp = Cols(8, 12, yB, hB);
             rFeed = Cols(5, 12, yC, hC);
             pPow = new Plot(Inner(rPow, 58f, 34f, 14f, 26f), 0, 6, 240);
+            pTop = new Plot(Inner(rFlog, 52f, 84f, 14f, 26f), 0, 400, 120);
+            pFreeP = new Plot(new RectangleF(rFeed.X + 52f, rFeed.Y + 44f, rFeed.Width / 2f - 70f, rFeed.Height - 86f), 0, 100, 240);
+            pFaultP = new Plot(new RectangleF(rFeed.X + rFeed.Width / 2f + 40f, rFeed.Y + 44f, rFeed.Width / 2f - 70f, rFeed.Height - 86f), 0, 400, 240);
+            for (int i = 0; i < topSites.Length; i++) topSites[i] = -1;
             pMsg = new Plot(new RectangleF(rOcpp.X + 52f, rOcpp.Bottom - 74f, rOcpp.Width - 66f, 48f), 0, 100, 240);
             kwOrder = new int[Math.Max(4, Math.Min(Math.Min(12, s.Sites.Length), (int)((rBy.Height - 50f) / 17f)))];
             for (int i = 0; i < kwOrder.Length; i++) kwOrder[i] = -1;
@@ -52,8 +59,8 @@ namespace ChargeLock
             Panel(g, rBy, "POWER BY STATION NOW, KW");
             Panel(g, rDonut, "CONNECTOR STATUS");
             Panel(g, rMap, "EVERY DRIVER, LIVE  (BLUE: ON THE ROAD, CYAN: ON THE WAY TO A STATION, ORANGE: WAITING, GREEN: CHARGING)");
-            Panel(g, rFeed, "WHAT IS HAPPENING AT THE STATIONS, LIVE");
-            Panel(g, rFlog, "FAULT LOG");
+            Panel(g, rFeed, "FREE CHARGE POINTS (LEFT)   OUT OF SERVICE, CHARGE POINTS (RIGHT)");
+            Panel(g, rFlog, "THE SIX BUSIEST STATIONS, KW NOW");
             Panel(g, rOcpp, "OCPP STREAM, MESSAGES PER SECOND");
         }
 
@@ -74,8 +81,8 @@ namespace ChargeLock
             Gfx.Part(g, delegate { DrawBySite(g); });
             Gfx.Part(g, delegate { DrawDonut(g); });
             Gfx.Part(g, delegate { traffic.Draw(g, Inset(rMap), s, look, 0); });
-            Gfx.Part(g, delegate { DrawFeedPanel(g, rFeed, 30f); });
-            Gfx.Part(g, delegate { DrawFaultLog(g); });
+            Gfx.Part(g, delegate { DrawFreeFault(g); });
+            Gfx.Part(g, delegate { DrawTop(g); });
             Gfx.Part(g, delegate { DrawOcpp(g); });
         }
 
@@ -174,21 +181,39 @@ namespace ChargeLock
 
 
 
-        void DrawFaultLog(Graphics g)
+
+        // the busiest stations, each a line that scrolls: how much it is delivering
+        void DrawTop(Graphics g)
         {
-            Ink.R(g, s.FaultsNow + " OUT OF SERVICE NOW", look.Tiny, s.FaultsNow > 0 ? Pal.Fault : Pal.Free, rFlog.Right - 14f, rFlog.Y + 9f);
-            int rows = (int)((rFlog.Height - 44f) / 19f);
-            int shown = 0;
-            for (int i = s.Faults.Count - 1; i >= 0 && shown < rows; i--, shown++)
+            for (int i = 0; i < topSites.Length; i++) topSites[i] = i < kwOrder.Length ? kwOrder[i] : -1;
+            float hi = 100f;
+            foreach (int si in topSites) if (si >= 0) { float lo, h; s.Sites[si].Hist.Range(120, out lo, out h); hi = Math.Max(hi, h); }
+            pTop.Hi = NiceCeil(hi * 1.15);
+            AxisY(g, pTop, 3, delegate (double v) { return N0(v); });
+            for (int i = 0; i < topSites.Length; i++)
             {
-                FaultRec fr = s.Faults[i];
-                Site st = s.Sites[fr.Site];
-                bool open = fr.Conn < st.Cn.Length && st.Cn[fr.Conn].State == 2 && st.Cn[fr.Conn].FaultKind == fr.Kind;
-                float y = rFlog.Y + 34f + shown * 19f;
-                Ink.T(g, Sim.ClockOf(fr.T / 3600.0), look.Small, Pal.Muted, rFlog.X + 14f, y);
-                Ink.T(g, st.Id + "*" + (fr.Conn + 1), look.Small, open ? Pal.Fault : Pal.Pale, rFlog.X + 70f, y);
-                Ink.T(g, Clip(fr.Kind, (int)((rFlog.Width - 190f) / 7.4f)), look.Small, open ? Pal.Fault : Pal.Muted, rFlog.X + 160f, y);
+                int si = topSites[i]; if (si < 0) continue;
+                Line(g, pTop, s.Sites[si].Hist, TopCols[i], 1.8f, false, false);
+                float lx = rFlog.X + 14f + (i % 2) * (rFlog.Width / 2f - 6f), ly = rFlog.Y + 32f + (i / 2) * 15f;
+                g.FillRectangle(Ink.B(TopCols[i]), lx, ly + 3f, 8f, 8f);
+                Ink.T(g, Clip(s.Sites[si].Title, 15) + "  " + N0(s.Sites[si].LoadKw), look.Lab, Pal.Pale, lx + 12f, ly);
             }
+        }
+
+        void DrawFreeFault(Graphics g)
+        {
+            AxisTime(g, pFreeP, 4); AxisTime(g, pFaultP, 4);
+            float flo, fhi; s.sFree.Range(240, out flo, out fhi);
+            double fpad = Math.Max(50.0, (fhi - flo) * 0.15);
+            pFreeP.Lo = Math.Max(0.0, Math.Floor((flo - fpad) / 100.0) * 100.0); pFreeP.Hi = Math.Ceiling((fhi + fpad) / 100.0) * 100.0;
+            AxisY(g, pFreeP, 3, delegate (double v) { return N0(v); });
+            Line(g, pFreeP, s.sFree, Pal.Free, 2f, true, false);
+            float lo, hi; s.sFault.Range(240, out lo, out hi);
+            pFaultP.Hi = NiceCeil(Math.Max(10.0, hi * 1.3)); pFaultP.Lo = Math.Max(0.0, Math.Floor(lo * 0.8));
+            AxisY(g, pFaultP, 3, delegate (double v) { return N0(v); });
+            Line(g, pFaultP, s.sFault, Pal.Fault, 2f, true, false);
+            Ink.R(g, N0(s.FreeNow), look.Tiny, Pal.Free, rFeed.X + rFeed.Width / 2f - 20f, rFeed.Y + 9f);
+            Ink.R(g, N0(s.FaultsNow), look.Tiny, Pal.Fault, rFeed.Right - 14f, rFeed.Y + 9f);
         }
 
         void DrawOcpp(Graphics g)
@@ -214,6 +239,7 @@ namespace ChargeLock
     {
         RectangleF[] kpi = new RectangleF[6];
         RectangleF rSess, rQueue, rTable, rMap, rCurve, rWay, rDone;
+        Plot pRoad;
         readonly TrafficMap traffic = new TrafficMap();
         Plot pAct, pPer, pQ, pW, pCurve;
         DateTime nextSort = DateTime.MinValue;
@@ -235,6 +261,7 @@ namespace ChargeLock
             pPer = new Plot(new RectangleF(rSess.X + 52f, rSess.Y + 34f + hs + 30f, rSess.Width - 66f, hs - 6f), 0, 4, 240);
             pQ = new Plot(new RectangleF(rQueue.X + 52f, rQueue.Y + 34f, rQueue.Width - 66f, hs), 0, 10, 240);
             pW = new Plot(new RectangleF(rQueue.X + 52f, rQueue.Y + 34f + hs + 30f, rQueue.Width - 66f, hs - 6f), 0, 10, 240);
+            pRoad = new Plot(Inner(rDone, 52f, 34f, 14f, 26f), 0, 100, 240);
             pCurve = new Plot(Inner(rCurve, 52f, 58f, 14f, 30f), 0, 150, 100);
         }
 
@@ -259,7 +286,7 @@ namespace ChargeLock
             Panel(g, rMap, "THE DRIVERS ON THEIR WAY TO A STATION AND AT THE STATIONS, LIVE");
             Panel(g, rCurve, "CHARGE CURVE OF THE FOLLOWED DRIVER");
             Panel(g, rWay, "DRIVERS ON THE WAY TO A STATION");
-            Panel(g, rDone, "FINISHED SESSIONS");
+            Panel(g, rDone, "DRIVERS ON THE WAY TO A STATION, LIVE");
         }
 
         protected override void PaintLive(Graphics g)
@@ -281,7 +308,7 @@ namespace ChargeLock
             Gfx.Part(g, delegate { traffic.Draw(g, Inset(rMap), s, look, 1); });
             Gfx.Part(g, delegate { DrawCurve(g); });
             Gfx.Part(g, delegate { DrawWay(g); });
-            Gfx.Part(g, delegate { DrawDone(g); });
+            Gfx.Part(g, delegate { DrawRoadChart(g); });
         }
 
         void SortAll()
@@ -306,6 +333,16 @@ namespace ChargeLock
             Line(g, pPer, s.sPerMin, Pal.Free, 2f, true, false);
             Ink.R(g, N0(s.ChargingNow), look.Tiny, Pal.Charging, rSess.Right - 14f, pAct.R.Top + 1f);
             Ink.R(g, F2(s.PerMin), look.Tiny, Pal.Free, rSess.Right - 14f, pPer.R.Top + 1f);
+        }
+
+        void DrawRoadChart(Graphics g)
+        {
+            float lo, hi; s.sOnWay.Range(240, out lo, out hi);
+            pRoad.Lo = Math.Max(0.0, Math.Floor(lo * 0.85)); pRoad.Hi = NiceCeil(Math.Max(10.0, hi * 1.1));
+            AxisTime(g, pRoad, 4);
+            AxisY(g, pRoad, 3, delegate (double v) { return N0(v); });
+            Line(g, pRoad, s.sOnWay, Pal.Cyan, 2f, true, false);
+            Ink.R(g, N0(s.Enroute), look.Tiny, Pal.Cyan, rDone.Right - 14f, rDone.Y + 9f);
         }
 
         void DrawQueue(Graphics g)
@@ -416,24 +453,6 @@ namespace ChargeLock
             }
         }
 
-        void DrawDone(Graphics g)
-        {
-            float x = rDone.X + 12f, y0 = rDone.Y + 32f, rowH = 17f;
-            float cTime = x, cPlate = x + 50f, cSite = x + 150f, cKwh = rDone.Right - 130f, cMin = rDone.Right - 12f;
-            Ink.T(g, "DAY", look.Lab, Pal.Muted, cTime, y0); Ink.T(g, "PLATE", look.Lab, Pal.Muted, cPlate, y0); Ink.T(g, "STATION", look.Lab, Pal.Muted, cSite, y0);
-            Ink.R(g, "KWH", look.Lab, Pal.Muted, cKwh + 40f, y0); Ink.R(g, "MIN", look.Lab, Pal.Muted, cMin, y0);
-            int rows = (int)((rDone.Height - 58f) / rowH);
-            for (int r = 0; r < rows && r < s.DoneList.Count; r++)
-            {
-                Done d = s.DoneList[s.DoneList.Count - 1 - r];
-                float y = y0 + 20f + r * rowH;
-                Ink.T(g, Sim.ClockOf(d.T / 3600.0), look.Lab, Pal.Muted, cTime, y);
-                Ink.T(g, d.Plate, look.Lab, Pal.Pale, cPlate, y);
-                Ink.T(g, Clip(d.Site, (int)((cKwh - cSite - 40f) / 7.2f)), look.Lab, d.Dc ? Pal.Dc : Pal.Ac, cSite, y);
-                Ink.R(g, F1(d.Kwh), look.Lab, Pal.Plugging, cKwh + 40f, y);
-                Ink.R(g, N0(d.Minutes), look.Lab, Pal.Muted, cMin, y);
-            }
-        }
 
     }
 }

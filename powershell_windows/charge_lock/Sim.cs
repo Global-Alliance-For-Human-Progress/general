@@ -882,7 +882,7 @@ namespace ChargeLock
             int cj = Array.IndexOf(s.Cn, c);
             if (!m.Net || rnd.Next(12) == 0) AddStream("[OCPP] <- StopTransaction " + s.Id + "*" + (cj + 1) + " " + m.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh meterStop " + rnd.Next(1000, 90000));
             msgAcc += 2;
-            if (!m.Net || rnd.Next(12) == 0) Pulses.Add(MakePulse(si, 1));
+            if (!m.Net || rnd.Next(3) == 0) Pulses.Add(MakePulse(si, 1));
             if (done)
             {
                 RecordDone(s, m, c);

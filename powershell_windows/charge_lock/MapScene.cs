@@ -747,7 +747,7 @@ namespace ChargeLock
         {
             if (zn > 6f) return;
             // with thousands of stations only the ones that deliver a lot glow, unless the camera is close
-            double thr = zn < 1.3f ? 160.0 : zn < 2.5f ? 70.0 : 8.0;
+            double thr = zn < 1.3f ? 90.0 : zn < 2.5f ? 40.0 : 8.0;
             int glows = 0;
             foreach (Site st in s.Sites)
             {
@@ -914,8 +914,11 @@ namespace ChargeLock
                 double a = (now - pl.T0).TotalSeconds / 2.6;
                 if (a < 0 || a > 1) continue;
                 PointF p = S(st.X, st.Y);
-                float r = (8f + (float)a * 36f) * ms * (zn > 6f ? 0.4f : 1f);
-                g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.8, pl.Kind == 0 ? Pal.Free : Pal.Charging), 1.6f), p.X - r, p.Y - r, r * 2f, r * 2f);
+                float r = (10f + (float)a * 60f) * ms * (zn > 6f ? 0.4f : 1f);
+                Color pc = pl.Kind == 0 ? Pal.Free : Pal.Charging;
+                g.FillEllipse(Ink.B(Pal.Af((1.0 - a) * 0.10, pc)), p.X - r, p.Y - r, r * 2f, r * 2f);
+                g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.95, pc), 2.2f), p.X - r, p.Y - r, r * 2f, r * 2f);
+                g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.5, pc), 1.2f), p.X - r * 0.55f, p.Y - r * 0.55f, r * 1.1f, r * 1.1f);
             }
         }
 
@@ -936,6 +939,23 @@ namespace ChargeLock
                 float sx = camAx + k * (m.X - camFx), sy = camAy - k * (m.Y - camFy);
                 float sz = m.State == 1 ? 5.4f : m.State == 0 ? basic : 4.4f;
                 carDots[m.State].Add(new RectangleF(sx - sz / 2f, sy - sz / 2f, sz, sz));
+            }
+            // a short streak behind each driver that is moving: from far away this is what shows that anything moves
+            using (System.Drawing.Drawing2D.GraphicsPath tail0 = new System.Drawing.Drawing2D.GraphicsPath(), tail1 = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                foreach (Car m in s.Cars)
+                {
+                    if ((m.State != 0 && m.State != 1) || m.X < vx0 || m.X > vx1 || m.Y < vy0 || m.Y > vy1 || m.Cur < 1f) continue;
+                    float sx = camAx + k * (m.X - camFx), sy = camAy - k * (m.Y - camFy);
+                    float len = Math.Min(16f, 5f + m.Cur * 0.55f);
+                    System.Drawing.Drawing2D.GraphicsPath tp = m.State == 1 ? tail1 : tail0;
+                    tp.StartFigure(); tp.AddLine(sx - m.Vx * len, sy + m.Vy * len, sx, sy);
+                }
+                SmoothingMode sm0 = g.SmoothingMode;
+                g.SmoothingMode = SmoothingMode.HighSpeed;
+                if (tail0.PointCount > 1) g.DrawPath(Ink.P(Pal.Af(0.45, Color.FromArgb(140, 175, 220)), 1.2f), tail0);
+                if (tail1.PointCount > 1) g.DrawPath(Ink.P(Pal.Af(0.8, Pal.Cyan), 1.6f), tail1);
+                g.SmoothingMode = sm0;
             }
             Color[] col = { Pal.Af(0.75, Color.FromArgb(140, 175, 220)), Pal.Cyan, Pal.Queued, Pal.Plugging, Pal.Charging, Pal.Af(0.9, Pal.Free) };
             SmoothingMode sm = g.SmoothingMode;
@@ -985,7 +1005,7 @@ namespace ChargeLock
             double metres = 1.0 / (k0 * camZ);
             CultureInfo ci = CultureInfo.InvariantCulture;
             string[] rd = {
-                "SATELLITE FEED  //  LIVE",
+                "POSITION",
                 Math.Abs(lat).ToString("00.0000", ci) + (lat < 0 ? " S   " : " N   ") + Math.Abs(lon).ToString("000.0000", ci) + (lon < 0 ? " W" : " E"),
                 "GROUND " + metres.ToString("0.00", ci) + " M/PX   ZOOM " + camZ.ToString("0.0", ci) + "X"
             };

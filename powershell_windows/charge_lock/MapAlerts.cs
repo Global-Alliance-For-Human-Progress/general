@@ -48,7 +48,7 @@ namespace ChargeLock
             }
             if (now < nextAlertScan) return;
             nextAlertScan = now + 0.5;
-            if (alerts.Count >= 4 || now - lastAlertAt < 2.2) return;
+            if (alerts.Count >= 6 || now - lastAlertAt < 1.3) return;
 
             Alert best = null; int bestPrio = 0;
             // a connector that has just failed
