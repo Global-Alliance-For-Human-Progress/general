@@ -1,6 +1,6 @@
 // The loading screen: while the map is read, the road network built, the charge points placed and the day before the
 // start run, every display shows the country coming together: the main roads and lakes as soon as they are read, a dot for
-// every charge point as it is placed, a sweep, the numbers counting up and how far it has got.
+// every charge point as it is placed, the numbers counting up and how far it has got.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -80,26 +80,14 @@ namespace ChargeLock
                 g.SmoothingMode = SmoothingMode.HighSpeed;
                 if (rs.Count > 0) using (SolidBrush b = new SolidBrush(Color.FromArgb(230, 90, 230, 255))) g.FillRectangles(b, rs.ToArray());
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                // the sweep
-                float ang = (float)(t * 1.4);
-                PointF mid = new PointF(area.X + area.Width / 2f, area.Y + area.Height / 2f);
-                float rad = Math.Max(area.Width, area.Height) / 2f;
-                for (int i = 0; i < 24; i++)
-                    using (Pen p = new Pen(Color.FromArgb(Math.Max(0, 90 - i * 4), 90, 230, 255), 2f))
-                    {
-                        float a = ang - i * 0.03f;
-                        g.DrawLine(p, mid.X, mid.Y, mid.X + (float)Math.Cos(a) * rad, mid.Y + (float)Math.Sin(a) * rad);
-                    }
             }
             else
             {
-                // before the map is there: rings spreading from the middle
-                PointF mid = new PointF(W / 2f, H / 2f);
-                for (int i = 0; i < 4; i++)
-                {
-                    float r = (float)((t * 90.0 + i * 60.0) % 240.0);
-                    using (Pen p = new Pen(Color.FromArgb((int)(150 * (1.0 - r / 240.0)), 90, 230, 255), 2f)) g.DrawEllipse(p, mid.X - r, mid.Y - r, r * 2f, r * 2f);
-                }
+                // before the map is there: a few dots coming on, nothing that sweeps
+                int n = (int)(t * 40.0) % 120;
+                Random r0 = new Random(7);
+                for (int i = 0; i < n; i++)
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(140, 90, 230, 255))) g.FillRectangle(b, W * (0.3f + 0.4f * (float)r0.NextDouble()), H * (0.3f + 0.4f * (float)r0.NextDouble()), 2.4f, 2.4f);
             }
 
             // the title and how far it has got
