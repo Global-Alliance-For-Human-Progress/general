@@ -1,5 +1,6 @@
-// Hacker Lock: a live "hacking" screensaver for Windows (Matrix rain plus a fake terminal) that
-// covers every display. Installed as the system screensaver with "On resume, display logon
+// Hacker Lock: a live surveillance-screen screensaver for Windows in the style of Person of
+// Interest (tracked people with colour-coded brackets, a feed of fake analysis, "you are being
+// watched") that covers every display. Installed as the system screensaver with "On resume, display logon
 // screen" switched on, so waking it asks for your Windows sign-in. Run it with "/lock" (what the
 // Ctrl+Alt+H shortcut does) to start it immediately instead of waiting for the idle timeout.
 //
@@ -79,47 +80,42 @@ namespace HackerLock
         }
     }
 
+    class Subject
+    {
+        public float X, Y, VX, VY, Scale;
+        public int Id, Cat, Flash, Timer, Hr;
+        public double Conf;
+        public List<PointF> Trail = new List<PointF>();
+    }
+
     class SaverForm : Form
     {
-        const int CellW = 14;
-        const int CellH = 18;
-        const string Katakana = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789:.=*+-<>";
-
-        static readonly string[] Commands = {
-            "nmap -sS -p- 10.0.0.0/24", "hydra -l admin -P rockyou.txt ssh://target", "sqlmap -u site/login --dbs",
-            "msfconsole -q -x 'use exploit/multi/handler'", "john --wordlist=dict.txt hashes.txt", "tcpdump -i eth0 -w cap.pcap",
-            "aircrack-ng -w list.txt capture.cap", "gobuster dir -u https://target -w common.txt", "cat /etc/shadow | head",
-            "ssh -D 9050 relay-03", "openssl enc -d -aes-256-cbc -in vault.bin", "traceroute -T 203.0.113.9"
+        // 0 irrelevant (white), 1 relevant (yellow), 2 threat (red), 3 asset (blue)
+        static readonly string[] CatNames = { "IRRELEVANT", "RELEVANT", "THREAT", "ASSET" };
+        static readonly Color[] CatColors = {
+            Color.FromArgb(225, 230, 235), Color.FromArgb(255, 206, 40), Color.FromArgb(235, 58, 58), Color.FromArgb(84, 163, 255)
         };
-        static readonly string[] Oks = {
-            "firewall rule injected", "tunnel established via relay", "certificate pinned", "kernel module loaded",
-            "session token captured", "payload staged", "packet filter bypassed", "proxy chain ready (5 hops)",
-            "checksum verified", "privilege escalation complete", "backdoor listener active", "logs wiped"
+        static readonly string[] Sources = {
+            "DMV RECORDS", "PHONE RECORDS", "TRANSIT CARDS", "CCTV ARCHIVE", "FINANCIAL RECORDS",
+            "SATELLITE IMAGERY", "EMAIL METADATA", "PARKING CAMERAS", "HOSPITAL ADMISSIONS", "AIRLINE MANIFESTS"
         };
-        static readonly string[] Warns = {
-            "IDS signature match, rerouting", "latency spike on hop 3", "honeypot suspected at 10.0.4.9",
-            "rate limit hit, rotating address", "entropy low, reseeding", "certificate mismatch ignored"
-        };
+        static readonly Color Pale = Color.FromArgb(222, 228, 234);
 
         readonly bool test;
+        readonly string shotPath;
+        bool shotDone;
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
+        readonly List<Subject> subjects = new List<Subject>();
         readonly List<string> lines = new List<string>();
         readonly DateTime started = DateTime.UtcNow;
-        Bitmap buf;
-        Graphics bg;
-        Font rainFont, termFont, bigFont, midFont;
-        SolidBrush fade, trail, head, panel;
-        Pen border;
-        int cols;
-        int[] y, speed, tick;
-        char[] last;
+        Bitmap back, overlay;
+        Font tiny, small, term, mid, big;
+        SolidBrush panel, textBrush;
+        Pen border, linePen;
         DateTime nextLine = DateTime.UtcNow;
         Point? startMouse;
         System.Windows.Forms.Timer timer;
         int frames;
-
-        readonly string shotPath;
-        bool shotDone;
 
         public SaverForm(Rectangle bounds, bool test, string shotPath)
         {
@@ -130,36 +126,27 @@ namespace HackerLock
             Bounds = bounds;
             TopMost = true;
             ShowInTaskbar = false;
-            BackColor = Color.Black;
+            BackColor = Color.FromArgb(6, 8, 10);
             DoubleBuffered = true;
         }
 
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            buf = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
-            bg = Graphics.FromImage(buf);
-            bg.Clear(Color.Black);
-            bg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            rainFont = new Font("MS Gothic", 16f, FontStyle.Bold, GraphicsUnit.Pixel);
-            termFont = new Font("Consolas", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
-            midFont = new Font("Consolas", 20f, FontStyle.Regular, GraphicsUnit.Pixel);
-            bigFont = new Font("Consolas", 54f, FontStyle.Bold, GraphicsUnit.Pixel);
-            fade = new SolidBrush(Color.FromArgb(30, 0, 0, 0));
-            trail = new SolidBrush(Color.FromArgb(0, 175, 65));
-            head = new SolidBrush(Color.FromArgb(210, 255, 220));
-            panel = new SolidBrush(Color.FromArgb(185, 0, 10, 0));
-            border = new Pen(Color.FromArgb(0, 200, 70), 1f);
+            tiny = new Font("Consolas", 12f, FontStyle.Bold, GraphicsUnit.Pixel);
+            small = new Font("Consolas", 13f, FontStyle.Regular, GraphicsUnit.Pixel);
+            term = new Font("Consolas", 15f, FontStyle.Regular, GraphicsUnit.Pixel);
+            mid = new Font("Consolas", 19f, FontStyle.Regular, GraphicsUnit.Pixel);
+            big = new Font("Consolas", 46f, FontStyle.Bold, GraphicsUnit.Pixel);
+            panel = new SolidBrush(Color.FromArgb(190, 4, 6, 8));
+            textBrush = new SolidBrush(Pale);
+            border = new Pen(Color.FromArgb(120, Pale), 1f);
+            linePen = new Pen(Pale, 1f);
+            BuildBackdrop();
 
-            cols = Width / CellW + 1;
-            y = new int[cols]; speed = new int[cols]; tick = new int[cols]; last = new char[cols];
-            for (int i = 0; i < cols; i++)
-            {
-                y[i] = -CellH * rnd.Next(1, 60);
-                speed[i] = rnd.Next(1, 4);
-                last[i] = ' ';
-            }
-            for (int i = 0; i < 8; i++) lines.Add(NewLine());
+            int count = Math.Max(5, Math.Min(14, Width * Height / 260000));
+            for (int i = 0; i < count; i++) subjects.Add(NewSubject());
+            for (int i = 0; i < 9; i++) lines.Add(NewLine());
 
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 40;
@@ -169,32 +156,100 @@ namespace HackerLock
             Cursor.Hide();
         }
 
+        // Static layers, drawn once: the grid, and a scanline + vignette overlay for the CRT look.
+        void BuildBackdrop()
+        {
+            back = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
+            using (Graphics g = Graphics.FromImage(back))
+            {
+                g.Clear(Color.FromArgb(6, 8, 10));
+                using (Pen fine = new Pen(Color.FromArgb(14, 255, 255, 255), 1f))
+                using (Pen coarse = new Pen(Color.FromArgb(26, 255, 255, 255), 1f))
+                {
+                    for (int x = 0; x < Width; x += 64) g.DrawLine((x % 256 == 0) ? coarse : fine, x, 0, x, Height);
+                    for (int yy = 0; yy < Height; yy += 64) g.DrawLine((yy % 256 == 0) ? coarse : fine, 0, yy, Width, yy);
+                }
+            }
+            overlay = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
+            using (Graphics g = Graphics.FromImage(overlay))
+            {
+                using (Pen scan = new Pen(Color.FromArgb(34, 0, 0, 0), 1f))
+                    for (int yy = 0; yy < Height; yy += 3) g.DrawLine(scan, 0, yy, Width, yy);
+                using (GraphicsPath path = new GraphicsPath())
+                {
+                    path.AddEllipse(-Width * 0.25f, -Height * 0.25f, Width * 1.5f, Height * 1.5f);
+                    using (PathGradientBrush v = new PathGradientBrush(path))
+                    {
+                        v.CenterColor = Color.FromArgb(0, 0, 0, 0);
+                        v.SurroundColors = new Color[] { Color.FromArgb(150, 0, 0, 0) };
+                        v.FocusScales = new PointF(0.6f, 0.6f);
+                        g.FillRectangle(v, 0, 0, Width, Height);
+                    }
+                }
+            }
+        }
+
+        Subject NewSubject()
+        {
+            Subject s = new Subject();
+            s.Scale = 0.8f + (float)rnd.NextDouble() * 0.9f;
+            s.X = 80 + (float)rnd.NextDouble() * (Width - 160);
+            s.Y = 120 + (float)rnd.NextDouble() * (Height - 240);
+            s.VX = ((float)rnd.NextDouble() - 0.5f) * 3f;
+            s.VY = ((float)rnd.NextDouble() - 0.5f) * 2f;
+            s.Id = rnd.Next(1000, 9999);
+            s.Cat = PickCategory();
+            s.Timer = rnd.Next(120, 520);
+            s.Conf = 88 + rnd.NextDouble() * 11;
+            s.Hr = rnd.Next(58, 118);
+            return s;
+        }
+
+        int PickCategory()
+        {
+            int r = rnd.Next(100);
+            return r < 58 ? 0 : r < 76 ? 1 : r < 88 ? 2 : 3;
+        }
+
         void Advance()
         {
             frames++;
-            bg.FillRectangle(fade, 0, 0, buf.Width, buf.Height);
-            for (int i = 0; i < cols; i++)
+            foreach (Subject s in subjects)
             {
-                if (++tick[i] < speed[i]) continue;
-                tick[i] = 0;
-                int x = i * CellW;
-                if (y[i] >= 0 && y[i] < Height) bg.DrawString(last[i].ToString(), rainFont, trail, x, y[i]);
-                y[i] += CellH;
-                if (y[i] > Height + CellH * 4)
+                s.VX += ((float)rnd.NextDouble() - 0.5f) * 0.12f;
+                s.VY += ((float)rnd.NextDouble() - 0.5f) * 0.08f;
+                s.VX = Math.Max(-1.7f, Math.Min(1.7f, s.VX));
+                s.VY = Math.Max(-1.0f, Math.Min(1.0f, s.VY));
+                s.X += s.VX; s.Y += s.VY;
+                float mx = 60 * s.Scale, my = 70 * s.Scale;
+                if (s.X < mx) { s.X = mx; s.VX = Math.Abs(s.VX); }
+                if (s.X > Width - mx) { s.X = Width - mx; s.VX = -Math.Abs(s.VX); }
+                if (s.Y < my + 40) { s.Y = my + 40; s.VY = Math.Abs(s.VY); }
+                if (s.Y > Height - my - 40) { s.Y = Height - my - 40; s.VY = -Math.Abs(s.VY); }
+                if (frames % 2 == 0)
                 {
-                    y[i] = -CellH * rnd.Next(1, 30);
-                    speed[i] = rnd.Next(1, 4);
+                    s.Trail.Add(new PointF(s.X, s.Y));
+                    if (s.Trail.Count > 48) s.Trail.RemoveAt(0);
                 }
-                if (y[i] >= 0)
+                if (frames % 9 == 0) s.Conf = Math.Max(80, Math.Min(99.9, s.Conf + (rnd.NextDouble() - 0.5) * 1.4));
+                if (frames % 25 == 0) s.Hr = Math.Max(52, Math.Min(150, s.Hr + rnd.Next(-3, 4) + (s.Cat == 2 ? 1 : 0)));
+                if (s.Flash > 0) s.Flash--;
+                if (--s.Timer <= 0)
                 {
-                    last[i] = Katakana[rnd.Next(Katakana.Length)];
-                    bg.DrawString(last[i].ToString(), rainFont, head, x, y[i]);
+                    int old = s.Cat;
+                    s.Cat = PickCategory();
+                    s.Timer = rnd.Next(150, 600);
+                    if (s.Cat != old)
+                    {
+                        s.Flash = 22;
+                        lines.Add(ClassificationLine(s));
+                    }
                 }
             }
             if (DateTime.UtcNow >= nextLine)
             {
                 lines.Add(NewLine());
-                nextLine = DateTime.UtcNow.AddMilliseconds(rnd.Next(120, 650));
+                nextLine = DateTime.UtcNow.AddMilliseconds(rnd.Next(250, 900));
             }
             if (shotPath != null && !shotDone && (DateTime.UtcNow - started).TotalSeconds > 3)
             {
@@ -208,68 +263,164 @@ namespace HackerLock
             if (test && (DateTime.UtcNow - started).TotalSeconds > 8) Quit();
         }
 
-        string Ip() { return rnd.Next(1, 223) + "." + rnd.Next(0, 255) + "." + rnd.Next(0, 255) + "." + rnd.Next(1, 255); }
-        string Hex(int n) { string s = ""; for (int i = 0; i < n; i++) s += rnd.Next(16).ToString("x"); return s; }
+        string ClassificationLine(Subject s)
+        {
+            string id = s.Id.ToString();
+            switch (s.Cat)
+            {
+                case 1: return "[REL] SUBJECT " + id + " FLAGGED RELEVANT";
+                case 2: return "[THR] SUBJECT " + id + " ASSESSED THREAT. PRIORITY HIGH";
+                case 3: return "[AST] SUBJECT " + id + " CLASSIFIED ASSET";
+                default: return "[SYS] SUBJECT " + id + " DOWNGRADED. IRRELEVANT";
+            }
+        }
 
         string NewLine()
         {
-            switch (rnd.Next(10))
+            Subject s = subjects[rnd.Next(subjects.Count)];
+            switch (rnd.Next(8))
             {
-                case 0: case 1: return "root@node-" + rnd.Next(1, 99).ToString("00") + ":~# " + Commands[rnd.Next(Commands.Length)];
-                case 2: case 3: return "[ OK ] " + Oks[rnd.Next(Oks.Length)];
-                case 4: return "[ .. ] scanning " + Ip() + ":" + new[] { 22, 80, 443, 3389, 8080, 5432 }[rnd.Next(6)];
-                case 5: return "0x" + Hex(8) + "  " + Hex(2) + " " + Hex(2) + " " + Hex(2) + " " + Hex(2) + " " + Hex(2) + " " + Hex(2) + " " + Hex(2) + " " + Hex(2);
-                case 6: return "[WARN] " + Warns[rnd.Next(Warns.Length)];
-                case 7:
-                    int pct = rnd.Next(5, 100), filled = pct / 5;
-                    return "decrypting handshake [" + new string('#', filled) + new string('-', 20 - filled) + "] " + pct + "%";
-                case 8: return "[ OK ] key accepted: user@" + Ip();
-                default: return "downloading " + Hex(6) + ".bin  " + rnd.Next(1, 999) + " KB/s";
+                case 0: return "[SYS] SURVEILLANCE NODES ONLINE: " + rnd.Next(41000, 49999);
+                case 1: return "[CAM " + rnd.Next(1, 99).ToString("00") + "] SUBJECT " + s.Id + " ACQUIRED";
+                case 2: return "[ID ] FACIAL MATCH " + s.Conf.ToString("0.0") + "%  RECORD LINKED";
+                case 3: return "[NET] CROSS-REFERENCING " + Sources[rnd.Next(Sources.Length)];
+                case 4: return "[SYS] ANALYZING " + subjects.Count + " SUBJECTS IN VIEW";
+                case 5: return "[NET] " + Sources[rnd.Next(Sources.Length)] + ": " + rnd.Next(2, 90) + " MATCHES";
+                case 6: return ClassificationLine(s);
+                default: return "[SYS] NUMBER RECEIVED " + rnd.Next(100, 999) + "-" + rnd.Next(10, 99) + "-" + rnd.Next(1000, 9999);
+            }
+        }
+
+        static Color TagColor(string line)
+        {
+            if (line.StartsWith("[THR]")) return CatColors[2];
+            if (line.StartsWith("[REL]")) return CatColors[1];
+            if (line.StartsWith("[AST]")) return CatColors[3];
+            return Pale;
+        }
+
+        void Corner(Graphics g, Pen p, float x, float y, float dx, float dy, float len)
+        {
+            g.DrawLine(p, x, y, x + dx * len, y);
+            g.DrawLine(p, x, y, x, y + dy * len);
+        }
+
+        void DrawSubject(Graphics g, Subject s)
+        {
+            Color c = CatColors[s.Cat];
+            float w = 44f * s.Scale, h = w * 2.3f;
+            float x = s.X - w / 2f, y = s.Y - h / 2f;
+
+            for (int i = 1; i < s.Trail.Count; i++)
+            {
+                linePen.Color = Color.FromArgb(6 + (int)(80.0 * i / s.Trail.Count), c);
+                g.DrawLine(linePen, s.Trail[i - 1], s.Trail[i]);
+            }
+
+            // A faint figure inside the box: head and shoulders.
+            float hr = w * 0.2f;
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb(34, c)))
+                g.FillEllipse(fill, s.X - hr, y + h * 0.12f, hr * 2f, hr * 2.3f);
+            linePen.Color = Color.FromArgb(95, c);
+            g.DrawEllipse(linePen, s.X - hr, y + h * 0.12f, hr * 2f, hr * 2.3f);
+            g.DrawArc(linePen, s.X - w * 0.4f, y + h * 0.4f, w * 0.8f, h * 0.55f, 180f, 180f);
+
+            int alpha = s.Cat == 2 ? 150 + (int)(105 * (0.5 + 0.5 * Math.Sin(frames * 0.35))) : 235;
+            float thick = s.Flash > 0 ? 3f : 2f;
+            using (Pen p = new Pen(Color.FromArgb(alpha, s.Flash > 0 ? Color.White : c), thick))
+            {
+                float len = w * 0.28f;
+                Corner(g, p, x, y, 1, 1, len);
+                Corner(g, p, x + w, y, -1, 1, len);
+                Corner(g, p, x, y + h, 1, -1, len);
+                Corner(g, p, x + w, y + h, -1, -1, len);
+            }
+            if (s.Flash > 0)
+            {
+                float grow = s.Flash * 1.6f;
+                using (Pen ring = new Pen(Color.FromArgb(s.Flash * 9, c), 1f))
+                    g.DrawRectangle(ring, x - grow, y - grow, w + grow * 2f, h + grow * 2f);
+            }
+
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(alpha, c)))
+            {
+                g.DrawString(CatNames[s.Cat], tiny, b, x, y - 16f);
+                g.DrawString("ID " + s.Id.ToString("0000") + "-" + (char)('A' + s.Id % 7), small, b, x, y + h + 3f);
+                g.DrawString("CONF " + s.Conf.ToString("0.0") + "%", small, b, x, y + h + 17f);
+                if (s.Cat == 2) g.DrawString("HR " + s.Hr + " BPM", small, b, x, y + h + 31f);
             }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.DrawImageUnscaled(buf, 0, 0);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.DrawImageUnscaled(back, 0, 0);
+            foreach (Subject s in subjects) DrawSubject(g, s);
+            DrawLog(g);
+            DrawHud(g);
+            DrawCentre(g);
+            g.DrawImageUnscaled(overlay, 0, 0);
+        }
 
-            // Terminal log, top left.
+        void DrawLog(Graphics g)
+        {
             int lineH = 19, pad = 14;
-            int maxLines = Math.Max(4, Math.Min(26, (int)(Height * 0.42) / lineH));
+            int maxLines = Math.Max(4, Math.Min(24, (int)(Height * 0.34) / lineH));
             while (lines.Count > maxLines) lines.RemoveAt(0);
-            int pw = Math.Min(760, (int)(Width * 0.55));
-            Rectangle box = new Rectangle(36, 36, pw, lines.Count * lineH + pad * 2);
+            Rectangle box = new Rectangle(36, 36, Math.Min(640, (int)(Width * 0.5)), lines.Count * lineH + pad * 2 + 22);
             g.FillRectangle(panel, box);
             g.DrawRectangle(border, box);
+            g.DrawString("SURVEILLANCE FEED", tiny, textBrush, box.X + pad, box.Y + 8);
             for (int i = 0; i < lines.Count; i++)
             {
-                string s = lines[i];
-                Color c = s.StartsWith("[WARN]") ? Color.FromArgb(255, 200, 70)
-                        : s.StartsWith("root@") ? Color.FromArgb(210, 255, 220)
-                        : Color.FromArgb(70, 255, 120);
-                using (SolidBrush b = new SolidBrush(c)) g.DrawString(s, termFont, b, box.X + pad, box.Y + pad + i * lineH);
+                using (SolidBrush b = new SolidBrush(TagColor(lines[i])))
+                    g.DrawString(lines[i], term, b, box.X + pad, box.Y + 24 + pad + i * lineH);
             }
+        }
 
-            // Centre: status text.
+        void DrawHud(Graphics g)
+        {
+            string a = "CAM " + (1 + (Environment.TickCount / 6000) % 24).ToString("00");
+            string b = DateTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
+            string c = "SUBJECTS TRACKED " + subjects.Count;
+            SizeF sb = g.MeasureString(b, mid), sc = g.MeasureString(c, small), sa = g.MeasureString(a, mid);
+            float right = Width - 40f;
+            g.DrawString(b, mid, textBrush, right - sb.Width, 36f);
+            g.DrawString(c, small, textBrush, right - sc.Width, 36f + sb.Height);
+            g.DrawString(a, mid, textBrush, right - sb.Width - sa.Width - 100f, 36f);
+            if ((Environment.TickCount / 600) % 2 == 0)
+                using (SolidBrush red = new SolidBrush(CatColors[2]))
+                    g.FillEllipse(red, right - sb.Width - 66f, 42f, 12f, 12f);
+            g.DrawString("REC", small, textBrush, right - sb.Width - 50f, 40f);
+        }
+
+        void DrawCentre(Graphics g)
+        {
             bool cursorOn = (Environment.TickCount / 500) % 2 == 0;
-            string title = "SESSION LOCKED" + (cursorOn ? "_" : " ");
-            string sub = "move the mouse or press any key to sign in";
-            string clock = DateTime.Now.ToString("HH:mm:ss");
-            SizeF ts = g.MeasureString(title, bigFont);
-            SizeF ss = g.MeasureString(sub, midFont);
-            SizeF cs = g.MeasureString(clock, midFont);
-            float w = Math.Max(ts.Width, ss.Width) + 80f;
-            float h = ts.Height + ss.Height + cs.Height + 60f;
-            RectangleF cb = new RectangleF((Width - w) / 2f, (Height - h) / 2f, w, h);
+            string title = "YOU ARE BEING WATCHED" + (cursorOn ? "_" : " ");
+            string sub = "SESSION LOCKED. IDENTIFY YOURSELF.";
+            string hint = "move the mouse or press any key";
+            SizeF ts = g.MeasureString(title, big), ss = g.MeasureString(sub, mid), hs = g.MeasureString(hint, small);
+            float w = Math.Max(ts.Width, ss.Width) + 90f;
+            float h = ts.Height + ss.Height + hs.Height + 70f;
+            RectangleF cb = new RectangleF((Width - w) / 2f, Height * 0.5f - h / 2f, w, h);
             g.FillRectangle(panel, cb);
-            g.DrawRectangle(border, cb.X, cb.Y, cb.Width, cb.Height);
-            using (SolidBrush hi = new SolidBrush(Color.FromArgb(120, 255, 160)))
-            using (SolidBrush lo = new SolidBrush(Color.FromArgb(60, 220, 110)))
+            using (Pen p = new Pen(Pale, 2f))
             {
-                g.DrawString(title, bigFont, hi, (Width - ts.Width) / 2f, cb.Y + 20f);
-                g.DrawString(sub, midFont, lo, (Width - ss.Width) / 2f, cb.Y + 30f + ts.Height);
-                g.DrawString(clock, midFont, lo, (Width - cs.Width) / 2f, cb.Y + 40f + ts.Height + ss.Height);
+                float len = 26f;
+                Corner(g, p, cb.X, cb.Y, 1, 1, len);
+                Corner(g, p, cb.Right, cb.Y, -1, 1, len);
+                Corner(g, p, cb.X, cb.Bottom, 1, -1, len);
+                Corner(g, p, cb.Right, cb.Bottom, -1, -1, len);
+            }
+            using (SolidBrush yellow = new SolidBrush(CatColors[1]))
+            using (SolidBrush dim = new SolidBrush(Color.FromArgb(150, Pale)))
+            {
+                g.DrawString(title, big, textBrush, (Width - ts.Width) / 2f, cb.Y + 22f);
+                g.DrawString(sub, mid, yellow, (Width - ss.Width) / 2f, cb.Y + 30f + ts.Height);
+                g.DrawString(hint, small, dim, (Width - hs.Width) / 2f, cb.Y + 44f + ts.Height + ss.Height);
             }
         }
 
@@ -300,8 +451,8 @@ namespace HackerLock
             if (disposing)
             {
                 if (timer != null) timer.Dispose();
-                if (bg != null) bg.Dispose();
-                if (buf != null) buf.Dispose();
+                if (back != null) back.Dispose();
+                if (overlay != null) overlay.Dispose();
             }
             base.Dispose(disposing);
         }
