@@ -277,7 +277,7 @@ namespace HackerLock
                             bool arrived;
                             if (i.Live) arrived = i.TeamArrived;
                             else { arrived = true; foreach (FieldAsset a in i.Team) if (now < a.ArriveAt) arrived = false; }
-                            if (!arrived && now - i.T0 > 80.0) arrived = true;
+                            if (!arrived && now - i.T0 > 200.0) arrived = true;
                             if (arrived) Enter(i, 4, Rnd(5, 9));
                             else if (i.Line.EndsWith("SENT") || i.Line.StartsWith("NO ASSET")) i.Line = "ASSETS EN ROUTE";
                         }

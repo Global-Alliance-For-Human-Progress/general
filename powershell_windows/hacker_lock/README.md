@@ -18,7 +18,7 @@ A Person of Interest style screensaver, built up one step at a time.
   more urgent, the more likely) and stays on it until it is closed, never leaving for something more urgent; others go on in the
   background and are listed on the left.
 - **Assets, not agencies.** Every city has six field assets (blue diamonds with names like `NYC-03`) on foot and in cars.
-  The nearest free one is sent, over the real streets, with its route, a flashing light and an ETA. A serious incident needs
+  The nearest free one is sent, over the real streets, with its route, a flashing light and an ETA. It drives like everybody else: at most about 50 to 60 km/h in the city, stopping at red lights and queueing behind the car in front. A serious incident needs
   two or three; when none is free it waits, and a more serious incident takes an asset from a less serious one. Nothing
   is handed to anybody else.
 - **It does not always go the same way.** An armed subject can put an asset down (it is out of action for a minute) and the

@@ -182,10 +182,13 @@ namespace HackerLock
         static long LaneKey(int e, bool fwd, bool car) { return ((long)e << 2) | (fwd ? 2L : 0L) | (car ? 1L : 0L); }
 
         // each one keeps its distance from the one in front in the same lane of the same street, and stops if it has to
+        // everybody on the streets that has to wait for the one in front and for the lights: the crowd, and the Machine's own assets
+        readonly List<Walker> traffic = new List<Walker>();
+
         void KeepApart()
         {
             foreach (List<Walker> l in lanes.Values) l.Clear();
-            foreach (Walker w in walkers)
+            foreach (Walker w in traffic)
             {
                 long key = LaneKey(w.E, w.Fwd, w.Car);
                 List<Walker> l;
@@ -211,7 +214,7 @@ namespace HackerLock
         {
             RoadNet net = map.Net;
             foreach (List<Walker> l in junctions.Values) l.Clear();
-            foreach (Walker w in walkers)
+            foreach (Walker w in traffic)
             {
                 NetEdge e = net.E[w.E];
                 float rem = e.Len - w.T;
@@ -291,7 +294,7 @@ namespace HackerLock
                 if (!i.Live) continue;
                 foreach (FieldAsset a in i.Team)
                 {
-                    if (a.Path != null && a.Speed > 1f && !a.OnSite) a.ArriveAt = age + Math.Max(0f, a.PathLen - PathDone(a)) / a.Speed;
+                    if (a.Path != null && a.Speed > 1f && !a.OnSite) a.ArriveAt = age + Math.Max(0f, a.PathLen - PathDone(a)) / a.Speed * 1.35f;
                     else if (!a.OnSite) a.ArriveAt = Math.Max(a.ArriveAt, age + 4.0);
                     a.Path = null;
                 }
@@ -428,7 +431,7 @@ namespace HackerLock
             {
                 float osx = (a.W.X - vx0) * zoom, osy = (a.W.Y - vy0) * zoom;
                 bool seen = osx > -60f && osy > -60f && osx < f.W + 60f && osy < f.H + 60f;
-                if (len / 26f > 40f && !seen && !inc.Fleeing && a.Reloc < 2)
+                if (len / 11f > 60f && !seen && !inc.Fleeing && a.Reloc < 2)
                 {
                     a.Reloc++;
                     if (Spawn(a.W, s.X, s.Y, 520f, false, 1)) return PlanRoute(a, inc);
@@ -436,7 +439,7 @@ namespace HackerLock
             }
             a.W.E = curE; a.W.Fwd = curFwd; a.W.T = curT; a.W.Car = true;
             a.Path = path; a.PathI = 0; a.PathLen = len; a.OnSite = false;
-            a.Speed = inc.Fleeing ? 22f : Math.Max(9f, Math.Min(26f, len / (float)Math.Max(3.0, a.ArriveAt - age)));
+            a.Speed = inc.Fleeing ? 17f : Math.Max(8f, Math.Min(13.9f, len / (float)Math.Max(3.0, a.ArriveAt - age)));   // 50 to 60 km/h in a city at the most
             Place(a.W);
             return true;
         }
@@ -452,7 +455,7 @@ namespace HackerLock
         {
             if (a.OnSite) return;
             RoadNet net = map.Net;
-            a.W.T += a.Speed * dt;
+            a.W.T += a.Speed * a.W.Slow * dt;      // like everybody else it waits at red lights and behind the car in front
             while (a.PathI < a.Path.Count)
             {
                 int[] st = a.Path[a.PathI];
@@ -483,7 +486,6 @@ namespace HackerLock
                 foreach (FieldAsset a in inc.Team)
                 {
                     if (!a.Placed) { a.Placed = Spawn(a.W, inc.X, inc.Y, 700f, false, 1); if (!a.Placed) continue; }
-                    a.W.Slow = 1f;
                     if (inc.State == 3 || inc.State == 4)
                     {
                         bool chase = inc.Fleeing && inc.State == 3;
@@ -508,7 +510,6 @@ namespace HackerLock
                 if (a.Inc != null && a.Inc.Live && a.Inc.State <= 4 && a.Inc.State >= 3) continue;
                 if (a.Inc != null) continue;
                 if (a.Path != null) a.Path = null;
-                a.W.Slow = 1f;
                 a.W.V = Ops.Now < a.DownUntil ? 0f : a.W.Car ? 8f : 1.3f;
                 Move(a.W, dt);
             }
@@ -634,8 +635,11 @@ namespace HackerLock
                 Walker w = new Walker();
                 if (Spawn(w, cx, cy, spread, true)) walkers.Add(w);
             }
+            traffic.Clear(); traffic.AddRange(walkers);
+            if (curCity >= 0 && Ops.Pool != null) foreach (FieldAsset a in Ops.Pool[curCity]) if (a.Placed && a.W.E >= 0) traffic.Add(a.W);
             KeepApart();
             Signals();
+            if (curCity >= 0 && Ops.Pool != null) foreach (FieldAsset a in Ops.Pool[curCity]) if (a.Placed) a.W.StopT = a.W.Slow < 0.05f ? a.W.StopT + dt : 0f;
             for (int i = 0; i < walkers.Count; i++)
             {
                 Walker w = walkers[i];
