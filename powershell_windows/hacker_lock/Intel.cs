@@ -226,7 +226,7 @@ namespace HackerLock
             // the incidents, as a board
             float tx = 640f, tw = W - tx - 480f, ty = 110f;
             List<Incident> rows = new List<Incident>(Ops.Active);
-            rows.Sort(delegate (Incident a, Incident b) { int c = a.State == 5 ? 1 : 0; int d = b.State == 5 ? 1 : 0; return c != d ? c.CompareTo(d) : b.Sev.CompareTo(a.Sev); });
+            rows.Sort(delegate (Incident a, Incident b) { int c = a.State == 5 ? 1 : 0; int d = b.State == 5 ? 1 : 0; if (c != d) return c.CompareTo(d); int e = b.Sev.CompareTo(a.Sev); return e != 0 ? e : a.Id.CompareTo(b.Id); });
             float rowH = 26f;
             int maxRows = Math.Max(4, Math.Min(10, (int)((H - 640f) / rowH)));
             float th = 56f + maxRows * rowH;

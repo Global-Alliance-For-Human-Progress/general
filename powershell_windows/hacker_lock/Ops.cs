@@ -245,7 +245,7 @@ namespace HackerLock
                 if (rnd.NextDouble() < 0.1 && Cities.All.Count > 0) { surgeCity = city; surgeLeft = 1 + rnd.Next(3); nextSurge = now + Rnd(3, 6); Say("[" + Cities.All[city].Code + "] COORDINATED ACTIVITY IN THE CITY"); }
             }
             // the more serious ones are served first
-            Active.Sort(delegate (Incident a, Incident b) { return b.Sev.CompareTo(a.Sev); });
+            Active.Sort(delegate (Incident a, Incident b) { int c = b.Sev.CompareTo(a.Sev); return c != 0 ? c : a.Id.CompareTo(b.Id); });
             for (int n = 0; n < Active.Count; n++)
             {
                 Incident i = Active[n];
