@@ -147,11 +147,13 @@ namespace ChargeLock
             if (from < 0 || to < 0) return null;
             if (from == to) { List<int> one = new List<int>(); one.Add(from); return one; }
             int n = NX.Count;
-            float[] g = new float[n];
-            int[] prev = new int[n];
-            for (int i = 0; i < n; i++) { g[i] = float.MaxValue; prev[i] = -1; }
+            // the work arrays are kept between searches (allocating big arrays every time makes the garbage collector
+            // stall); a stamp says which entries belong to this search
+            if (pg == null || pg.Length != n) { pg = new float[n]; pprev = new int[n]; pstamp = new int[n]; pcur = 0; }
+            pcur++;
+            float[] g = pg; int[] prev = pprev; int[] st = pstamp; int cur = pcur;
             Heap open = new Heap();
-            g[from] = 0f;
+            g[from] = 0f; prev[from] = -1; st[from] = cur;
             open.Push(0f, from);
             float tx = NX[to], ty = NY[to];
             while (open.Count > 0)
@@ -162,18 +164,20 @@ namespace ChargeLock
                 {
                     if ((e.Mode & mode) == 0) continue;
                     float ng = g[u] + e.Len;
-                    if (ng >= g[e.To]) continue;
-                    g[e.To] = ng; prev[e.To] = u;
+                    if (st[e.To] == cur && ng >= g[e.To]) continue;
+                    g[e.To] = ng; prev[e.To] = u; st[e.To] = cur;
                     float hx = NX[e.To] - tx, hy = NY[e.To] - ty;
                     open.Push(ng + (float)Math.Sqrt(hx * hx + hy * hy), e.To);
                 }
             }
-            if (prev[to] < 0) return null;
+            if (st[to] != cur) return null;
             List<int> path = new List<int>();
             for (int v = to; v >= 0; v = prev[v]) path.Add(v);
             path.Reverse();
             return path;
         }
+
+        float[] pg; int[] pprev, pstamp; int pcur;
 
         public float PathLength(List<int> path)
         {

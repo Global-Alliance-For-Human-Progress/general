@@ -1,11 +1,10 @@
-// Charge Lock: a live operations room for electric mobility in a real city (Zurich by default). Every
-// electric car on the road, every train and tram, every charge point, substation and power plant is on
-// the map; when something fails the camera zooms in on it like a satellite and a crew is dispatched.
+// Charge Lock: a live control room for electricity and electric charging in a real city (Zurich by default).
+// Display 1 is an energy map that changes view every 20 to 40 seconds (power flowing along the lines, the
+// charging network, a close-up of a charging hub, an evening peak, a plant or feeder trip, rail traction);
+// the other displays are walls of live graphs (the power grid, the charging network). A day runs in 20 minutes
+// of real time and drives demand, generation, price and charging.
 // Waking any display locks Windows with the same call Win+L uses (unless the lock is switched off with
 // set-lock.ps1, for testing).
-//
-// Display 1 shows the map; the other displays show the power grid and the charging network, so the map
-// is never repeated.
 //
 // Modes (the standard screensaver command line):
 //   /s     run the saver          /c   settings (none)      /p   preview (ignored)
@@ -34,7 +33,7 @@ namespace ChargeLock
 
         // True for a real run: waking the saver then locks Windows (same as Win+L).
         public static bool LockOnExit;
-        public static Grid Shared;
+        public static Sim Shared;
 
         public static string SettingsDir
         {
@@ -55,26 +54,35 @@ namespace ChargeLock
 
         public static void LockNow() { LockWorkStation(); }
 
-        public static void Fail(Exception ex)
+        // Writes an error to error.log. In a test render the log goes next to the program, so it is easy to find.
+        public static void Log(Exception ex)
         {
             try
             {
-                Directory.CreateDirectory(SettingsDir);
-                File.AppendAllText(Path.Combine(SettingsDir, "error.log"), DateTime.Now.ToString("s") + "  " + (ex == null ? "unknown error" : ex.ToString()) + "\r\n\r\n");
+                string dir = Render ? AppDomain.CurrentDomain.BaseDirectory : SettingsDir;
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "error.log"), DateTime.Now.ToString("s") + "  " + (ex == null ? "unknown error" : ex.ToString()) + "\r\n\r\n");
             }
             catch { /* nothing more to do */ }
+        }
+
+        public static bool Render;
+
+        public static void Fail(Exception ex)
+        {
+            Log(ex);
             if (LockOnExit) LockNow();
             Environment.Exit(1);
         }
 
-        // the one grid every display looks at
-        public static Grid GetGrid()
+        // the one simulation every display looks at
+        public static Sim GetSim()
         {
             if (Shared == null)
             {
                 City c = City.LoadChosen(SettingsDir);
                 if (c == null) throw new InvalidOperationException("No city map found: run make-city.ps1, then install.ps1 again.");
-                Shared = new Grid(c);
+                Shared = new Sim(c);
             }
             return Shared;
         }
@@ -104,11 +112,13 @@ namespace ChargeLock
             if (mode == "/render")
             {
                 if (args.Length < 2) return 1;
+                Render = true;
                 int scene = 0, secs = 6;
                 if (args.Length > 2) int.TryParse(args[2], out scene);
                 if (args.Length > 3) int.TryParse(args[3], out secs);
                 SetProcessDPIAware();
                 System.Drawing.Rectangle area = Screen.PrimaryScreen.Bounds;
+                if (Dbg.SizeW > 200 && Dbg.SizeH > 200) area = new System.Drawing.Rectangle(0, 0, Dbg.SizeW, Dbg.SizeH);
                 SaverForm pic = new SaverForm(area, true, null, 0, scene);
                 pic.RenderPicture(args[1], Math.Max(1, secs), args.Length > 4 ? args[4] : null);
                 return 0;
