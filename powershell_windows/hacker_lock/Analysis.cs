@@ -75,7 +75,7 @@ namespace HackerLock
         static readonly Color Orange = Color.FromArgb(255, 255, 140, 50);
 
         // law enforcement assets sent to a threat: ground units follow the real streets to them, air units fly straight in
-        class Unit : Person { public int Kind; public List<int> Path = new List<int>(); public int Idx; public bool Direct, OnScene, Leaving, OffRoad, Away; public float StopR, V; public double LeaveT; }
+        class Unit : Person { public int Kind; public List<int> Path = new List<int>(); public int Idx; public bool Direct, OnScene, Leaving, OffRoad, Away; public int Replans; public float StopR, V, Best = 1e9f; public double LeaveT; }
         class Incident { public Person T; public List<Unit> U = new List<Unit>(); public double T0, StateT, Hold; public int State; }      // State: 0 en route, 1 on scene (containing), 2 neutralized
         static readonly string[] UnitKind = { "PATROL", "TACTICAL", "DRONE", "AIR" };
         static readonly float[] UnitSpeed = { 14f, 13f, 15f, 30f };                    // metres per second
@@ -268,7 +268,11 @@ namespace HackerLock
 
         static long RKey(float f, int n) { return ((long)(f * 8f) << 22) | (uint)n; }
 
-        // the quickest way along the streets between two crossings (A*), or null
+        // how fast a car can go on each class of street (the widest are the fastest): 1 is the unit's top speed
+        static readonly float[] SpeedF = { 1.15f, 1.1f, 1f, 0.9f, 0.75f, 0.6f, 0.2f };
+        static float SpeedOn(int cls) { return SpeedF[Math.Max(0, Math.Min(6, cls))]; }
+
+        // the quickest (not the shortest) way along the streets cars may use between two crossings (A*, cost is the time at each street's speed), or null
         List<int> Route(int from, int to)
         {
             if (from == to) return new List<int>();
@@ -277,7 +281,7 @@ namespace HackerLock
             SortedSet<long> open = new SortedSet<long>(); HashSet<int> done = new HashSet<int>();
             g[from] = 0f; open.Add(RKey(Dist(NX[from], NY[from], NX[to], NY[to]), from));
             int it = 0;
-            while (open.Count > 0 && it++ < 40000)
+            while (open.Count > 0 && it++ < 150000)
             {
                 long k = open.Min; open.Remove(k); int n = (int)(k & 0x3FFFFF);
                 if (n == to)
@@ -290,10 +294,10 @@ namespace HackerLock
                 foreach (int e in At[n])
                 {
                     Ed ed = edges[e]; int m = ed.A == n ? ed.B : ed.A;
-                    if (done.Contains(m)) continue;
-                    float ng = g[n] + ed.L * (ed.Cls >= 6 ? 4f : ed.Cls == 5 ? 1.5f : 1f), og;
+                    if (done.Contains(m) || !Allowed(true, e)) continue;                  // never a footpath or anything else a car may not use
+                    float ng = g[n] + ed.L / SpeedOn(ed.Cls), og;
                     if (g.TryGetValue(m, out og) && og <= ng) continue;
-                    g[m] = ng; pe[m] = e; open.Add(RKey(ng + Dist(NX[m], NY[m], NX[to], NY[to]), m));
+                    g[m] = ng; pe[m] = e; open.Add(RKey(ng + Dist(NX[m], NY[m], NX[to], NY[to]) / SpeedF[0], m));
                 }
             }
             return null;
@@ -330,14 +334,20 @@ namespace HackerLock
             u.V = u.Sp * 0.6f;
             u.StopR = kind < 2 ? 20f + (float)rnd.NextDouble() * 16f : 8f + (float)rnd.NextDouble() * 14f;
             int e, d;
-            if (kind < 2 && SpotNear(target.X, target.Y, 600f, 900f, true, out e, out d))
+            bool placed = false;
+            // a car starts on a street and only ever drives streets cars may use, by the quickest way; if there is no way, it is not sent (a drone is instead)
+            for (int tries = 0; kind < 2 && !placed && tries < 14; tries++)
             {
-                u.E = e; u.Dir = d; u.S = (float)rnd.NextDouble() * edges[e].L * 0.5f; Place(u);
-                int n0 = d > 0 ? edges[e].B : edges[e].A, tn = target.Dir > 0 ? edges[target.E].B : edges[target.E].A;
+                if (!SpotNear(target.X, target.Y, 600f, 900f, true, out e, out d)) continue;
+                int te = DriveEdgeNear(target.X, target.Y); if (te < 0) break;
+                int n0 = d > 0 ? edges[e].B : edges[e].A, ta = edges[te].A, tb = edges[te].B;
+                int tn = Dist(NX[n0], NY[n0], NX[ta], NY[ta]) <= Dist(NX[n0], NY[n0], NX[tb], NY[tb]) ? ta : tb;
                 List<int> r = Route(n0, tn);
-                if (r != null) u.Path = r; else u.Direct = true;
+                if (r == null) continue;
+                u.E = e; u.Dir = d; u.S = (float)rnd.NextDouble() * edges[e].L * 0.5f; Place(u); u.Path = r; placed = true;
             }
-            else
+            if (kind < 2 && !placed) return null;
+            if (!placed)
             {
                 double ang = rnd.NextDouble() * Math.PI * 2.0; float rad = 800f + (float)rnd.NextDouble() * 300f;
                 u.X = Math.Max(0f, Math.Min(WW, target.X + (float)Math.Cos(ang) * rad)); u.Y = Math.Max(0f, Math.Min(WH, target.Y + (float)Math.Sin(ang) * rad));
@@ -351,12 +361,51 @@ namespace HackerLock
             if (incidents.Count >= 2 || IncidentOf(p) != null || edges == null) return;
             Incident inc = new Incident(); inc.T = p; inc.T0 = t; inc.StateT = t; inc.Hold = 2.5 + rnd.NextDouble() * 2.5;
             int np = 1 + rnd.Next(2);
-            for (int i = 0; i < np; i++) inc.U.Add(NewUnit(0, p));
-            if (rnd.NextDouble() < 0.25) inc.U.Add(NewUnit(1, p));
-            if (rnd.NextDouble() < 0.5) inc.U.Add(NewUnit(2, p));
-            if (rnd.NextDouble() < 0.12) inc.U.Add(NewUnit(3, p));
+            for (int i = 0; i < np; i++) AddUnit(inc, 0, p);
+            if (rnd.NextDouble() < 0.25) AddUnit(inc, 1, p);
+            if (rnd.NextDouble() < 0.5) AddUnit(inc, 2, p);
+            if (rnd.NextDouble() < 0.12) AddUnit(inc, 3, p);
             incidents.Add(inc);
             AddLog(p.Id + "  DISPATCHED", 4);
+        }
+
+        // the street a car may use that is nearest to a point (the subject walks on pavements and footpaths, which cars cannot drive), or -1
+        int DriveEdgeNear(float x, float y)
+        {
+            int cx = (int)(x / NCell), cy = (int)(y / NCell), best = -1; float bd = 1e9f;
+            for (int i = cx - 3; i <= cx + 3; i++)
+                for (int j = cy - 3; j <= cy + 3; j++)
+                {
+                    List<int> l; if (!nodeGrid.TryGetValue(i * 4096 + j, out l)) continue;
+                    foreach (int n in l)
+                        foreach (int e in At[n])
+                        {
+                            if (!Allowed(true, e)) continue;
+                            Ed ed = edges[e]; float ax = NX[ed.A], ay = NY[ed.A], bx = NX[ed.B], by = NY[ed.B], vx = bx - ax, vy = by - ay;
+                            float u = Math.Max(0f, Math.Min(1f, ((x - ax) * vx + (y - ay) * vy) / Math.Max(0.001f, vx * vx + vy * vy)));
+                            float d = Dist(x, y, ax + vx * u, ay + vy * u);
+                            if (d < bd) { bd = d; best = e; }
+                        }
+                }
+            return best;
+        }
+
+        void AddUnit(Incident inc, int kind, Person p)
+        {
+            Unit u = NewUnit(kind, p);
+            if (u == null && kind < 2) u = NewUnit(2, p);          // no street route for a car: a drone goes instead
+            if (u != null) inc.U.Add(u);
+        }
+
+        // at the end of its route a car drives on along the streets to the subject (who has walked on since); false when there is nowhere more to drive
+        bool Replan(Unit u, Person tg, int at)
+        {
+            if (u.Replans++ >= 6) return false;
+            int te = DriveEdgeNear(tg.X, tg.Y); if (te < 0) return false;
+            int a = edges[te].A, b = edges[te].B, dest = at == a ? b : at == b ? a : (Dist(NX[at], NY[at], NX[a], NY[a]) < Dist(NX[at], NY[at], NX[b], NY[b]) ? a : b);
+            List<int> r = Route(at, dest);
+            if (r == null || r.Count == 0) return false;
+            u.Path = r; u.Idx = 0; return true;
         }
 
         int Eta(Unit u, Person tg) { return (int)Math.Ceiling(Dist(u.X, u.Y, tg.X, tg.Y) * (u.Kind < 2 ? 1.3f : 1f) / u.Sp); }
@@ -366,6 +415,7 @@ namespace HackerLock
             if (u.OnScene) return;
             float d0 = Dist(u.X, u.Y, tg.X, tg.Y);
             float vt = d0 < 140f ? u.Sp * Math.Max(0.3f, d0 / 140f) : u.Sp;            // slows down for the last stretch
+            if (!u.Direct) vt = Math.Min(vt, u.Sp * SpeedOn(edges[u.E].Cls));            // and keeps to the speed of the street it is on
             u.V += (vt - u.V) * (1f - (float)Math.Exp(-dt * 0.9));
             float m = u.V * (float)dt;
             if (!u.Direct)
@@ -377,7 +427,7 @@ namespace HackerLock
                     Ed ed = edges[u.E];
                     int at = u.Dir > 0 ? ed.B : ed.A;
                     float left = u.S - ed.L;
-                    if (u.Idx >= u.Path.Count) { u.Direct = true; u.S = ed.L; break; }
+                    if (u.Idx >= u.Path.Count && !Replan(u, tg, at)) { u.S = ed.L; u.OnScene = true; break; }       // the end of the street network: it stops on the street
                     float ohx = u.Dir > 0 ? ed.Ux : -ed.Ux, ohy = u.Dir > 0 ? ed.Uy : -ed.Uy;
                     int ne = u.Path[u.Idx++];
                     u.Dir = edges[ne].A == at ? 1 : -1; u.E = ne; u.S = left;
@@ -387,7 +437,9 @@ namespace HackerLock
                 }
                 Place(u);
                 float dd = Dist(u.X, u.Y, tg.X, tg.Y);
-                if (dd < u.StopR) u.OnScene = true; else if (dd < 60f) u.Direct = true;      // the last stretch is straight in
+                if (dd < u.StopR) u.OnScene = true;
+                else if (dd < u.Best) u.Best = dd;
+                else if (u.Best < 110f && dd > u.Best + 8f) u.OnScene = true;           // past the nearest point of the street to the subject: it stops there, on the street
                 return;
             }
             float dx = tg.X - u.X, dy = tg.Y - u.Y, d = (float)Math.Sqrt(dx * dx + dy * dy);
