@@ -48,7 +48,7 @@ namespace HackerLock
 
         public static void LockNow() { LockWorkStation(); }
 
-        public static void Fail(Exception ex)
+        public static void Log(Exception ex)
         {
             try
             {
@@ -56,6 +56,11 @@ namespace HackerLock
                 File.AppendAllText(Path.Combine(SettingsDir, "error.log"), DateTime.Now.ToString("s") + "  " + (ex == null ? "unknown error" : ex.ToString()) + "\r\n\r\n");
             }
             catch { /* nothing more to do */ }
+        }
+
+        public static void Fail(Exception ex)
+        {
+            Log(ex);
             if (LockOnExit) LockNow();
             Environment.Exit(1);
         }

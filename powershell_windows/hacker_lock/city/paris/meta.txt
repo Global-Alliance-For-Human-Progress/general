@@ -1,0 +1,7 @@
+name=Paris
+lat0=48.856600
+lon0=2.352200
+halfw=4200
+halfh=2625
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-21

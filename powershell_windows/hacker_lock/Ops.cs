@@ -1,0 +1,300 @@
+// What the Machine is working on: the incidents (threats found anywhere in the world, several at the same time, each in its own
+// stage) and the field assets in every city. This is only the story (who is where in the story, when it changes, how it ends);
+// the picture of it on the streets is made by CityScene, and only for the city the camera is in.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+
+namespace HackerLock
+{
+    // one of the Machine's own people in a city: on foot or in a car, patrolling until it is sent
+    class FieldAsset
+    {
+        public string Id;
+        public int City;
+        public Walker W = new Walker();
+        public Incident Inc;                 // what it is sent to (null: patrolling)
+        public double DownUntil;             // out of action until then
+        public bool Placed;                  // has a place on the streets of the city on the screen
+        public List<int[]> Path;
+        public int PathI;
+        public float PathLen, Speed;
+        public bool OnSite;
+        public double ArriveAt;              // when it gets there, while its city is not on the screen
+        public double Replan;
+        public int Reloc;
+        public bool Free { get { return Inc == null && Ops.Now >= DownUntil; } }
+        public string Status
+        {
+            get
+            {
+                if (Ops.Now < DownUntil) return "DOWN";
+                if (Inc == null) return W.Car ? "PATROL  CAR" : "PATROL  FOOT";
+                if (Inc.State == 5) return "STANDING DOWN";
+                return OnSite || (!Inc.Live && Ops.Now >= ArriveAt) ? "ON SITE  " + Inc.Tag : "EN ROUTE  " + Inc.Tag;
+            }
+        }
+    }
+
+    class Incident
+    {
+        public int Id, City, Sev, State, Needed, Tries, Cls;
+        public string Tag, Kind, Name, Num, Line = "", Result = "";
+        public bool Fp, Flees, Armed, Fleeing, Live, TeamArrived;
+        public double Born, T0, Dur, LastSeen;
+        public float X, Y;                    // where it is in its city (map pixels)
+        public Walker Subj;
+        public PointF[] Towers;
+        public readonly List<FieldAsset> Team = new List<FieldAsset>();
+        public string[] HackText = new string[0];
+        public float[] HackAt = new float[0];
+        public float Compare;                 // 0 to 1, how far the comparison with the target has got
+        public double Elapsed { get { return Ops.Now - T0; } }
+        public float P { get { return (float)Math.Max(0.0, Math.Min(1.0, (Ops.Now - T0) / Math.Max(0.5, Dur))); } }
+        public bool Open { get { return State < 5; } }
+    }
+
+    static class Ops
+    {
+        public static double Now;
+        public static readonly List<Incident> Active = new List<Incident>();
+        public static List<FieldAsset>[] Pool;
+        public static readonly List<string> Log = new List<string>();
+        public static int Opened, Dismissed, Neutralised, Detained, Escaped, Lost;
+        public static readonly float[] HistActive = new float[120], HistDeployed = new float[120], HistAlerts = new float[120];
+        public static Incident Focus;                     // what display 1 is looking at
+        public const int AssetsPerCity = 6;
+        public static readonly string[] StateName = { "DETECTED", "IDENTIFYING", "TRACKING", "RESPONDING", "INTERCEPT", "CLOSED" };
+        static readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
+        static int nextId = 380 + new Random().Next(200);
+        static double nextSpawn = 0.5, nextTarget, nextSample;
+        static int target = 3, surgeCity = -1, surgeLeft;
+        static double nextSurge;
+
+        static readonly string[][] KindsBySev = {
+            new string[0],
+            new string[] { "FRAUD RING", "STALKING", "DRUG DEAL", "SMUGGLING" },
+            new string[] { "HUMAN TRAFFICKING", "VIOLENT ROBBERY", "KIDNAPPING", "EXTORTION" },
+            new string[] { "WEAPONS TRAFFICKING", "ASSASSINATION PLOT", "ARSON PLOT", "HIT AND RUN PLOT" },
+            new string[] { "ARMED ATTACK PLANNED", "EXPLOSIVES BEING MADE", "HOSTAGE THREAT", "ATTACK ON A CROWD" } };
+
+        public static void Init()
+        {
+            int n = Cities.All.Count;
+            Pool = new List<FieldAsset>[n];
+            for (int c = 0; c < n; c++)
+            {
+                Pool[c] = new List<FieldAsset>();
+                for (int i = 0; i < AssetsPerCity; i++)
+                {
+                    FieldAsset a = new FieldAsset(); a.City = c; a.Id = Cities.All[c].Code + "-" + (i + 1).ToString("00", CultureInfo.InvariantCulture);
+                    a.W.Car = rnd.Next(3) == 0; a.W.V = a.W.Car ? 8f : 1.3f;
+                    Pool[c].Add(a);
+                }
+            }
+            nextTarget = 0;
+        }
+
+        public static int Deployed { get { int d = 0; foreach (List<FieldAsset> l in Pool) foreach (FieldAsset a in l) if (a.Inc != null) d++; return d; } }
+        public static int OpenCount { get { int d = 0; foreach (Incident i in Active) if (i.Open) d++; return d; } }
+
+        public static void Say(string text)
+        {
+            Log.Add(DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  " + text);
+            if (Log.Count > 60) Log.RemoveAt(0);
+        }
+
+        public static string CityOf(Incident i) { return Cities.All[i.City].Code; }
+
+        static float Rnd(double a, double b) { return (float)(a + rnd.NextDouble() * (b - a)); }
+
+        // a new incident somewhere in the world
+        static Incident Spawn(int city, int sev, string kind, float x, float y)
+        {
+            Incident i = new Incident();
+            i.Id = nextId++; i.Tag = "INC-" + i.Id.ToString("0000", CultureInfo.InvariantCulture); i.City = city; i.Sev = sev;
+            string[] k = KindsBySev[sev];
+            i.Kind = kind ?? k[rnd.Next(k.Length)];
+            i.Name = Intel.NewName(); i.Num = Intel.NewNumber(); i.Cls = sev >= 3 ? 2 : 1;
+            i.Fp = rnd.NextDouble() < 0.22; i.Flees = sev >= 2 && rnd.NextDouble() < 0.4; i.Armed = sev >= 3 && rnd.NextDouble() < 0.55;
+            i.Needed = sev == 1 ? 1 : sev == 2 ? 1 + rnd.Next(2) : sev == 3 ? 2 : 2 + rnd.Next(2);
+            i.State = 0; i.T0 = Now; i.Dur = Rnd(4, 8); i.Born = Now; i.LastSeen = Now - rnd.Next(30);
+            i.X = x; i.Y = y;
+            i.Compare = i.Fp ? Rnd(0.2, 0.55) : Rnd(0.93, 0.995);
+            i.Line = "UNIDENTIFIED SIGNAL";
+            MakeHack(i);
+            Active.Add(i); Opened++;
+            Say("[" + Cities.All[city].Code + "] " + i.Tag + " DETECTED  " + i.Kind + "  PRIORITY " + sev);
+            return i;
+        }
+
+        static void MakeHack(Incident s)
+        {
+            string imei = ""; for (int i = 0; i < 15; i++) imei += rnd.Next(10);
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            s.HackText = new string[] {
+                "[*] TARGET " + s.Num, "[*] LOCATING THE PHONE ON CELL TOWER " + rnd.Next(1000, 9999), "[+] PHONE FOUND  IMEI " + imei,
+                "[*] SENDING A SILENT MESSAGE", "[+] HANDSHAKE ESTABLISHED", "[*] EXPLOIT 3 OF 12", "[-] REFUSED, TRYING ANOTHER WAY", "[*] EXPLOIT 7 OF 12",
+                "[+] SANDBOX ESCAPED", "[+] ROOT ACCESS", "[*] COPYING CONTACTS", "[+] CONTACTS  " + rnd.Next(140, 420), "[+] MESSAGES  " + rnd.Next(2000, 9000).ToString("N0", ci),
+                "[+] LOCATION HISTORY  90 DAYS", "[+] MICROPHONE ON", "[+] TARGET COMPROMISED" };
+            s.HackAt = new float[] { 0f, 0.04f, 0.10f, 0.16f, 0.22f, 0.28f, 0.36f, 0.44f, 0.52f, 0.60f, 0.66f, 0.72f, 0.78f, 0.84f, 0.90f, 0.96f };
+        }
+
+        static void Enter(Incident i, int state, double dur)
+        {
+            i.State = state; i.T0 = Now; i.Dur = dur;
+            string c = "[" + CityOf(i) + "] " + i.Tag + "  ";
+            if (state == 1) { i.Line = "TRIANGULATING THE PHONE"; Say(c + "IDENTIFYING"); }
+            else if (state == 2) { i.Line = "TARGET CONFIRMED  " + i.Name; Say(c + "MATCH " + (int)(i.Compare * 1000f) / 10f + "%  " + i.Name + "  TRACKING"); }
+            else if (state == 3) { i.TeamArrived = false; i.Line = "SENDING ASSETS"; Say(c + "RESPONDING  NEEDS " + i.Needed + " ASSET" + (i.Needed > 1 ? "S" : "")); }
+            else if (state == 4) { i.Line = "ASSETS ON SITE"; Say(c + "ASSETS ON SITE"); }
+        }
+
+        // an asset is the nearest free one in the city; if there is none and this is more serious than something else, one is taken from that
+        static void TryAssign(Incident inc)
+        {
+            List<FieldAsset> pool = Pool[inc.City];
+            while (inc.Team.Count < inc.Needed)
+            {
+                FieldAsset best = null; double bd = double.MaxValue;
+                foreach (FieldAsset a in pool)
+                {
+                    if (!a.Free) continue;
+                    double d = rnd.NextDouble() * 1000.0;
+                    if (inc.Live && a.Placed && inc.Subj != null) { double dx = a.W.X - inc.Subj.X, dy = a.W.Y - inc.Subj.Y; d = dx * dx + dy * dy; }
+                    if (d < bd) { bd = d; best = a; }
+                }
+                if (best == null)
+                {
+                    Incident victim = null;
+                    foreach (Incident o in Active)
+                        if (o != inc && o.City == inc.City && o.Open && o.State >= 3 && o.State <= 4 && o.Sev < inc.Sev && o.Team.Count > 1 && (victim == null || o.Sev < victim.Sev)) victim = o;
+                    if (victim == null) { if (inc.Team.Count == 0) inc.Line = "NO ASSET FREE, WAITING"; return; }
+                    best = victim.Team[victim.Team.Count - 1];
+                    victim.Team.Remove(best); best.Inc = null;
+                    victim.Line = best.Id + " PULLED FOR " + inc.Tag;
+                    Say("[" + CityOf(inc) + "] " + best.Id + " TAKEN FROM " + victim.Tag + " FOR " + inc.Tag + "  (PRIORITY " + inc.Sev + " OVER " + victim.Sev + ")");
+                }
+                best.Inc = inc; best.OnSite = false; best.Path = null; best.Reloc = 0; best.ArriveAt = Now + Rnd(12, 28); best.Replan = 0;
+                inc.Team.Add(best);
+                inc.Line = best.Id + " SENT";
+                Say("[" + CityOf(inc) + "] " + best.Id + " SENT TO " + inc.Tag);
+            }
+        }
+
+        static void Free(Incident i)
+        {
+            foreach (FieldAsset a in i.Team) { a.Inc = null; a.Path = null; a.OnSite = false; }
+            i.Team.Clear();
+        }
+
+        static void Close(Incident i, string result, int kind)
+        {
+            i.State = 5; i.T0 = Now; i.Dur = 11; i.Result = result; i.Line = result;
+            Free(i);
+            if (kind == 1) Neutralised++; else if (kind == 2) Detained++; else if (kind == 3) Dismissed++; else if (kind == 4) Lost++;
+            Say("[" + CityOf(i) + "] " + i.Tag + "  " + result);
+        }
+
+        // what happens when the assets get there: not always what was wanted
+        static void Intercept(Incident i)
+        {
+            if (i.Armed && i.Team.Count > 0 && rnd.NextDouble() < 0.4)
+            {
+                FieldAsset down = i.Team[rnd.Next(i.Team.Count)];
+                down.DownUntil = Now + Rnd(40, 70); down.Inc = null; down.Path = null; i.Team.Remove(down);
+                i.Armed = false; i.Needed = Math.Min(4, i.Needed + 1);
+                Say("[" + CityOf(i) + "] " + down.Id + " DOWN  " + i.Tag + " IS ARMED  BACKUP REQUESTED");
+                i.Line = down.Id + " DOWN, BACKUP REQUESTED";
+                Enter(i, 3, 0); i.Line = down.Id + " DOWN, BACKUP REQUESTED";
+                foreach (FieldAsset a in i.Team) { a.ArriveAt = Now; }
+                TryAssign(i);
+                return;
+            }
+            if (i.Flees && i.Tries < 2 && rnd.NextDouble() < 0.6)
+            {
+                i.Tries++; i.Fleeing = true; Escaped++;
+                Say("[" + CityOf(i) + "] " + i.Tag + "  SUBJECT ESCAPED IN A VEHICLE  PURSUING");
+                Enter(i, 3, 0); i.Line = "SUBJECT ESCAPED, PURSUING";
+                foreach (FieldAsset a in i.Team) { a.ArriveAt = Now + Rnd(10, 22); a.OnSite = false; a.Path = null; }
+                return;
+            }
+            if (i.Fleeing && rnd.NextDouble() < 0.3) { Close(i, "CONTACT LOST, SEARCH CONTINUES", 4); return; }
+            double r = rnd.NextDouble();
+            if (i.Sev >= 3) Close(i, r < 0.45 ? "SUBJECT NEUTRALISED" : r < 0.9 ? "SUBJECT DETAINED" : "SUBJECT SURRENDERED", r < 0.45 ? 1 : 2);
+            else Close(i, r < 0.7 ? "SUBJECT DETAINED" : "SUBJECT WARNED AND RELEASED, WATCHED", 2);
+        }
+
+        public static void Update(double now)
+        {
+            Now = now;
+            // new incidents: a few at a time, anywhere, at random intervals; now and then several in one city together
+            if (now >= nextTarget) { nextTarget = now + Rnd(40, 90); target = 2 + rnd.Next(5); }
+            if (surgeLeft > 0 && now >= nextSurge)
+            {
+                surgeLeft--; nextSurge = now + Rnd(2, 5);
+                Spawn(surgeCity, 2 + rnd.Next(3), null, Rnd(700, CityMap.MW - 700), Rnd(500, CityMap.MH - 500));
+            }
+            else if (now >= nextSpawn && OpenCount < target)
+            {
+                nextSpawn = now + Rnd(5, 17);
+                int city = rnd.Next(Cities.All.Count);
+                Spawn(city, 1 + (int)(Math.Pow(rnd.NextDouble(), 0.8) * 4), null, Rnd(700, CityMap.MW - 700), Rnd(500, CityMap.MH - 500));
+                if (rnd.NextDouble() < 0.1 && Cities.All.Count > 0) { surgeCity = city; surgeLeft = 1 + rnd.Next(3); nextSurge = now + Rnd(3, 6); Say("[" + Cities.All[city].Code + "] COORDINATED ACTIVITY IN THE CITY"); }
+            }
+            // the more serious ones are served first
+            Active.Sort(delegate (Incident a, Incident b) { return b.Sev.CompareTo(a.Sev); });
+            for (int n = 0; n < Active.Count; n++)
+            {
+                Incident i = Active[n];
+                switch (i.State)
+                {
+                    case 0: if (now - i.T0 >= i.Dur) Enter(i, 1, Rnd(8, 14)); break;
+                    case 1:
+                        if (now - i.T0 >= i.Dur)
+                        {
+                            if (i.Fp) Close(i, "NO MATCH, DISMISSED", 3);
+                            else Enter(i, 2, Rnd(12, 22));
+                        }
+                        break;
+                    case 2:
+                        if (now - i.T0 >= i.Dur)
+                        {
+                            if (OpenCount < 8 && rnd.NextDouble() < 0.2 && i.Sev >= 2)
+                            {
+                                Incident acc = Spawn(i.City, Math.Max(1, i.Sev - 1), "ACCOMPLICE OF " + i.Tag, Math.Max(500f, Math.Min(CityMap.MW - 500f, i.X + Rnd(-300, 300))), Math.Max(400f, Math.Min(CityMap.MH - 400f, i.Y + Rnd(-250, 250))));
+                                acc.Fp = false; acc.Compare = Rnd(0.93, 0.99);
+                            }
+                            Enter(i, 3, 0);
+                        }
+                        break;
+                    case 3:
+                        if (i.Team.Count < i.Needed) TryAssign(i);
+                        if (i.Team.Count == 0) break;
+                        {
+                            bool arrived;
+                            if (i.Live) arrived = i.TeamArrived;
+                            else { arrived = true; foreach (FieldAsset a in i.Team) if (now < a.ArriveAt) arrived = false; }
+                            if (!arrived && now - i.T0 > 80.0) arrived = true;
+                            if (arrived) Enter(i, 4, Rnd(5, 9));
+                            else if (i.Line.EndsWith("SENT") || i.Line.StartsWith("NO ASSET")) i.Line = "ASSETS EN ROUTE";
+                        }
+                        break;
+                    case 4: if (now - i.T0 >= i.Dur) Intercept(i); break;
+                    case 5:
+                        if (now - i.T0 >= i.Dur) { Free(i); Active.RemoveAt(n); n--; }
+                        break;
+                }
+            }
+            if (Focus != null && !Active.Contains(Focus)) Focus = null;
+            if (now >= nextSample)
+            {
+                nextSample = now + 1.0;
+                Push(HistActive, OpenCount); Push(HistDeployed, Deployed); Push(HistAlerts, Intel.PerSecond[Intel.PerSecond.Length - 1] / 100f + OpenCount * 3f);
+            }
+        }
+
+        static void Push(float[] a, float v) { for (int i = 0; i + 1 < a.Length; i++) a[i] = a[i + 1]; a[a.Length - 1] = v; }
+    }
+}

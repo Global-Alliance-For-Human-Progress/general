@@ -81,13 +81,20 @@ namespace HackerLock
             }
         }
 
-        public static RealCity Load()
+        public static bool Exists(string pack)
+        {
+            foreach (string t in new string[] { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "city"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Path.Combine("..", "city")) })
+                if (File.Exists(Path.Combine(t, Path.Combine(pack, "meta.txt")))) return true;
+            return false;
+        }
+
+        public static RealCity Load(string pack)
         {
             string[] tries = { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "city"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Path.Combine("..", "city")) };
             string root = null;
             foreach (string t in tries) if (Directory.Exists(t)) { root = t; break; }
             if (root == null) throw new InvalidOperationException("No city map found next to the program (the city folder).");
-            string dir = Path.Combine(root, "newyork");
+            string dir = Path.Combine(root, pack);
             RealCity c = new RealCity();
             string meta = Path.Combine(dir, "meta.txt");
             if (File.Exists(meta))
@@ -324,13 +331,19 @@ namespace HackerLock
         public float Px(float x) { return (x + City.HalfW) * S; }
         public float Py(float y) { return (City.HalfH - y) * S; }
 
-        public void BuildAsync()
+        public void Dispose() { Bitmap b = Img; Img = null; Net = null; if (b != null) try { b.Dispose(); } catch (Exception) { } }
+
+        public string Pack = "";
+        public volatile bool Failed;
+
+        public void BuildAsync(string pack)
         {
             System.Threading.Thread th = new System.Threading.Thread(delegate ()
             {
                 try
                 {
-                    RealCity c = RealCity.Load();
+                    Pack = pack;
+                    RealCity c = RealCity.Load(pack);
                     S = MW / (2f * c.HalfW);
                     City = c;
                     RoadNet net = new RoadNet(c);
@@ -346,7 +359,7 @@ namespace HackerLock
                             small.Save(dump, ImageFormat.Png);
                         }
                 }
-                catch (Exception ex) { Program.Fail(ex); }
+                catch (Exception ex) { Failed = true; Program.Log(ex); }
             });
             th.IsBackground = true;
             th.Priority = System.Threading.ThreadPriority.BelowNormal;
