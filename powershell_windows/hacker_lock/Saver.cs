@@ -297,7 +297,7 @@ namespace Lock
             if (forced < 0 && now >= nextAlert && !alert.Active)
             {
                 string text = theme.AlertText(rnd);
-                alert.Start(text, rnd.Next(2800, 4200));
+                alert.Start(text, rnd.Next(8000, 13000)); // long enough to read and watch it play out
                 glitch.Burst(650);
                 lines.Add(theme.Ev ? "[FAULT] " + text : "[THR] " + text);
                 nextAlert = now.AddSeconds(rnd.Next(30, 75));
