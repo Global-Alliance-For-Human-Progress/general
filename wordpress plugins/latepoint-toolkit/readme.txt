@@ -3,7 +3,7 @@ Contributors: Liam Bartsch
 Requires at least: 5.8
 Tested up to: 6.6
 Requires PHP: 7.4
-Stable tag: 1.7.0
+Stable tag: 1.8.0
 License: GPLv2 or later
 
 Free LatePoint add-ons as a companion plugin: two-way Apple iCloud Calendar sync
@@ -35,6 +35,14 @@ Configure under LatePoint Toolkit > Swiss Payments (sidebar). Verified against L
 Notes: the voucher tables (wp_lpsp_vouchers, wp_lpsp_redemptions) are kept when
 the plugin is deleted because they hold customer balances. If an order fails
 after a voucher was redeemed, the balance is not restored automatically.
+
+== Terms checkbox ==
+
+Configure under LatePoint Toolkit > Terms checkbox. Verified against LatePoint 5.7.12, public hooks only.
+
+- Adds a required checkbox to the contact step (your wording, {terms} becomes a link to your terms page). The step is refused on the server when it is not ticked.
+- Each booking stores the acceptance time and the exact wording (booking meta and customer meta "lpte_accepted"). No IP address is stored. The settings page lists the latest acceptances.
+- Records are kept when the plugin is deleted. This is a tool, not legal advice.
 
 == Promo links ==
 
@@ -147,6 +155,9 @@ or run only one. They use separate booking meta keys so they will not corrupt
 each other, but syncing the same booking into two places at once is confusing.
 
 == Changelog ==
+
+= 1.8.0 =
+* New: Terms checkbox. A required "I accept the terms" checkbox on the contact step of the booking form (for example for an injury waiver), with your own wording and a link to your terms page, under LatePoint Toolkit > Terms checkbox. The customer cannot continue until it is ticked. Each booking keeps the time of acceptance and the exact wording. Needs no LatePoint Pro.
 
 = 1.7.0 =
 * New: Promos have a start and an end date and time (site time zone). Existing expiry dates stay valid through the end of that day.
