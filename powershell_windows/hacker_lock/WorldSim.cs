@@ -26,7 +26,9 @@ namespace HackerLock
     // an asset: an agent stationed in a city, who can be flown to wherever he is needed
     class Unit
     {
-        public int Id, City, From, To;
+        public int Id, City, From, To, Region, Status;   // status: 0 standing by, 1 on the move, 2 engaged
+        public DateTime StatusUntil;
+        public bool Forced;
         public float X, Y;
         public bool Flying, Busy, Arrived;
         public DateTime Start;
@@ -82,8 +84,11 @@ namespace HackerLock
         public static readonly string[] RegionNames = { "ASIA", "EUROPE", "NORTH AMERICA", "AFRICA", "SOUTH AMERICA", "OCEANIA" };
 
         public readonly WorldData W;
-        public readonly Watch Local;
-        public readonly int HomeIdx;
+        public Watch Local;                  // the city being watched now (a street map exists for it)
+        public int HomeIdx;                  // its place on the globe
+        public readonly List<CityInfo> Catalog = new List<CityInfo>();   // every city with a street map
+        public readonly List<int> CatalogIdx = new List<int>();          // their places on the globe
+        public int CurrentCat = -1;
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
         public readonly List<WMark> Marks = new List<WMark>();
         public readonly List<Unit> Units = new List<Unit>();
@@ -117,12 +122,26 @@ namespace HackerLock
         public Globe(WorldData world, Watch local)
         {
             W = world; Local = local;
-            City hc = local.City;
-            WCity home = new WCity();
-            home.Name = hc.Name; home.Iso = "FR"; home.Lat = hc.Lat0; home.Lon = hc.Lon0; home.X = Merc.X(home.Lon); home.Y = Merc.Y(home.Lat);
-            home.Pop = 4200; home.Home = true;
-            W.Cities.Add(home);
-            HomeIdx = W.Cities.Count - 1;
+            // every city that has a street map is a place on the globe that can be picked
+            Catalog.AddRange(City.Catalog());
+            foreach (CityInfo ci in Catalog)
+            {
+                WCity wc = new WCity();
+                wc.Name = ci.Name; wc.Iso = ci.Iso; wc.Lat = ci.Lat; wc.Lon = ci.Lon; wc.X = Merc.X(wc.Lon); wc.Y = Merc.Y(wc.Lat);
+                wc.Pop = 4200; wc.Home = true;
+                W.Cities.Add(wc);
+                CatalogIdx.Add(W.Cities.Count - 1);
+                if (string.Equals(ci.Name, local.City.Name, StringComparison.OrdinalIgnoreCase)) { HomeIdx = W.Cities.Count - 1; CurrentCat = Catalog.Count - 1; }
+            }
+            if (CurrentCat < 0)
+            {
+                City hc = local.City;
+                WCity home = new WCity();
+                home.Name = hc.Name; home.Iso = ""; home.Lat = hc.Lat0; home.Lon = hc.Lon0; home.X = Merc.X(home.Lon); home.Y = Merc.Y(home.Lat);
+                home.Pop = 4200; home.Home = true;
+                W.Cities.Add(home);
+                HomeIdx = W.Cities.Count - 1;
+            }
 
             pickable = Math.Min(W.Cities.Count - 1, 1800);
             cum = new double[pickable];
@@ -132,15 +151,22 @@ namespace HackerLock
             foreach (WCity c in W.Cities) allPop += c.Pop;
             DeviceBase = 8.2e9;   // everyone on Earth
 
-            // the assets: stationed in big cities all over the world
-            for (int i = 0; i < 12; i++)
-            {
-                Unit u = new Unit();
-                u.Id = rnd.Next(1000, 9999);
-                u.City = i == 0 ? HomeIdx : rnd.Next(Math.Min(450, W.Cities.Count - 1));
-                u.X = W.Cities[u.City].X; u.Y = W.Cities[u.City].Y;
-                Units.Add(u);
-            }
+            // the assets: agents stationed in cities in every region of the world
+            for (int r = 0; r < 6; r++)
+                for (int k = 0; k < 4; k++)
+                {
+                    Unit u = new Unit();
+                    u.Id = rnd.Next(1000, 9999);
+                    u.Region = r;
+                    for (int tries = 0; tries < 200; tries++)
+                    {
+                        int c = rnd.Next(Math.Min(700, W.Cities.Count - 1));
+                        if (RegionOf(W.Cities[c]) == r) { u.City = c; break; }
+                    }
+                    u.X = W.Cities[u.City].X; u.Y = W.Cities[u.City].Y;
+                    u.Status = rnd.Next(3); u.StatusUntil = DateTime.UtcNow.AddSeconds(rnd.Next(5, 40));
+                    Units.Add(u);
+                }
             for (int i = 0; i < RiskCity.Length; i++) { RiskCity[i] = PickDistinctRisk(); RiskVal[i] = 10f + (float)rnd.NextDouble() * 50f; }
 
             DateTime now = DateTime.UtcNow;
@@ -212,6 +238,38 @@ namespace HackerLock
             double t = 0;
             foreach (double v in s) t += v;
             for (int i = 0; i < 6; i++) RegionShare[i] = s[i] / t;
+        }
+
+        // ------------------------------------------------------------------ loading the next city in the background
+
+        System.Threading.Thread loader;
+        volatile Watch pendingW;
+        volatile bool loadFailed;
+        int pendingCat;
+
+        public bool Loading { get { return loader != null; } }
+        public bool LoadDone { get { return pendingW != null || loadFailed; } }
+
+        public void BeginLoad(int cat)
+        {
+            if (loader != null) return;
+            pendingCat = cat; pendingW = null; loadFailed = false;
+            loader = new System.Threading.Thread(delegate ()
+            {
+                try { Watch wt = new Watch(City.Load(Catalog[cat].Dir)); wt.Manual = true; pendingW = wt; }
+                catch (Exception) { loadFailed = true; }
+            });
+            loader.IsBackground = true;
+            loader.Start();
+        }
+
+        // make the loaded city the one being watched; false if it could not be loaded
+        public bool Commit()
+        {
+            bool ok = pendingW != null;
+            if (ok) { Local = pendingW; HomeIdx = CatalogIdx[pendingCat]; CurrentCat = pendingCat; }
+            pendingW = null; loader = null; loadFailed = false;
+            return ok;
         }
 
         public long Devices { get { return (long)(DeviceBase + DeviceDrift); } }
@@ -430,8 +488,35 @@ namespace HackerLock
 
         // ------------------------------------------------------------------ the assets
 
+        // how many assets are active in a region, and how many of them are engaged right now
+        public void RegionCounts(int r, out int active, out int engaged)
+        {
+            active = 0; engaged = 0;
+            foreach (Unit u in Units) if (u.Region == r) { if (u.Status > 0) active++; if (u.Status == 2) engaged++; }
+        }
+
+        // an operation needs assets: some in the region of that city are engaged for a while
+        public void Engage(int cityIdx, int n, double secs)
+        {
+            int r = RegionOf(W.Cities[cityIdx]), left = n;
+            foreach (Unit u in Units)
+                if (u.Region == r && left > 0 && u.Status != 2) { u.Status = 2; u.Forced = true; u.StatusUntil = DateTime.UtcNow.AddSeconds(secs); left--; }
+        }
+
         void StepUnits(DateTime now)
         {
+            foreach (Unit u in Units)
+                if (now >= u.StatusUntil)
+                {
+                    u.Forced = false;
+                    u.Status = rnd.Next(100) < 45 ? 0 : rnd.Next(100) < 60 ? 1 : 2;
+                    u.StatusUntil = now.AddSeconds(6 + rnd.Next(40));
+                    if (u.Status == 1 && !u.Flying)
+                    {
+                        int c = rnd.Next(Math.Min(700, W.Cities.Count - 1));
+                        if (RegionOf(W.Cities[c]) == u.Region) Fly(u, c, 40 + rnd.NextDouble() * 50, now);
+                    }
+                }
             foreach (Unit u in Units)
             {
                 if (!u.Flying) continue;
@@ -444,12 +529,6 @@ namespace HackerLock
                 }
                 WCity a = W.Cities[u.From], b = W.Cities[u.To];
                 Bez(a.X, a.Y, b.X, b.Y, u.Bulge, (float)t, out u.X, out u.Y);
-            }
-            // an idle asset is sometimes moved to another city
-            if (rnd.Next(12000) == 0)
-            {
-                Unit u = Units[rnd.Next(Units.Count)];
-                if (!u.Busy && !u.Flying) Fly(u, rnd.Next(Math.Min(450, W.Cities.Count - 1)), 60 + rnd.NextDouble() * 60, now);
             }
         }
 

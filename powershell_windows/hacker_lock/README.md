@@ -1,36 +1,45 @@
 # Hacker Lock
 
-A live screensaver for the world's best hacker. The Machine can see everyone: 8.2 billion people. You pick
-one, take over everything they touch, and follow them through their day.
+A live screensaver for the world's best hacker, in the spirit of Watch Dogs. The Machine can see everyone: 8.2
+billion people. You pick one, take over everything around them, and follow them through the streets of a
+real city somewhere in the world until your assets catch them.
 
 - **The world.** Display 1 starts on a globe turning slowly (Natural Earth: countries, borders, lakes, 7,000
   cities), lit by the people on it, with a counter of everyone on Earth (8,200,000,000 and counting up).
-- **Picking one person.** The Machine runs through the faces of people in one town after another ("SELECTING A
-  SUBJECT FROM 8.2 BILLION"), settles on one, and the view dives in to the real map of the home town (Cessy
-  by default).
-- **Taking over.** A made up person, on the real streets and houses from OpenStreetMap. As they go the
-  Machine breaks into everything they use, with a live terminal (commands, hex dumps, `ACCESS GRANTED`,
-  `uid=0(root)`) and a panel of the systems under control: their handset (root, microphone, messages, calls,
-  banking), their car (the CAN bus, throttle and brake), the traffic signals on their route (turned green
-  ahead of them, a green wave) and the building they walk into (door locks, cameras). Cameras they pass are
-  hijacked and match them.
-- **Following them.** Inside their home, out of the door and a few steps to their car, a drive across town
-  along the real roads, parking, and into a building. The camera stays on them with a trail and the way they
-  are going (dotted). Other cars keep their distance, stay in their lane and give way at crossings. Then the
-  view pulls back out to the globe and it picks someone else.
-- **Other displays.** Display 2: population by region, how many handsets, cameras, vehicles, signals and
-  buildings the Machine controls (counting up), live intrusions by city, live graphs (new people and devices,
-  camera queries, face matches, network load, threat index), a 24 hour activity heat map by region and a live
-  stream. Display 3: the subject file (who, where in their day, the systems under control, the log, a speed
-  graph, the cameras hijacked, the people followed so far). The map is never repeated on another display.
+  Blue diamonds are your assets, four in every region (standing by, on the move, or engaged in red).
+- **A different place every time.** The Machine runs through the faces of people in one town after another,
+  settles on one of the cities that have a street map (New York, London, Paris, Tokyo, Hong Kong, Rio, Dubai,
+  Sydney, Singapore, Berlin, Mexico City, Mumbai, Cape Town, Chicago, Istanbul, Buenos Aires and the home
+  town, see below for adding more), and the view dives in to the real streets (OpenStreetMap), close enough to
+  see individual people and cars (about 0.4 m a pixel).
+- **ctOS.** Everyone around the subject is profiled (name, age, job, income); the subject gets a full card.
+  Every traffic light is live (green, yellow, red, with queues at the red ones). Cars keep their distance and
+  their lane and give way at crossings.
+- **Taking over.** A made up person walks a few steps to their car. The Machine breaks into their handset
+  (root, microphone, messages, calls), their car (CAN bus), cameras they pass, and the traffic signals on
+  their route: signals ahead turn green for them and red for the cross traffic (cyan rings), with a live
+  terminal (commands, hex dumps, `ACCESS GRANTED`, `uid=0(root)`) and a panel of the systems under control.
+- **The chase.** Assets are sent after them: one chases from behind, two go ahead to an intercept point,
+  and the Machine forces a red light (or cuts the engine over the CAN bus) so the subject is held there.
+  The assets arrive with their routes, ETAs and sirens, arrows at the edge of the screen point to the ones
+  off screen, and the subject is intercepted. Then the view pulls back out to the globe and it picks someone
+  else somewhere else.
+- **Other displays.** Display 2: population by region, what the Machine controls (counting up), live
+  intrusions by city, live graphs (new people and devices, camera queries, face matches, network load,
+  threat index), a 24 hour activity heat map and assets by region (active, engaged, standing by).
+  Display 3: the subject file (who, where in the chase, the systems under control, the log, a speed graph,
+  the cameras hijacked, the people followed so far). The map is never repeated on another display.
 - **No camera pictures.** They would have to be made up, and real live cameras cannot be used by a
-  screensaver. A street map exists for the home town only (see below for others).
-- **Calm and fast.** The maps are painted into pictures and copied to the screen; only the moving things are
-  drawn per frame. The "session locked" message stays in the top left corner.
+  screensaver.
+- **Calm and fast.** The maps are painted into pictures ahead of the camera and copied to the screen; only
+  the moving things are drawn per frame (about 10 ms). The next city is loaded in the background while the
+  globe turns. The "session locked" message stays in the top left corner.
 
 Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver (after 10 minutes).
 
-## Other cities
+## Adding cities
+
+Every folder in `city\` that has a `meta.txt` is a place the Machine can pick.
 
     pwsh -File make-city.ps1 -Name Gex                 find the place by name
     pwsh -File make-city.ps1 -Here -Use                the place Windows says you are at now
@@ -50,7 +59,7 @@ overpass-api.de. The saver itself never connects to anything. Map data (c) OpenS
 | `WorldScene.cs`, `GlobeRender.cs` | Display 1: the globe, choosing a person, diving in and pulling back out |
 | `WorldSim.cs`, `WorldData.cs` | The world: population, live graphs, pings; Natural Earth data |
 | `MapScene.cs` | The home town from above: the map pictures, the devices, the camera that follows a person |
-| `Follow.cs` | One person's stretch of day (home, car, drive, building) and the systems the Machine breaks into |
+| `Follow.cs` | One person's stretch of day, the systems the Machine breaks into, and the assets that chase and intercept them |
 | `Dash.cs` | The other displays: registry and subject file |
 | `Sim.cs` | The watch: devices moving on the streets, relevance, threats, assets, what the Machine says |
 | `Roads.cs` | The street network: where a car can drive, a person walk, and the shortest way between two places |

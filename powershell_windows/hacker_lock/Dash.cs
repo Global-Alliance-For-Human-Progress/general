@@ -12,13 +12,13 @@ namespace HackerLock
     abstract class DashScene : Scene
     {
         protected readonly SaverForm f;
-        protected readonly Watch w;
+        protected Watch w { get { return gl.Local; } }
         protected readonly Globe gl;
         protected readonly Look look;
         protected readonly int W, H;
         static Bitmap grid;
 
-        protected DashScene(SaverForm form) { f = form; w = form.Watch; gl = form.Globe; look = form.Look; W = form.W; H = form.H; }
+        protected DashScene(SaverForm form) { f = form; gl = form.Globe; look = form.Look; W = form.W; H = form.H; }
 
         public override void Step() { }
 
@@ -233,17 +233,30 @@ namespace HackerLock
             Heat(g, new RectangleF(700f + 2f * (gw + 16f), 488f, gw, 270f), utc);
 
             RectangleF s = new RectangleF(700f, 776f, 640f, H - 776f - 120f);
-            Panel(g, s, "LIVE STREAM");
-            int srows = (int)((s.Height - 50f) / 20f);
-            int n = Math.Min(srows, gl.Stream.Count);
-            g.SetClip(s);
-            for (int i = 0; i < n; i++)
+            Panel(g, s, "ASSETS BY REGION");
+            Color[] rc = { Color.FromArgb(255, 210, 90), Color.FromArgb(110, 230, 255), Color.FromArgb(120, 255, 190), Color.FromArgb(255, 140, 90), Color.FromArgb(230, 140, 255), Color.FromArgb(150, 180, 255) };
+            int totalActive = 0, totalEngaged = 0;
+            for (int i = 0; i < 6; i++)
             {
-                string line = gl.Stream[gl.Stream.Count - n + i];
-                Color col = line.StartsWith("[PHONE") ? Color.FromArgb(110, 255, 195) : line.StartsWith("[VEHICLE") ? Color.FromArgb(255, 240, 170) : line.StartsWith("[LAPTOP") ? Color.FromArgb(150, 200, 255) : Color.FromArgb(230, 170, 255);
-                using (SolidBrush b = new SolidBrush(col)) g.DrawString(line, look.Term, b, s.X + 14f, s.Y + 34f + i * 20f);
+                int active, engaged;
+                gl.RegionCounts(i, out active, out engaged);
+                totalActive += active; totalEngaged += engaged;
+                float y = s.Y + 36f + i * 34f;
+                using (SolidBrush b = new SolidBrush(rc[i]))
+                {
+                    g.DrawString(Globe.RegionNames[i], look.Small, b, s.X + 16f, y);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        // one block per asset: dark standing by, coloured on the move, red engaged
+                        int idx = 0, found = -1;
+                        foreach (Unit u in gl.Units) if (u.Region == i) { if (idx == k) { found = u.Status; break; } idx++; }
+                        Color c = found == 2 ? Pal.Red : found == 1 ? rc[i] : Color.FromArgb(70, rc[i]);
+                        using (SolidBrush ub = new SolidBrush(c)) g.FillRectangle(ub, s.X + 200f + k * 46f, y + 3f, 40f, 14f);
+                    }
+                    g.DrawString("ACTIVE " + active + "   ENGAGED " + engaged, look.Small, b, s.X + 400f, y);
+                }
             }
-            g.ResetClip();
+            using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString("ALL REGIONS  //  " + totalActive + " ACTIVE, " + totalEngaged + " ENGAGED, " + (gl.Units.Count - totalActive) + " STANDING BY", look.Tiny, b, s.X + 16f, s.Bottom - 26f);
             float cx0 = 700f + 656f, cw = W - 40f - cx0, chh = (s.Height - 16f) / 3f;
             Chart(g, new RectangleF(cx0, s.Y, cw, chh), Globe.SerNames[2], gl.Ser[2], Pal.Yellow, "");
             Chart(g, new RectangleF(cx0, s.Y + chh + 8f, cw, chh), Globe.SerNames[3], gl.Ser[3], Pal.Amber, "%");

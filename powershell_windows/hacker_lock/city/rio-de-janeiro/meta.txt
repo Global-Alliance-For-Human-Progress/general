@@ -1,0 +1,7 @@
+name=Rio de Janeiro
+lat0=-22.906800
+lon0=-43.172900
+halfw=1800
+halfh=1125
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-20

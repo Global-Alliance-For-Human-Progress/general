@@ -35,7 +35,7 @@ namespace HackerLock
         bool camReady;
         Level baseLevel, curLevel;
         readonly List<Level> tiles = new List<Level>();
-        readonly List<float> bakeQueue = new List<float>();
+        readonly List<float[]> bakeQueue = new List<float[]>();   // pictures to paint: zoom, centre x, centre y, padding
         float tilesFx, tilesFy;
         bool haveTiles;
         readonly float[] LevelZooms;   // the pictures painted round a threat; the camera ends on the last
@@ -44,17 +44,24 @@ namespace HackerLock
         float bakePad = 0.15f;
         static readonly Color Bg = Color.FromArgb(3, 8, 13);
 
-        public MapScene(SaverForm form)
+        public MapScene(SaverForm form, Watch watch)
         {
-            f = form; w = form.Watch; c = w.City; look = form.Look; W = form.W; H = form.H;
+            f = form; w = watch; c = w.City; look = form.Look; W = form.W; H = form.H;
             k0 = Math.Max(W / (2f * c.HalfW), H / (2f * c.HalfH));
             // close in until the ground is about a metre a pixel, however big the overview is
             CloseZoom = Math.Max(1.8f, Math.Min(4.5f, 0.9f / k0));
             LevelZooms = new float[] { 1f + (CloseZoom - 1f) * 0.45f, CloseZoom };
-            FollowZoom = CloseZoom * 1.45f;   // closer in on a person than on a place
+            FollowZoom = Math.Max(CloseZoom, Math.Min(14f, 2.4f / k0));   // right in on a person: about 0.4 m a pixel
             FollowZooms = new float[] { 1f + (FollowZoom - 1f) * 0.45f, FollowZoom };
             baseLevel = Bake(0f, 0f, 1f, W / 2f, H / 2f, 0.2f);
             camAx = W / 2f; camAy = H / 2f;
+        }
+
+        // let go of the pictures when the city is left
+        public void Dispose()
+        {
+            DisposeTiles();
+            if (baseLevel != null) { baseLevel.Bmp.Dispose(); baseLevel = null; }
         }
 
         // ------------------------------------------------------------------ painting the map into a picture
@@ -282,7 +289,7 @@ namespace HackerLock
                 DisposeTiles();
                 bakePad = 0.15f;
                 tilesFx = fx; tilesFy = fy; haveTiles = true;
-                foreach (float z in LevelZooms) bakeQueue.Add(z);
+                foreach (float z in LevelZooms) bakeQueue.Add(new float[] { z, fx, fy, 0.15f });
             }
             if (bakeQueue.Count > 0) { AimWide(); return; }
             camTz = zoom; camTx = fx; camTy = fy; focusWant = 1f;
@@ -311,18 +318,27 @@ namespace HackerLock
             else AimWide();
         }
 
-        // follow one person: the satellite pictures cover the whole walk and drive, then the camera goes in on them and stays on them
+        // follow one person: the camera goes in on them and stays on them. The satellite pictures are painted ahead
+        // of them as they move (one new picture whenever the camera is about to leave the last one).
         void AimFollow(Follow s)
         {
-            if (!haveTiles || Math.Abs(tilesFx - s.MidX) > 1f || Math.Abs(tilesFy - s.MidY) > 1f)
+            PointF fp = FramePoint();
+            float ahead = Math.Min(s.Speed, 20f) * 3.5f;
+            float lx = s.X + s.Dx * ahead, ly = s.Y + s.Dy * ahead;
+            bool covered = false, here = false;
+            foreach (Level l in tiles)
             {
-                if (haveTiles && camZ > 1.35f) { AimWide(); return; }
-                DisposeTiles();
-                bakePad = 0.6f;
-                tilesFx = s.MidX; tilesFy = s.MidY; haveTiles = true;
-                foreach (float z in FollowZooms) bakeQueue.Add(z);
+                if (Math.Abs(l.Z - FollowZoom) > 0.01f) continue;
+                if (SlackAt(l, lx, ly, FollowZoom, fp.X, fp.Y, fp.X, fp.Y) > 90f) covered = true;
+                if (SlackAt(l, s.X, s.Y, FollowZoom, fp.X, fp.Y, fp.X, fp.Y) > 0f) here = true;
             }
-            if (bakeQueue.Count > 0) { AimWide(); return; }
+            if (!covered && bakeQueue.Count == 0)
+            {
+                haveTiles = true;
+                if (tiles.Count == 0) bakeQueue.Add(new float[] { FollowZooms[0], lx, ly, 0.3f });
+                bakeQueue.Add(new float[] { FollowZoom, lx, ly, 0.3f });
+            }
+            if (!here && camZ < 1.35f) { AimWide(); return; }   // the first pictures are not painted yet
             camTz = FollowZoom; camTx = s.X; camTy = s.Y; focusWant = 1f;
         }
 
@@ -338,17 +354,26 @@ namespace HackerLock
         void StepBake()
         {
             if (bakeQueue.Count == 0) return;
-            float z = bakeQueue[0];
+            float[] q = bakeQueue[0];
             bakeQueue.RemoveAt(0);
             PointF p = FramePoint();
-            tiles.Add(Bake(tilesFx, tilesFy, z, p.X, p.Y, bakePad));
+            tiles.Add(Bake(q[1], q[2], q[0], p.X, p.Y, q[3]));
+            // keep only the last few pictures
+            while (tiles.Count > 4)
+            {
+                int victim = tiles[0] == curLevel ? 1 : 0;
+                tiles[victim].Bmp.Dispose(); tiles.RemoveAt(victim);
+            }
         }
 
         // how far inside the picture's edge the screen is (negative: the picture's edge would show)
-        float Slack(Level l)
+        float Slack(Level l) { return SlackAt(l, camFx, camFy, camZ, camAx, camAy, l.Ax, l.Ay); }
+
+        // the same for a camera that is somewhere else
+        float SlackAt(Level l, float fx, float fy, float z, float ax, float ay, float lax, float lay)
         {
-            float k = camZ / l.Z;
-            float dx = camAx + camZ * k0 * (l.Fx - camFx) - k * l.Ax, dy = camAy - camZ * k0 * (l.Fy - camFy) - k * l.Ay;
+            float k = z / l.Z;
+            float dx = ax + z * k0 * (l.Fx - fx) - k * l.Ax, dy = ay - z * k0 * (l.Fy - fy) - k * l.Ay;
             float qx0 = -dx / k, qx1 = (W - dx) / k, qy0 = -dy / k, qy1 = (H - dy) / k;
             return Math.Min(Math.Min(qx0 + l.PadX, l.PadX + W - qx1), Math.Min(qy0 + l.PadY, l.PadY + H - qy1));
         }
@@ -441,7 +466,7 @@ namespace HackerLock
             }
 
             DrawEye(g, now, ms);
-            if (w.Sub != null) DrawFollow(g, w.Sub, ms, now);
+            if (w.Sub != null) { DrawSignals(g, now, ms); DrawProfiles(g, w.Sub, now); DrawFollow(g, w.Sub, ms, now); }
 
             // the assets on patrol, all over the city
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -765,20 +790,6 @@ namespace HackerLock
                 using (Pen pen = new Pen(Color.FromArgb(150, 120, 230, 255), 1.6f)) { pen.DashStyle = DashStyle.Dash; g.DrawLines(pen, pts); }
             }
             DrawTrail(g, s.Trail, Color.FromArgb(230, Pal.Yellow), 2.4f);
-            // the traffic signals on the way that are being turned green for them
-            if (s.SignalsOwned)
-            {
-                PointF lastQ = new PointF(-999f, -999f);
-                foreach (float[] sg in s.SignalsAhead(380f))
-                {
-                    PointF q = S(sg[0], sg[1]);
-                    if (Math.Abs(q.X - lastQ.X) + Math.Abs(q.Y - lastQ.Y) < 60f) continue;
-                    lastQ = q;
-                    float rr = 9f * ms;
-                    using (Pen gp = new Pen(Color.FromArgb(220, 90, 255, 130), 2f)) g.DrawEllipse(gp, q.X - rr, q.Y - rr, rr * 2f, rr * 2f);
-                    using (SolidBrush gb = new SolidBrush(Color.FromArgb(240, 90, 255, 130))) { g.FillEllipse(gb, q.X - 3.5f, q.Y - 3.5f, 7f, 7f); g.DrawString("GREEN", look.Tiny, gb, q.X + rr + 2f, q.Y - 7f); }
-                }
-            }
             // their parked car
             if (!(s.InCar || s.Stage == 3))
             {
@@ -814,12 +825,143 @@ namespace HackerLock
                     else g.FillEllipse(b, p.X - 4.5f * ms, p.Y - 4.5f * ms, 9f * ms, 9f * ms);
                 }
             }
-            using (SolidBrush b = new SolidBrush(col))
+            // the hold point, where the road is going to be blocked
+            if (s.Dispatched && s.Stage == 3)
             {
-                g.DrawString(s.Label + "   " + (s.Hidden ? "INSIDE" : s.InCar || s.Stage == 3 ? "IN VEHICLE" : "ON FOOT"), look.Tiny, b, p.X + h + 6f, p.Y - 8f);
-                g.DrawString(s.Status, look.Tiny, b, p.X + h + 6f, p.Y + 8f);
+                PointF hp = S(s.HoldX, s.HoldY);
+                float hr = (12f + 5f * (float)Math.Sin(now * 7.0)) * ms;
+                using (Pen hpn = new Pen(Color.FromArgb(230, Pal.Red), 2f)) { g.DrawEllipse(hpn, hp.X - hr, hp.Y - hr, hr * 2f, hr * 2f); g.DrawLine(hpn, hp.X - hr, hp.Y - hr, hp.X + hr, hp.Y + hr); g.DrawLine(hpn, hp.X - hr, hp.Y + hr, hp.X + hr, hp.Y - hr); }
+                using (SolidBrush hb = new SolidBrush(Pal.Red)) g.DrawString("INTERCEPT POINT", look.Tiny, hb, hp.X + hr + 4f, hp.Y - 7f);
+            }
+            DrawAssets(g, s, ms, now);
+            DrawProfileCard(g, s, p.X + h + 14f, p.Y - 70f, true, s.Name, s.Age, s.Job, s.Income, s.Label + "   " + s.Status);
+        }
+
+        // the people and cars around them, profiled like in ctOS
+        void DrawProfiles(Graphics g, Follow s, double now)
+        {
+            if (kk0() < 1.2f) return;
+            // the nearest few
+            List<Mover> near = new List<Mover>();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Mover[] arr = pass == 0 ? w.Peds : w.Cars;
+                foreach (Mover m in arr)
+                {
+                    if (m.Cat != 0) continue;
+                    float dx = m.X - s.X, dy = m.Y - s.Y;
+                    if (dx * dx + dy * dy > 90f * 90f) continue;
+                    PointF q = S(m.X, m.Y);
+                    if (q.X < 60 || q.X > W - 260 || q.Y < 90 || q.Y > H - 110) continue;
+                    near.Add(m);
+                }
+            }
+            near.Sort(delegate (Mover a, Mover b) { return ((a.X - s.X) * (a.X - s.X) + (a.Y - s.Y) * (a.Y - s.Y)).CompareTo((b.X - s.X) * (b.X - s.X) + (b.Y - s.Y) * (b.Y - s.Y)); });
+            int n = 0;
+            List<RectangleF> used = new List<RectangleF>();
+            foreach (Mover m in near)
+            {
+                if (n >= 4) break;
+                PointF q = S(m.X, m.Y);
+                RectangleF r = new RectangleF(q.X + 14f, q.Y - 46f, 168f, 46f);
+                bool clash = false;
+                foreach (RectangleF u in used) if (u.IntersectsWith(r)) clash = true;
+                PointF sp = S(s.X, s.Y);
+                if (new RectangleF(sp.X - 40f, sp.Y - 90f, 300f, 140f).IntersectsWith(r)) clash = true;
+                if (clash) continue;
+                used.Add(r); n++;
+                DrawProfileCard(g, s, r.X, r.Y, false, Names.Of(m.Id), Names.AgeOf(m.Id), Names.JobOf(m.Id), Names.IncomeOf(m.Id), m.Kind == 1 ? "DRIVER" : "PEDESTRIAN");
+                using (Pen lp = new Pen(Color.FromArgb(140, 170, 215, 255), 1f)) g.DrawLine(lp, q.X, q.Y, r.X, r.Y + r.Height);
             }
         }
+
+        // a ctOS style card: name, age, job, income
+        void DrawProfileCard(Graphics g, Follow s, float x, float y, bool main, string name, int age, string job, int income, string tag)
+        {
+            float cw = main ? 250f : 168f, ch = main ? 70f : 46f;
+            Color edge = main ? Pal.Yellow : Color.FromArgb(190, 150, 205, 255);
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(main ? 225 : 175, 4, 10, 22))) g.FillRectangle(bg, x, y, cw, ch);
+            using (Pen ep = new Pen(edge, main ? 1.8f : 1f)) g.DrawRectangle(ep, x, y, cw, ch);
+            using (SolidBrush bar = new SolidBrush(edge)) g.FillRectangle(bar, x, y, 3f, ch);
+            Font f1 = look.Tiny;
+            using (SolidBrush wb = new SolidBrush(Color.White))
+            using (SolidBrush mb = new SolidBrush(main ? Pal.Pale : Color.FromArgb(200, 190, 215, 245)))
+            {
+                g.DrawString(name, f1, wb, x + 9f, y + 4f);
+                g.DrawString("AGE " + age + "   " + job, f1, mb, x + 9f, y + 4f + 15f);
+                if (main)
+                {
+                    g.DrawString("INCOME  CHF " + income.ToString("N0", CultureInfo.InvariantCulture) + " / MO", f1, mb, x + 9f, y + 4f + 30f);
+                    using (SolidBrush yb = new SolidBrush(Pal.Yellow)) g.DrawString(tag.Length > 38 ? tag.Substring(0, 38) : tag, f1, yb, x + 9f, y + 4f + 46f);
+                }
+                else g.DrawString(tag + "   CHF " + income.ToString("N0", CultureInfo.InvariantCulture), f1, mb, x + 9f, y + 4f + 29f);
+            }
+        }
+
+        // the assets: cars sent after the subject, with their routes, and arrows at the edge for the ones off screen
+        void DrawAssets(Graphics g, Follow s, float ms, double now)
+        {
+            bool flash = ((long)(now * 5.0)) % 2 == 0;
+            foreach (Asset a in s.Assets)
+            {
+                List<float[]> route = a.R.Ahead();
+                if (route.Count > 1 && !a.OnScene)
+                {
+                    PointF[] pts = new PointF[route.Count];
+                    for (int i = 0; i < pts.Length; i++) pts[i] = S(route[i][0], route[i][1]);
+                    using (Pen rp = new Pen(Color.FromArgb(150, Pal.Blue), 1.6f)) { rp.DashStyle = DashStyle.Dash; g.DrawLines(rp, pts); }
+                }
+                PointF p = S(a.R.X + a.R.Dy * 1.8f, a.R.Y - a.R.Dx * 1.8f);
+                string label = a.Label + "  " + s.AssetStatus(a);
+                bool on = p.X > 30 && p.X < W - 30 && p.Y > 30 && p.Y < H - 30;
+                if (on)
+                {
+                    float hl = Math.Max(5f, 3.6f * kk0());
+                    Color body = flash ? Pal.Blue : Pal.Red;
+                    using (Pen cp = new Pen(Color.FromArgb(255, 255, 255, 255), Math.Max(6f, 3.4f * kk0()))) g.DrawLine(cp, p.X - a.R.Dx * hl, p.Y + a.R.Dy * hl, p.X + a.R.Dx * hl, p.Y - a.R.Dy * hl);
+                    using (Pen cp2 = new Pen(body, Math.Max(3.4f, 2.0f * kk0()))) g.DrawLine(cp2, p.X - a.R.Dx * hl, p.Y + a.R.Dy * hl, p.X + a.R.Dx * hl, p.Y - a.R.Dy * hl);
+                    float sr = (16f + 4f * (float)Math.Sin(now * 9.0)) * ms;
+                    using (Pen sp = new Pen(Color.FromArgb(120, body), 1.5f)) g.DrawEllipse(sp, p.X - sr, p.Y - sr, sr * 2f, sr * 2f);
+                    using (SolidBrush lb = new SolidBrush(Color.FromArgb(240, 170, 210, 255))) g.DrawString(label, look.Tiny, lb, p.X + sr + 3f, p.Y - 7f);
+                }
+                else
+                {
+                    // off screen: an arrow at the edge pointing to it
+                    float cx0 = W / 2f, cy0 = H / 2f, dx = p.X - cx0, dy = p.Y - cy0;
+                    float sc = Math.Min((W / 2f - 60f) / Math.Max(1f, Math.Abs(dx)), (H / 2f - 60f) / Math.Max(1f, Math.Abs(dy)));
+                    PointF e = new PointF(cx0 + dx * sc, cy0 + dy * sc);
+                    float ang = (float)Math.Atan2(dy, dx);
+                    PointF[] tri = { new PointF(e.X + (float)Math.Cos(ang) * 14f, e.Y + (float)Math.Sin(ang) * 14f), new PointF(e.X + (float)Math.Cos(ang + 2.5) * 12f, e.Y + (float)Math.Sin(ang + 2.5) * 12f), new PointF(e.X + (float)Math.Cos(ang - 2.5) * 12f, e.Y + (float)Math.Sin(ang - 2.5) * 12f) };
+                    using (SolidBrush tb = new SolidBrush(Pal.Blue)) g.FillPolygon(tb, tri);
+                    float tx = Math.Max(10f, Math.Min(W - 260f, e.X - 120f)), ty = Math.Max(10f, Math.Min(H - 30f, e.Y - 8f + (dy < 0 ? 18f : -22f)));
+                    using (SolidBrush lb = new SolidBrush(Color.FromArgb(230, 170, 210, 255))) g.DrawString(label, look.Tiny, lb, tx, ty);
+                }
+            }
+        }
+
+        // traffic lights: each junction with signals shows its two directions, and the ones the Machine has taken over
+        void DrawSignals(Graphics g, double now, float ms)
+        {
+            if (kk0() < 1.0f) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Color[] col = { Color.FromArgb(255, 80, 255, 120), Color.FromArgb(255, 255, 200, 60), Color.FromArgb(255, 255, 70, 70) };
+            float r = Math.Max(2.2f, 1.3f * kk0());
+            foreach (int n in w.SignalList)
+            {
+                PointF q = S(w.G.NX[n], w.G.NY[n]);
+                if (q.X < -20 || q.X > W + 20 || q.Y < -20 || q.Y > H + 20) continue;
+                float off = Math.Max(6f, 3.4f * kk0());
+                int s0 = w.SignalState(n, 0), s1 = w.SignalState(n, 1);
+                using (SolidBrush b0 = new SolidBrush(col[s0])) { g.FillEllipse(b0, q.X - off - r, q.Y - r, r * 2f, r * 2f); g.FillEllipse(b0, q.X + off - r, q.Y - r, r * 2f, r * 2f); }
+                using (SolidBrush b1 = new SolidBrush(col[s1])) { g.FillEllipse(b1, q.X - r, q.Y - off - r, r * 2f, r * 2f); g.FillEllipse(b1, q.X - r, q.Y + off - r, r * 2f, r * 2f); }
+                if (w.IsHacked(n))
+                {
+                    float hr = off + 7f + 2f * (float)Math.Sin(now * 6.0);
+                    using (Pen hp = new Pen(Color.FromArgb(230, 60, 220, 255), 1.8f)) g.DrawEllipse(hp, q.X - hr, q.Y - hr, hr * 2f, hr * 2f);
+                }
+            }
+        }
+
 
         float kk0() { return camZ * k0; }
 
@@ -871,11 +1013,11 @@ namespace HackerLock
             using (SolidBrush hb = new SolidBrush(Pal.Yellow)) g.DrawString("TRACKING  " + s.Label, look.Small, hb, x + 12f, y + 8f);
             using (SolidBrush b = new SolidBrush(Pal.Pale))
             {
-                g.DrawString("ID " + s.Number + "     AGE " + s.Age + "     " + s.Job, look.Tiny, b, x + 12f, y + 36f);
+                g.DrawString(s.Name + "     AGE " + s.Age + "     " + s.Job, look.Tiny, b, x + 12f, y + 36f);
                 g.DrawString("HOME  " + (s.HomeStreet.Length > 0 ? s.HomeStreet + ", " : "") + c.Name.ToUpperInvariant(), look.Tiny, b, x + 12f, y + 54f);
-                g.DrawString("VEHICLE " + s.Plate + "     CAMERAS " + s.Seen + "     TIME " + (int)(DateTime.UtcNow - s.Started).TotalSeconds + " S", look.Tiny, b, x + 12f, y + 72f);
+                g.DrawString("ID " + s.Number + "   VEHICLE " + s.Plate + "   CAMERAS " + s.Seen, look.Tiny, b, x + 12f, y + 72f);
             }
-            using (SolidBrush st = new SolidBrush(s.Stage == 3 ? Pal.Amber : Pal.Green)) g.DrawString("NOW  " + s.Status, look.Tiny, st, x + 12f, y + 94f);
+            using (SolidBrush st = new SolidBrush(s.Stage >= 3 ? Pal.Amber : Pal.Green)) g.DrawString("NOW  " + s.Status + (s.Dispatched && s.Stage == 3 ? "   FIRST ASSET " + s.FirstAssetEta() : ""), look.Tiny, st, x + 12f, y + 94f);
             using (SolidBrush mb = new SolidBrush(Pal.Muted)) g.DrawString("ACTIVITY", look.Tiny, mb, x + 12f, y + 118f);
             g.SetClip(new RectangleF(x, y, bw, bh));
             for (int i = 0; i < rows; i++)

@@ -153,6 +153,7 @@ namespace HackerLock
             for (int i = 0; i < city.Buildings.Count; i++) if (city.Buildings[i].Kind <= 2) hb.Add(i);
             HouseB = hb.ToArray();
             HCat = new byte[HouseB.Length];
+            MakeSignals();
             foreach (int bi in HouseB)
             {
                 long key = Cell(city.Buildings[bi].Cx, city.Buildings[bi].Cy);
@@ -211,12 +212,59 @@ namespace HackerLock
         public float[] AreaRisk;
         public int PredictedEvents { get { float t = 0f; foreach (float r in AreaRisk) t += r; return (int)(t / 45f); } }
 
+        // ------------------------------------------------------------------ traffic signals
+
+        public bool[] SignalNode;                // junctions with traffic lights
+        public readonly List<int> SignalList = new List<int>();
+        float[] sigOff;
+        public double SigT;                      // the clock the signals run on
+        public class HackedSig { public int GreenAxis; public DateTime Until; }
+        public readonly Dictionary<int, HackedSig> HackedSignals = new Dictionary<int, HackedSig>();
+
+        void MakeSignals()
+        {
+            int n = G.NX.Count;
+            SignalNode = new bool[n]; sigOff = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                if (G.Adj[i].Count < 3) continue;
+                int big = 0;
+                foreach (Edge e in G.Adj[i]) if ((e.Mode & 1) != 0 && e.Cls <= 3) big++;
+                if (big < 2) continue;
+                SignalNode[i] = true; sigOff[i] = (float)(rnd.NextDouble() * 44.0);
+                SignalList.Add(i);
+            }
+        }
+
+        // 0 green, 1 yellow, 2 red for traffic on an axis (0 along east-west, 1 along north-south)
+        public int SignalState(int node, int axis)
+        {
+            HackedSig h;
+            if (HackedSignals.Count > 0 && HackedSignals.TryGetValue(node, out h) && DateTime.UtcNow < h.Until) return axis == h.GreenAxis ? 0 : 2;
+            double t = (SigT + sigOff[node] + (axis == 0 ? 0.0 : 22.0)) % 44.0;
+            return t < 18.0 ? 0 : t < 21.0 ? 1 : 2;
+        }
+
+        public bool IsHacked(int node)
+        {
+            HackedSig h;
+            return HackedSignals.TryGetValue(node, out h) && DateTime.UtcNow < h.Until;
+        }
+
+        // take over a signal: green for one axis and red for the other until a moment from now
+        public void HackSignal(int node, int greenAxis, double secs)
+        {
+            HackedSig h;
+            if (!HackedSignals.TryGetValue(node, out h)) { h = new HackedSig(); HackedSignals[node] = h; }
+            h.GreenAxis = greenAxis; h.Until = DateTime.UtcNow.AddSeconds(secs);
+        }
+
         // ------------------------------------------------------------------ traffic: cars keep their distance and give way
 
         readonly Dictionary<long, List<Mover>> carGrid = new Dictionary<long, List<Mover>>();
         readonly List<List<Mover>> gridPool = new List<List<Mover>>();
         static readonly bool NoAvoid = Environment.GetEnvironmentVariable("HL_NOAVOID") != null;   // test only
-        public Mover SubjectCar;   // the car of the person being followed, while it is on the road
+        public readonly List<Mover> Extra = new List<Mover>();   // the followed person's car and the assets' cars, while they are on the road
 
         static long TCell(float x, float y) { return ((long)Math.Floor(x / 20f) << 32) ^ (uint)(int)Math.Floor(y / 20f); }
 
@@ -224,9 +272,9 @@ namespace HackerLock
         {
             foreach (List<Mover> l in carGrid.Values) { l.Clear(); gridPool.Add(l); }
             carGrid.Clear();
-            for (int i = 0; i <= Cars.Length; i++)
+            for (int i = 0; i < Cars.Length + Extra.Count; i++)
             {
-                Mover m = i < Cars.Length ? Cars[i] : SubjectCar;
+                Mover m = i < Cars.Length ? Cars[i] : Extra[i - Cars.Length];
                 if (m == null) continue;
                 long key = TCell(m.X, m.Y);
                 List<Mover> l;
@@ -368,7 +416,17 @@ namespace HackerLock
                 else m.Stuck = Math.Max(0f, m.Stuck - ds);
                 target = Math.Min(target, lim);
             }
-            if (m.Path == null && m.Kind == 1 && m.Len - m.T < 30f && G.Adj[m.B].Count >= 3) target *= 0.4f;
+            if (m.Path == null && m.Kind == 1)
+            {
+                float rem0 = m.Len - m.T;
+                if (SignalNode[m.B])
+                {
+                    // a traffic light: stop for red (and yellow, if it can still stop), go on green
+                    int st = SignalState(m.B, Math.Abs(m.Dx) > Math.Abs(m.Dy) ? 0 : 1);
+                    if (rem0 < 40f && (st == 2 || (st == 1 && rem0 > 8f))) target = Math.Min(target, Math.Max(0f, rem0 - 3.5f) * 0.9f);
+                }
+                else if (rem0 < 30f && G.Adj[m.B].Count >= 3) target *= 0.5f;
+            }
             if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + (m.Kind == 1 ? 2.2f : 1.5f) * ds);
             else m.Cur = Math.Max(target, m.Cur - 7f * ds);
             float d = m.Cur * ds;
@@ -390,7 +448,7 @@ namespace HackerLock
                     SetSegment(m, at, next, true);
                     m.T = 0f;
                     // stopped at a junction for a while (cars), a pause on the pavement (people)
-                    if (m.Kind == 1 && G.Adj[at].Count >= 3 && rnd.NextDouble() < 0.14) { m.Wait = 2f + (float)rnd.NextDouble() * 9f; m.Cur = 0f; break; }
+                    
                     if (m.Kind == 2 && rnd.NextDouble() < 0.2) { m.Wait = 2f + (float)rnd.NextDouble() * 10f; m.Cur = 0f; break; }
                 }
             }
@@ -448,6 +506,7 @@ namespace HackerLock
             tickedOnce = true;
             last = now;
 
+            SigT = (now - Globe.T0).TotalSeconds;
             BuildCarGrid();
             foreach (Mover m in Cars) Move(m, dt);
             foreach (Mover m in Peds) Move(m, dt);
@@ -464,7 +523,7 @@ namespace HackerLock
                 {
                     SubHistory.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + Sub.Label + "  " + Sub.Job + ", " + Sub.Age + "   HOME > VEHICLE > " + Sub.DestName + "   " + (int)(now - Sub.Started).TotalSeconds + " S, " + Sub.Seen + " CAMERAS");
                     while (SubHistory.Count > 12) SubHistory.RemoveAt(SubHistory.Count - 1);
-                    Sub = null; SubjectCar = null;
+                    Sub = null; Extra.Clear();
                 }
             }
             if (now >= nextRing && Rings.Count < 8) { AddRing(now); nextRing = now.AddMilliseconds(500 + rnd.Next(1100)); }
