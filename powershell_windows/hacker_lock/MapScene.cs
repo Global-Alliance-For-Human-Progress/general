@@ -174,10 +174,10 @@ namespace HackerLock
 
             // CCTV cameras
             using (Pen cam = new Pen(Color.FromArgb(230, 150, 60), 1.5f))
-                foreach (float[] cm in c.Cams)
+                foreach (Cam cm in w.Cams)
                 {
-                    if (cm[0] < x0 || cm[0] > x1 || cm[1] < y0 || cm[1] > y1) continue;
-                    float sx = ax + kk * (cm[0] - fx), sy = ay - kk * (cm[1] - fy);
+                    if (cm.X < x0 || cm.X > x1 || cm.Y < y0 || cm.Y > y1) continue;
+                    float sx = ax + kk * (cm.X - fx), sy = ay - kk * (cm.Y - fy);
                     g.DrawPolygon(cam, new[] { new PointF(sx, sy - 4f), new PointF(sx + 4f, sy), new PointF(sx, sy + 4f), new PointF(sx - 4f, sy) });
                 }
 
@@ -416,6 +416,8 @@ namespace HackerLock
                 }
             }
 
+            DrawEye(g, now, ms);
+
             // the assets on patrol, all over the city
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (SolidBrush ab = new SolidBrush(Pal.Blue))
@@ -430,7 +432,7 @@ namespace HackerLock
                     float d = 4.6f * ms;
                     PointF[] dia = { new PointF(p.X, p.Y - d), new PointF(p.X + d, p.Y), new PointF(p.X, p.Y + d), new PointF(p.X - d, p.Y) };
                     g.FillPolygon(ab, dia); g.DrawPolygon(ae, dia);
-                    if (kk > 0.35f) g.DrawString("ASSET " + m.Id, look.Tiny, at, p.X + d + 3f, p.Y - 7f);
+                    if (kk > 0.6f) g.DrawString("ASSET " + m.Id, look.Tiny, at, p.X + d + 3f, p.Y - 7f);
                 }
             if (inc != null) DrawIncidentUnder(g, inc, now, ms);
 
@@ -446,6 +448,76 @@ namespace HackerLock
             f.DrawFeed(g, w.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, H - 36 - (10 * 19 + 50), 760, 10);
             DrawStatus(g);
             f.DrawHud(g);
+        }
+
+        // God's eye: cameras lighting up as the Machine sweeps them or sees a number, and the trail of everyone that matters
+        void DrawEye(Graphics g, double now, float ms)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            DateTime utc = DateTime.UtcNow;
+            foreach (Cam cm in w.Cams)
+            {
+                double age = (utc - cm.Flash).TotalSeconds;
+                if (age < 0 || age > 1.5) continue;
+                PointF p = S(cm.X, cm.Y);
+                if (p.X < -60 || p.X > W + 60 || p.Y < -60 || p.Y > H + 60) continue;
+                float fade = (float)(1.0 - age / 1.5);
+                if (cm.FlashKind == 0)
+                {
+                    float r = (5f + (float)age * 26f) * ms;
+                    using (Pen pen = new Pen(Color.FromArgb((int)(190 * fade), 120, 230, 255), 1.5f)) g.DrawEllipse(pen, p.X - r, p.Y - r, r * 2f, r * 2f);
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(230 * fade), 150, 235, 255))) g.FillRectangle(b, p.X - 3f, p.Y - 3f, 6f, 6f);
+                }
+                else
+                {
+                    PointF t = S(cm.TX, cm.TY);
+                    using (Pen pen = new Pen(Color.FromArgb((int)(230 * fade), Pal.Yellow), 1.6f)) { pen.DashStyle = DashStyle.Dash; g.DrawLine(pen, p, t); }
+                    float r = (8f + (float)age * 12f) * ms;
+                    using (Pen pen = new Pen(Color.FromArgb((int)(230 * fade), Pal.Yellow), 2f)) g.DrawEllipse(pen, p.X - r, p.Y - r, r * 2f, r * 2f);
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(240 * fade), Pal.Yellow))) g.DrawString("CAM " + cm.Id.ToString("00"), look.Tiny, b, p.X + r + 3f, p.Y - 7f);
+                }
+            }
+            // trails: where the numbers that matter have been
+            foreach (Mark mk in w.Marks)
+            {
+                if (mk.Kind == 0) continue;
+                bool tracked = utc < mk.TrackUntil;
+                DrawTrail(g, w.TrailOf(mk.Kind, mk.Idx), tracked ? Color.FromArgb(210, 255, 255, 255) : Color.FromArgb(130, Pal.Yellow), tracked ? 2.4f : 1.5f);
+                if (tracked)
+                {
+                    float x, y; w.PosOf(mk.Kind, mk.Idx, out x, out y);
+                    PointF p = S(x, y);
+                    if (p.X > -50 && p.X < W + 50 && p.Y > -50 && p.Y < H + 50)
+                        using (SolidBrush b = new SolidBrush(Color.White)) g.DrawString("TRACKING " + w.LabelOf(mk.Kind, mk.Idx) + "  " + (int)(mk.TrackUntil - utc).TotalSeconds + "S", look.Tiny, b, p.X + 14f, p.Y + 10f);
+                }
+            }
+            if (w.Cur != null && w.Cur.SubjKind != 0) DrawTrail(g, w.TrailOf(w.Cur.SubjKind, w.Cur.SubjIdx), Color.FromArgb(220, Pal.Red), 2.2f);
+
+            // the search in progress
+            SearchOp op = w.Search;
+            if (op != null && w.Cur == null)
+            {
+                float bw = 520f, bx = 660f, by = 36f;
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(bg, bx, by, bw, 74f);
+                using (Pen edge = new Pen(Color.FromArgb(170, 120, 230, 255), 1f)) g.DrawRectangle(edge, bx, by, bw, 74f);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 235, 255)))
+                {
+                    g.DrawString("LOCATING  " + op.Label, look.Mid, b, bx + 14f, by + 8f);
+                    g.DrawString("SCANNING CAMERAS  " + Math.Min(op.Step, op.Order.Count) + " / " + op.Order.Count, look.Tiny, b, bx + 14f, by + 38f);
+                    g.FillRectangle(b, bx + 14f, by + 58f, (bw - 28f) * Math.Min(1f, (float)op.Step / Math.Max(1, op.Order.Count)), 5f);
+                }
+            }
+        }
+
+        void DrawTrail(Graphics g, List<float[]> pts, Color col, float width)
+        {
+            if (pts.Count < 2) return;
+            PointF[] sp = new PointF[pts.Count];
+            for (int i = 0; i < sp.Length; i++) sp[i] = S(pts[i][0], pts[i][1]);
+            bool any = false;
+            foreach (PointF p in sp) if (p.X > -80 && p.X < W + 80 && p.Y > -80 && p.Y < H + 80) { any = true; break; }
+            if (!any) return;
+            using (Pen pen = new Pen(col, width)) { pen.LineJoin = LineJoin.Round; g.DrawLines(pen, sp); }
         }
 
         static void Brackets(Graphics g, Color col, float x, float y, float h)

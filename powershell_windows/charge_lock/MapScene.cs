@@ -450,7 +450,7 @@ namespace ChargeLock
                     float d = 4.6f * ms;
                     PointF[] dia = { new PointF(p.X, p.Y - d), new PointF(p.X + d, p.Y), new PointF(p.X, p.Y + d), new PointF(p.X - d, p.Y) };
                     g.FillPolygon(ab, dia); g.DrawPolygon(ae, dia);
-                    if (kk > 0.35f) g.DrawString("VAN " + m.Id, look.Tiny, at, p.X + d + 3f, p.Y - 7f);
+                    if (kk > 0.6f) g.DrawString("VAN " + m.Id, look.Tiny, at, p.X + d + 3f, p.Y - 7f);
                 }
             // trains and trams
             Color[] trainCol = { Color.FromArgb(255, 245, 220), Color.FromArgb(255, 170, 140), Color.FromArgb(215, 185, 255), Color.FromArgb(255, 200, 120) };
@@ -776,7 +776,7 @@ namespace ChargeLock
             string[] l = {
                 "THE GRID  //  LIVE  //  " + c.Name.ToUpperInvariant(),
                 "GENERATION " + ((int)w.GenMw).ToString("N0", ci) + " MW    LOAD " + ((int)w.LoadMw).ToString("N0", ci) + " MW",
-                "EVS " + w.Cars.Length.ToString("N0", ci) + "   CHARGING " + w.ChargingNow + "   TRAINS " + w.TrainsRunning,
+                "EVS ON ROAD " + w.EvsOnRoad.ToString("N0", ci) + "   CHARGING " + w.ChargingNow + "   TRAINS " + w.TrainsRunning,
                 "CHARGE POINTS " + total + "   IN USE " + taken + "   FAULTS " + faulty,
                 "SESSIONS TODAY " + w.SessionsToday.ToString("N0", ci) + "    RESOLVED " + w.Resolved
             };

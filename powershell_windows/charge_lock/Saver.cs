@@ -200,7 +200,7 @@ namespace ChargeLock
         {
             string a = "CAM " + (Index + 1).ToString("00");
             string b = DateTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
-            string c = "EVS ON THE ROAD " + Grid.Cars.Length.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + "   CHARGING " + Grid.ChargingNow;
+            string c = "EVS ON THE ROAD " + Grid.EvsOnRoad.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + "   CHARGING " + Grid.ChargingNow;
             SizeF sb = g.MeasureString(b, Look.Mid), sc = g.MeasureString(c, Look.Small), sa = g.MeasureString(a, Look.Mid);
             float right = W - 40f;
             using (SolidBrush strip = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))
