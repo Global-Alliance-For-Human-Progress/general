@@ -34,7 +34,7 @@ Browser userscripts for enhanced productivity, grouped into one folder per appli
 - **reddit/** - Modmail turbo scroll
 - **render/** - Billing usage tracker with dynamic colors
 - **whatsapp/** - Keeps WhatsApp Web synced while its tab is in the background
-- **rexx/** - Translates the French rexx portal texts to English and keeps the session alive so you stay logged in
+- **rexx/** - Translates the French rexx portal texts to English
 - **revolut/** - Marks the highest point of the Revolut analytics charts (e.g. Total wealth) and shows its amount
 - **swisscom/** - Mobile data usage tracker with ideal-pace bar and dynamic colors
 - **turso/** - Database usage percentage badges
