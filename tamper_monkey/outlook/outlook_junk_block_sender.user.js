@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.2
+// @version      2026.12.13.3
 // @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and hovers Block so its submenu opens
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
@@ -65,18 +65,18 @@
         return !clone.textContent.trim();
     };
 
+    // Never click anything that could delete, move or otherwise change the email
+    const DANGEROUS_RE = /delete|remove|archive|move|junk|spam|report|phish|l(ö|oe)schen|entfernen|archivieren|verschieben|melden/i;
+    const labelOf = (b) => `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`;
+
     const findMoreButton = (message) => {
-        const buttons = [...message.querySelectorAll('button, [role="button"]')];
-        const labelled = buttons.find((b) => MORE_ACTIONS_RE.test(
-            `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`
-        ));
+        const buttons = [...message.querySelectorAll('button, [role="button"]')]
+            .filter((b) => !DANGEROUS_RE.test(labelOf(b)));
+        const labelled = buttons.find((b) => MORE_ACTIONS_RE.test(labelOf(b)));
         if (labelled) return labelled;
-        // The 3 dots icon carries this icon class
-        const byIcon = buttons.find((b) => b.querySelector('i.aJy00'));
-        if (byIcon) return byIcon;
-        // Fallback: the last icon-only button of the row is the 3 dots
-        const iconOnly = buttons.filter(hasOnlyIcon);
-        return iconOnly[iconOnly.length - 1] || null;
+        // The 3 dots button opens a menu, the delete/pin/flag buttons do not
+        const menuTriggers = buttons.filter((b) => hasOnlyIcon(b) && b.getAttribute('aria-haspopup') === 'menu');
+        return menuTriggers[menuTriggers.length - 1] || null;
     };
 
     // Outlook shows the row actions on hover or keyboard focus, so trigger both
