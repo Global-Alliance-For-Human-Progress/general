@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         rexx Keep Session Alive and English Translation
 // @namespace    https://energie360.rexx-systems.com/
-// @version      2027.01.01.1
+// @version      2027.01.01.2
 // @description  Translates the French rexx portal texts to English, keeps the session alive (periodic authenticated request plus simulated activity) and, if the session expires, redirects to the portal main page so single sign-on logs you back in
-// @match        https://energie360.rexx-systems.com/portal/*
+// @match        https://energie360.rexx-systems.com/*
 // @run-at       document-idle
 // @grant        none
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/rexx
@@ -60,6 +60,158 @@
     'Jour': 'Day',
     'Jours': 'Days',
     'Continuer': 'Continue',
+    // navigation, time tracking and requests
+    'Page d\'accueil': 'Home page',
+    'Tableau de bord': 'Dashboard',
+    'Mon espace': 'My space',
+    'Mes absences': 'My absences',
+    'Mes heures': 'My hours',
+    'Mes demandes': 'My requests',
+    'Mon équipe': 'My team',
+    'Mes documents': 'My documents',
+    'Ma journée de travail': 'My work day',
+    'Journée de travail': 'Work day',
+    'Jour de travail': 'Work day',
+    'Saisie des heures': 'Time entry',
+    'Pointage': 'Clock in/out',
+    'Arrivée': 'Arrival',
+    'Départ': 'Departure',
+    'Pause': 'Break',
+    'Début de la pause': 'Break start',
+    'Fin de la pause': 'Break end',
+    'Début': 'Start',
+    'Fin': 'End',
+    'Présence': 'Presence',
+    'Présent': 'Present',
+    'Absent': 'Absent',
+    'Statut': 'Status',
+    'Motif': 'Reason',
+    'Commentaire': 'Comment',
+    'Commentaires': 'Comments',
+    'Pièce jointe': 'Attachment',
+    'Pièces jointes': 'Attachments',
+    'Date': 'Date',
+    'Date de début': 'Start date',
+    'Date de fin': 'End date',
+    'Du': 'From',
+    'Au': 'To',
+    'De': 'From',
+    'À': 'To',
+    'Période': 'Period',
+    'Type': 'Type',
+    "Type d'absence": 'Absence type',
+    'Durée': 'Duration',
+    'Total': 'Total',
+    'Nom': 'Last name',
+    'Prénom': 'First name',
+    'Adresse e-mail': 'Email address',
+    'Adresse email': 'Email address',
+    'Numéro de téléphone': 'Phone number',
+    'Téléphone': 'Phone',
+    'Service': 'Department',
+    'Département': 'Department',
+    'Supérieur': 'Supervisor',
+    'Supérieur hiérarchique': 'Line manager',
+    'Responsable': 'Manager',
+    'Remplaçant': 'Substitute',
+    'Remplaçante': 'Substitute',
+    'Créer': 'Create',
+    'Nouvelle demande': 'New request',
+    'Nouveau': 'New',
+    'Nouvelle': 'New',
+    'Envoyer la demande': 'Submit request',
+    'Retirer': 'Withdraw',
+    'Retirer la demande': 'Withdraw request',
+    'Accepter': 'Accept',
+    'Refuser': 'Reject',
+    'Refusé': 'Rejected',
+    'Rejeté': 'Rejected',
+    'En attente': 'Pending',
+    'En cours': 'In progress',
+    'Terminé': 'Completed',
+    'Brouillon': 'Draft',
+    'Afficher': 'Show',
+    'Masquer': 'Hide',
+    'Afficher tout': 'Show all',
+    'Tout afficher': 'Show all',
+    'Plus': 'More',
+    'Moins': 'Less',
+    'Voir plus': 'Show more',
+    'Voir moins': 'Show less',
+    'Aucun résultat': 'No results',
+    'Aucune donnée': 'No data',
+    'Aucun enregistrement': 'No records',
+    'Aucune entrée': 'No entries',
+    'Chargement...': 'Loading...',
+    'Chargement…': 'Loading...',
+    'Veuillez patienter': 'Please wait',
+    'Erreur': 'Error',
+    'Avertissement': 'Warning',
+    'Information': 'Information',
+    'Succès': 'Success',
+    'Confirmer': 'Confirm',
+    'Confirmation': 'Confirmation',
+    'Réinitialiser': 'Reset',
+    'Filtrer': 'Filter',
+    'Filtre': 'Filter',
+    'Filtres': 'Filters',
+    'Trier': 'Sort',
+    'Exporter': 'Export',
+    'Imprimer': 'Print',
+    'Télécharger': 'Download',
+    'Importer': 'Import',
+    'Choisir': 'Choose',
+    'Sélectionner': 'Select',
+    'Tous': 'All',
+    'Toutes': 'All',
+    'Aucun': 'None',
+    'Aucune': 'None',
+    'Journée entière': 'Full day',
+    'Jour entier': 'Full day',
+    'Demi-journée': 'Half day',
+    'Matin': 'Morning',
+    'Après-midi': 'Afternoon',
+    'Soir': 'Evening',
+    'Semaine': 'Week',
+    'Semaines': 'Weeks',
+    'Mois': 'Month',
+    'Année': 'Year',
+    'Années': 'Years',
+    'Hier': 'Yesterday',
+    'Demain': 'Tomorrow',
+    'Semaine précédente': 'Previous week',
+    'Semaine suivante': 'Next week',
+    'Mois précédent': 'Previous month',
+    'Mois suivant': 'Next month',
+    'Année suivante': 'Next year',
+    'Lun': 'Mon', 'Mer': 'Wed', 'Jeu': 'Thu', 'Ven': 'Fri', 'Dim': 'Sun',
+    'Janv.': 'Jan', 'Févr.': 'Feb', 'Avr.': 'Apr', 'Juil.': 'Jul', 'Sept.': 'Sep', 'Oct.': 'Oct', 'Nov.': 'Nov', 'Déc.': 'Dec',
+    'Accident': 'Accident',
+    'Congé maternité': 'Maternity leave',
+    'Congé paternité': 'Paternity leave',
+    'Congé parental': 'Parental leave',
+    'Congé sans solde': 'Unpaid leave',
+    'Congé payé': 'Paid leave',
+    'Jour férié': 'Public holiday',
+    'Jours fériés': 'Public holidays',
+    'Jour de congé': 'Day off',
+    'Formation continue': 'Continuing education',
+    'Service militaire': 'Military service',
+    'Compensation': 'Compensation',
+    'Heures de compensation': 'Compensation hours',
+    'Télétravail': 'Remote work',
+    'Déplacement professionnel': 'Business trip',
+    'Heures négatives': 'Negative hours',
+    'Temps partiel': 'Part time',
+    "Taux d'occupation": 'Employment rate',
+    'Exercice': 'Fiscal year',
+    'Exercice en cours': 'Current fiscal year',
+    'Fuseau horaire': 'Time zone',
+    'Langue': 'Language',
+    'Français': 'French',
+    'Allemand': 'German',
+    'Anglais': 'English',
+    'Italien': 'Italian',
     // common portal terms
     'Accueil': 'Home',
     'Vacances': 'Vacation',
@@ -146,6 +298,49 @@
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'NOSCRIPT', 'CODE', 'PRE']);
   const ATTRS = ['title', 'placeholder', 'alt', 'aria-label'];
 
+
+  // Fallback for longer texts: replaces unambiguous French words and phrases inside them.
+  const GLOSSARY = {
+    'heures supplémentaires': 'overtime', 'heures': 'hours', 'heure': 'hour',
+    'jours': 'days', 'jour': 'day', 'semaines': 'weeks', 'semaine': 'week', 'mois': 'month',
+    'années': 'years', 'année': 'year', 'congés': 'leave', 'congé': 'leave',
+    'absences': 'absences', 'absence': 'absence', 'vacances': 'vacation', 'maladie': 'sickness',
+    'solde': 'balance', 'droits': 'entitlements', 'droit': 'entitlement',
+    'restants': 'remaining', 'restant': 'remaining', 'restante': 'remaining',
+    'pris': 'taken', 'approuvés': 'approved', 'approuvées': 'approved', 'approuvé': 'approved', 'approuvée': 'approved',
+    'refusé': 'rejected', 'refusée': 'rejected', 'planifiés': 'planned', 'planifiées': 'planned', 'planifié': 'planned',
+    'prévu': 'planned', 'prévue': 'planned', 'réservé': 'booked', 'réservée': 'booked',
+    'réservations': 'bookings', 'réservation': 'booking', 'enregistrements': 'records',
+    'enregistrement': 'record', 'demandes': 'requests', 'demande': 'request',
+    'statut': 'status', 'motif': 'reason', 'remarque': 'note', 'commentaire': 'comment',
+    'date de début': 'start date', 'date de fin': 'end date', 'début': 'start',
+    'actuelle': 'current', 'actuel': 'current', 'précédente': 'previous', 'précédent': 'previous',
+    'suivante': 'next', 'suivant': 'next', 'total': 'total', 'tous les': 'all',
+    'types': 'types', 'type': 'type', 'collaborateurs': 'employees', 'collaborateur': 'employee',
+    'équipe': 'team', 'supérieur': 'supervisor', 'cible': 'target', 'horaire': 'schedule',
+    'travail': 'work', 'réelles': 'actual', 'réelle': 'actual', 'différence': 'difference',
+    "aujourd'hui": 'today', 'exercice en cours': 'current fiscal year', 'exercice': 'fiscal year',
+    'spéciaux': 'special', 'spécial': 'special', 'détaillée': 'detailed', 'synthèse': 'summary',
+    'veuillez': 'please', 'erreur': 'error', 'aucun': 'no', 'aucune': 'no',
+    'enregistrer': 'save', 'annuler': 'cancel', 'valider': 'confirm', 'supprimer': 'delete',
+    'modifier': 'edit', 'ajouter': 'add', 'fermer': 'close', 'envoyer': 'send',
+    'pour': 'for', 'des': 'of the', 'les': 'the', 'de ce type dans': 'of this type in',
+  };
+  const GLOSSARY_RE = new RegExp(
+    '(?<![\\p{L}\\p{N}])(' + Object.keys(GLOSSARY)
+      .sort((a, b) => b.length - a.length)
+      .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]"))
+      .join('|') + ')(?![\\p{L}\\p{N}])', 'giu');
+  const translateWords = (text) => text.replace(GLOSSARY_RE, (m) => {
+    const en = GLOSSARY[m.toLowerCase().replace(/’/g, "'")];
+    return en && m[0] !== m[0].toLowerCase() ? en[0].toUpperCase() + en.slice(1) : en;
+  });
+
+  // Anything that still looks French is collected; run rexxUntranslated() in the console.
+  const FRENCH_HINT = /[àâçéèêëîïôûùüÿœ]|\b(le|la|les|des|du|de|une?|et|pour|avec|sans|dans|sur|par|vos?|votre|mes?|mon|ma)\b/i;
+  const untranslated = new Set();
+  window.rexxUntranslated = () => Array.from(untranslated);
+
   function translateText(text) {
     const en = DICT.get(norm(text));
     if (en !== undefined) {
@@ -155,6 +350,12 @@
     }
     let out = text;
     PATTERNS.forEach(([re, rep]) => { out = out.replace(re, rep); });
+    if (out === text && text.length < 400) out = translateWords(text);
+    const t = text.trim();
+    if (t && FRENCH_HINT.test(out) && !untranslated.has(t)) {
+      untranslated.add(t);
+      console.debug(TAG, 'not fully translated:', t);
+    }
     return out !== text ? out : null;
   }
 
@@ -214,7 +415,7 @@
       attributes: true,
       attributeFilter: ATTRS,
     });
-    translateNode(document.body);
+    translateNode(document.documentElement);
   }
 
   startTranslation();
