@@ -34,6 +34,7 @@ namespace HackerLock
     {
         public string Name = "";
         public float HalfW = 4200f, HalfH = 2625f;     // metres either side of the middle
+        public float CarShare = 0.3f;                 // how many of the people are in cars (more out in the country)
         public readonly List<Poly> Buildings = new List<Poly>(), Roads = new List<Poly>(), Water = new List<Poly>(), Green = new List<Poly>();
         public readonly List<float[]> Crossings = new List<float[]>();
         static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
@@ -336,14 +337,18 @@ namespace HackerLock
         public string Pack = "";
         public volatile bool Failed;
 
-        public void BuildAsync(string pack)
+        public int Gen;                                  // for a field site: which place the slot had when this was made
+
+        public void BuildAsync(string pack) { BuildAsync(pack, null); }
+
+        public void BuildAsync(string pack, CityInfo site)
         {
             System.Threading.Thread th = new System.Threading.Thread(delegate ()
             {
                 try
                 {
                     Pack = pack;
-                    RealCity c = RealCity.Load(pack);
+                    RealCity c = site != null ? SiteGen.Make(site.Seed, site.Kind) : RealCity.Load(pack);
                     S = MW / (2f * c.HalfW);
                     City = c;
                     RoadNet net = new RoadNet(c);

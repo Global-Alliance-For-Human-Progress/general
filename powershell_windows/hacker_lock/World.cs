@@ -13,12 +13,24 @@ namespace HackerLock
     {
         public string Name, Pack, Code;
         public double Lat, Lon;
+        // a field site: a place anywhere on land, with a street map made up for it (see SiteGen.cs); the slot is used again for a new place when its incidents are over
+        public bool Site, Used;
+        public int Seed, Kind, Gen;
+        public double LastUsed;
+        public string Coord = "";
+        public string Full { get { return Site && Coord.Length > 0 ? Name + "  " + Coord : Name; } }
         public CityInfo(string name, string pack, string code, double lat, double lon) { Name = name; Pack = pack; Code = code; Lat = lat; Lon = lon; }
     }
 
     static class Cities
     {
         public static readonly List<CityInfo> All = new List<CityInfo>();
+        public static int RealCount;                  // the first this many are real cities, the rest are field site slots
+        public const int SiteSlots = 8;
+        public static bool UseSites { get { string e = Environment.GetEnvironmentVariable("HL_SITES"); return e != "0"; } }
+        public static bool OnlySites { get { return Environment.GetEnvironmentVariable("HL_SITES") == "only"; } }
+        // a city is shown (pins, lists) when it is real, or a site that has been given a place
+        public static bool Visible(int c) { return !All[c].Site || All[c].Used; }
 
         static Cities()
         {
@@ -32,6 +44,8 @@ namespace HackerLock
             string only = Environment.GetEnvironmentVariable("HL_ONLY");     // test only: a single city
             if (only != null) All.RemoveAll(delegate (CityInfo c) { return c.Pack != only; });
             if (All.Count == 0) All.Add(all[0]);
+            RealCount = All.Count;
+            for (int i = 0; i < SiteSlots; i++) { CityInfo c = new CityInfo("SITE", "", "S" + (i + 1), 0, 0); c.Site = true; All.Add(c); }
         }
     }
 
@@ -67,6 +81,80 @@ namespace HackerLock
                 }
                 break;
             }
+        }
+
+        // is this place on land (the coastlines are plain polygons)
+        public static bool IsLand(double lon, double lat)
+        {
+            if (!loaded) Load();
+            for (int i = 0; i < land.Count; i++)
+            {
+                RectangleF b = bounds[i];
+                if (lon < b.X || lon > b.Right || lat < b.Y || lat > b.Bottom) continue;
+                PointF[] r = land[i]; bool inside = false;
+                for (int a = 0, c = r.Length - 1; a < r.Length; c = a++)
+                    if ((r[a].Y > lat) != (r[c].Y > lat) && lon < (r[c].X - r[a].X) * (lat - r[a].Y) / (r[c].Y - r[a].Y) + r[a].X) inside = !inside;
+                if (inside) return true;
+            }
+            return false;
+        }
+
+        // some places to name a spot by (a name, latitude, longitude); only a label, the streets there are made up
+        static readonly object[][] Towns = {
+            new object[] { "LAGOS", 6.5, 3.4 }, new object[] { "CAIRO", 30.0, 31.2 }, new object[] { "NAIROBI", -1.3, 36.8 }, new object[] { "JOBURG", -26.2, 28.0 },
+            new object[] { "KINSHASA", -4.3, 15.3 }, new object[] { "DAKAR", 14.7, -17.5 }, new object[] { "ADDIS", 9.0, 38.7 }, new object[] { "ALGIERS", 36.8, 3.1 },
+            new object[] { "KHARTOUM", 15.6, 32.5 }, new object[] { "LUANDA", -8.8, 13.2 }, new object[] { "MAPUTO", -25.97, 32.6 }, new object[] { "RABAT", 34.0, -6.8 },
+            new object[] { "TUNIS", 36.8, 10.2 }, new object[] { "ACCRA", 5.6, -0.2 }, new object[] { "TRIPOLI", 32.9, 13.2 }, new object[] { "KANO", 12.0, 8.5 },
+            new object[] { "NIAMEY", 13.5, 2.1 }, new object[] { "BAMAKO", 12.6, -8.0 }, new object[] { "DODOMA", -6.2, 35.7 }, new object[] { "MOGADISH", 2.0, 45.3 },
+            new object[] { "LUSAKA", -15.4, 28.3 }, new object[] { "HARARE", -17.8, 31.0 }, new object[] { "WINDHOEK", -22.6, 17.1 }, new object[] { "ANTANANA", -18.9, 47.5 },
+            new object[] { "MOSCOW", 55.75, 37.6 }, new object[] { "ISTANBUL", 41.0, 29.0 }, new object[] { "KYIV", 50.45, 30.5 }, new object[] { "MADRID", 40.4, -3.7 },
+            new object[] { "ROME", 41.9, 12.5 }, new object[] { "WARSAW", 52.2, 21.0 }, new object[] { "STOCKHLM", 59.3, 18.1 }, new object[] { "ATHENS", 38.0, 23.7 },
+            new object[] { "LISBON", 38.7, -9.1 }, new object[] { "OSLO", 59.9, 10.75 }, new object[] { "HELSINKI", 60.2, 24.9 }, new object[] { "DUBLIN", 53.35, -6.3 },
+            new object[] { "VIENNA", 48.2, 16.4 }, new object[] { "BUCHARST", 44.4, 26.1 }, new object[] { "BELGRADE", 44.8, 20.5 }, new object[] { "REYKJAVK", 64.1, -21.9 },
+            new object[] { "TBILISI", 41.7, 44.8 }, new object[] { "BAKU", 40.4, 49.9 }, new object[] { "TEHRAN", 35.7, 51.4 }, new object[] { "BAGHDAD", 33.3, 44.4 },
+            new object[] { "RIYADH", 24.7, 46.7 }, new object[] { "AMMAN", 31.95, 35.9 }, new object[] { "MUSCAT", 23.6, 58.4 }, new object[] { "KARACHI", 24.9, 67.0 },
+            new object[] { "DELHI", 28.6, 77.2 }, new object[] { "MUMBAI", 19.1, 72.9 }, new object[] { "KOLKATA", 22.6, 88.4 }, new object[] { "DHAKA", 23.8, 90.4 },
+            new object[] { "KATHMAND", 27.7, 85.3 }, new object[] { "COLOMBO", 6.9, 79.9 }, new object[] { "KABUL", 34.5, 69.2 }, new object[] { "TASHKENT", 41.3, 69.3 },
+            new object[] { "ALMATY", 43.25, 76.9 }, new object[] { "ULAANBTR", 47.9, 106.9 }, new object[] { "NOVOSIB", 55.0, 82.9 }, new object[] { "YAKUTSK", 62.0, 129.7 },
+            new object[] { "VLADIVOS", 43.1, 131.9 }, new object[] { "BEIJING", 39.9, 116.4 }, new object[] { "SHANGHAI", 31.2, 121.5 }, new object[] { "CHENGDU", 30.6, 104.1 },
+            new object[] { "SEOUL", 37.6, 127.0 }, new object[] { "OSAKA", 34.7, 135.5 }, new object[] { "BANGKOK", 13.75, 100.5 }, new object[] { "HANOI", 21.0, 105.8 },
+            new object[] { "YANGON", 16.8, 96.2 }, new object[] { "PHNOMPEN", 11.55, 104.9 }, new object[] { "JAKARTA", -6.2, 106.8 }, new object[] { "MANILA", 14.6, 121.0 },
+            new object[] { "PORT MOR", -9.4, 147.2 }, new object[] { "PERTH", -31.95, 115.9 }, new object[] { "MELBOURN", -37.8, 145.0 }, new object[] { "BRISBANE", -27.5, 153.0 },
+            new object[] { "DARWIN", -12.5, 130.8 }, new object[] { "AUCKLAND", -36.85, 174.8 }, new object[] { "CHRISTCH", -43.5, 172.6 }, new object[] { "HONOLULU", 21.3, -157.9 },
+            new object[] { "MEXICO", 19.4, -99.1 }, new object[] { "LOS ANGL", 34.05, -118.2 }, new object[] { "CHICAGO", 41.9, -87.6 }, new object[] { "MIAMI", 25.8, -80.2 },
+            new object[] { "TORONTO", 43.7, -79.4 }, new object[] { "VANCOUVR", 49.3, -123.1 }, new object[] { "ANCHORGE", 61.2, -149.9 }, new object[] { "DENVER", 39.7, -105.0 },
+            new object[] { "HOUSTON", 29.8, -95.4 }, new object[] { "SEATTLE", 47.6, -122.3 }, new object[] { "HAVANA", 23.1, -82.4 }, new object[] { "BOGOTA", 4.7, -74.1 },
+            new object[] { "LIMA", -12.0, -77.0 }, new object[] { "SANTIAGO", -33.4, -70.6 }, new object[] { "BUENOS A", -34.6, -58.4 }, new object[] { "MANAUS", -3.1, -60.0 },
+            new object[] { "RECIFE", -8.05, -34.9 }, new object[] { "QUITO", -0.2, -78.5 }, new object[] { "LA PAZ", -16.5, -68.1 } };
+
+        // a spot anywhere on land: half of them out in the country around one of the towns, half anywhere at all
+        public static void RandomPlace(Random rnd, out double lon, out double lat, out string name)
+        {
+            lon = 0; lat = 0;
+            for (int t = 0; t < 60; t++)
+            {
+                if (rnd.NextDouble() < 0.5)
+                {
+                    object[] tw = Towns[rnd.Next(Towns.Length)];
+                    lat = (double)tw[1] + (rnd.NextDouble() * 2.0 - 1.0) * 5.0;
+                    lon = (double)tw[2] + (rnd.NextDouble() * 2.0 - 1.0) * 6.0;
+                }
+                else
+                {
+                    lon = rnd.NextDouble() * 360.0 - 180.0;
+                    lat = Math.Asin(rnd.NextDouble() * 2.0 - 1.0) * 180.0 / Math.PI;
+                }
+                if (lat < -56.0 || lat > 72.0 || lon < -179.0 || lon > 179.0) continue;
+                if (IsLand(lon, lat)) break;
+                if (t == 59) { lon = 8.5; lat = 12.0; }
+            }
+            double bd = double.MaxValue; string bn = "";
+            foreach (object[] tw in Towns)
+            {
+                double dy = ((double)tw[1] - lat) * 111.0, dx = ((double)tw[2] - lon) * 111.0 * Math.Cos(lat * Math.PI / 180.0), d = Math.Sqrt(dx * dx + dy * dy);
+                if (d < bd) { bd = d; bn = (string)tw[0]; }
+            }
+            name = bd < 500.0 ? "NR " + bn : "REMOTE";
         }
 
         // the camera over the world: the longitude and latitude in the middle and how many pixels a degree is

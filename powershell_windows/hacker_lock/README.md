@@ -10,7 +10,14 @@ A Person of Interest style screensaver, built up one step at a time.
   contributors, ODbL, made by `..\charge_lock\make-city.ps1`), each with its real streets, buildings, parks, rivers, bridges,
   zebra crossings and traffic lights. Thousands of people and cars move along the real streets (cars stop at red lights and
   queue, people wait at the kerb), every one boxed and numbered by the Machine. Only the city on the screen is simulated.
-- **Several threats at the same time, anywhere.** Incidents turn up at random times in random cities (two to six open at once;
+- **Any spot in the world.** About two in three incidents are not in one of the ten cities but at a random spot on land anywhere
+  (a town in the Sahara, a village in Siberia, a crossroads in the Outback). There is no map of those, so the streets are made up
+  for the place (`SiteGen.cs`, always the same for the same place): a town with a grid of streets and houses, a village along a
+  main street off a highway, or a crossroads in open country with a farm and a petrol station. They work exactly like the real
+  cities: people, cars, traffic lights, routes. Eight such places are kept (a slot is given a new place when its incidents are
+  over and the camera is not there), each with its own six local assets. The place is named by coordinates and the nearest
+  town when one is within 500 km ("NR KANO  12.0N 8.5E"), else "REMOTE".
+- **Several threats at the same time, anywhere.** Incidents turn up at random times (two to six open at once;
   now and then several in one city together, or an accomplice found while somebody is followed). Each runs through its own
   stages: DETECTED (an unidentified signal), IDENTIFYING (placed by three cell towers, compared with the target: about one in
   five turns out not to be a threat and is dismissed), TRACKING (the number, the name, a break into their phone),
@@ -18,8 +25,9 @@ A Person of Interest style screensaver, built up one step at a time.
   more urgent, the more likely) and stays on it until it is closed, never leaving for something more urgent; others go on in the
   background and are listed on the left.
 - **Assets, not agencies.** Every city has six field assets (blue diamonds with names like `NYC-03`) on foot and in cars.
-  The nearest free one is sent, over the real streets, with its route, a flashing light and an ETA. It drives like everybody else: at most about 50 to 60 km/h in the city, stopping at red lights and queueing behind the car in front. A serious incident needs
-  two or three; when none is free it waits, and a more serious incident takes an asset from a less serious one. Nothing
+  The nearest free one is sent, over the real streets, with its route, a flashing light and an ETA. It drives like everybody else: at most about 50 to 60 km/h in the city, stopping at red lights and queueing behind the car in front. One asset is usually enough
+  to solve it alone; now and then (more often the more serious) two or three are sent, or the asset on site asks for backup when
+  the subject is not alone. When none is free it waits, and a more serious incident takes an asset from a less serious one. Nothing
   is handed to anybody else.
 - **It does not always go the same way.** An armed subject can put an asset down (it is out of action for a minute) and the
   Machine asks for backup; a subject can get into a car and the assets chase them over the streets; they can get away
@@ -37,7 +45,8 @@ Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver
 | --- | --- |
 | `Program.cs` | Command line modes, the lock on wake, error handling |
 | `RealCity.cs` | The real city: the map data, the network of real streets with its traffic lights, and the big picture painted from them |
-| `World.cs` | The cities and the coastlines of the world |
+| `World.cs` | The cities, the field sites (places anywhere on land) and the coastlines of the world |
+| `SiteGen.cs` | The made-up streets, houses, fields and water of a field site |
 | `Ops.cs` | The story: the incidents, their stages, the assets in every city and how things end |
 | `City.cs` | The camera over the world and the cities, the people and cars on the streets, and the picture of the incidents and assets |
 | `Intel.cs` | What the Machine knows (counters, numbers) and display 2 |

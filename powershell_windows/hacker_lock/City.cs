@@ -40,7 +40,8 @@ namespace HackerLock
         readonly Dictionary<long, List<Walker>> lanes = new Dictionary<long, List<Walker>>();
         readonly Dictionary<int, List<Walker>> junctions = new Dictionary<int, List<Walker>>();
         readonly List<PointF> trail = new List<PointF>();
-        const int Count = 2600;
+        const int MaxCount = 2600;
+        int Count = MaxCount;              // how many people and cars: fewer where there are few streets
         float cx = CityMap.MW / 2f, cy = CityMap.MH / 2f, zoom = 0.5f;
         DateTime last = DateTime.UtcNow, nextTrail = DateTime.UtcNow;
         double age;
@@ -111,11 +112,12 @@ namespace HackerLock
                 float px = nearX + ((float)rnd.NextDouble() * 2f - 1f) * spread, py = nearY + ((float)rnd.NextDouble() * 2f - 1f) * spread * 0.7f;
                 if (px < 0 || py < 0 || px >= CityMap.MW || py >= CityMap.MH) continue;
                 float x = px / map.S - map.City.HalfW, y = map.City.HalfH - py / map.S;
-                bool car = mode < 0 ? rnd.NextDouble() < 0.3 : mode == 1;
+                bool car = mode < 0 ? rnd.NextDouble() < map.City.CarShare : mode == 1;
                 float along, dist;
                 int ei = net.Nearest(x, y, car, out along, out dist);
                 if (ei < 0 || dist > 60f) continue;
                 NetEdge e = net.E[ei];
+                if (!car && e.Cls <= 1) continue;                      // nobody walks along a motorway
                 w.E = ei; w.Car = car; w.Fwd = rnd.Next(2) == 0;
                 w.T = w.Fwd ? along : e.Len - along;
                 float baseV = car ? (e.Cls <= 1 ? 11f : e.Cls == 2 ? 10f : e.Cls == 3 ? 9f : 8f) : 1.15f;
@@ -150,7 +152,7 @@ namespace HackerLock
             for (int i = 0; i < at.Length; i++)
             {
                 NetEdge e = net.E[at[i]];
-                if (at[i] == from || (car && !e.CarOk)) continue;
+                if (at[i] == from || (car && !e.CarOk) || (!car && e.Cls <= 1)) continue;
                 float ox = e.A == node ? e.Dx : -e.Dx, oy = e.A == node ? e.Dy : -e.Dy, dot = ox * hx + oy * hy;
                 wgt[i] = dot > 0.8f ? 4f : dot > -0.3f ? 1.2f : 0.3f;
                 total += wgt[i];
@@ -254,8 +256,13 @@ namespace HackerLock
         CityMap MapOf(int city)
         {
             CityMap m;
-            if (maps.TryGetValue(city, out m)) { mapOrder.Remove(city); mapOrder.Add(city); return m; }
-            m = new CityMap(); m.BuildAsync(Cities.All[city].Pack);
+            if (maps.TryGetValue(city, out m))
+            {
+                // a field site slot that has been given a new place needs a new map
+                if (m.Gen == Cities.All[city].Gen) { mapOrder.Remove(city); mapOrder.Add(city); return m; }
+                maps.Remove(city); mapOrder.Remove(city); m.Dispose();
+            }
+            m = new CityMap(); m.Gen = Cities.All[city].Gen; m.BuildAsync(Cities.All[city].Pack, Cities.All[city].Site ? Cities.All[city] : null);
             maps[city] = m; mapOrder.Add(city);
             // only the city on the screen and the one it is going to are kept
             while (mapOrder.Count > 2)
@@ -272,6 +279,8 @@ namespace HackerLock
         void EnterCity(int city)
         {
             curCity = city; map = MapOf(city);
+            float total = 0f; foreach (NetEdge ne in map.Net.E) total += ne.Len;
+            Count = Math.Max(50, Math.Min(MaxCount, (int)(total / (map.City.CarShare > 0.5f ? 160f : 70f))));
             walkers.Clear(); lanes.Clear(); junctions.Clear(); trail.Clear();
             cx = CityMap.MW / 2f; cy = CityMap.MH / 2f; logz = (float)Math.Log(ZoomLo); zoom = ZoomLo; tz = 0.5f; tx = cx; ty = cy;
             foreach (FieldAsset a in Ops.Pool[city])
@@ -358,8 +367,21 @@ namespace HackerLock
         {
             Walker w = new Walker();
             bool ok = false;
+            int mode0 = inc.Fleeing ? 1 : 0;
             for (int t = 0; t < 12 && !ok; t++)
-                ok = Spawn(w, t == 0 ? inc.X : 500f + (float)rnd.NextDouble() * (CityMap.MW - 1000f), t == 0 ? inc.Y : 400f + (float)rnd.NextDouble() * (CityMap.MH - 800f), t == 0 ? 25f : 10f, false, inc.Fleeing ? 1 : 0);
+            {
+                if (t == 0) ok = Spawn(w, inc.X, inc.Y, 25f, false, mode0);
+                else if (t < 4) ok = Spawn(w, inc.X, inc.Y, 40f * t * t, false, mode0);
+                else
+                {
+                    // out in the country there may be no street anywhere near: it is put on one, at random
+                    RoadNet net = map.Net;
+                    NetEdge e = net.E[rnd.Next(net.E.Length)];
+                    if (e.Cls > 5 || (mode0 == 1 && !e.CarOk)) continue;
+                    float mx = (net.NX[e.A] + net.NX[e.B]) / 2f, my = (net.NY[e.A] + net.NY[e.B]) / 2f;
+                    ok = Spawn(w, map.Px(mx), map.Py(my), 4f, false, mode0);
+                }
+            }
             if (!ok) return;
             w.Keep = true; w.Num = inc.Num; w.Name = inc.Name; w.Cls = inc.Cls; w.Seen = true;
             inc.Subj = w; inc.X = w.CX; inc.Y = w.CY; inc.Live = true; inc.TeamArrived = false;
@@ -623,6 +645,7 @@ namespace HackerLock
                 Push(chMatch, cmp + (float)rnd.NextDouble() * 3f);
                 Push(chNet, 30f + 25f * (float)Math.Sin(age * 0.7) + (float)rnd.NextDouble() * 20f + Ops.OpenCount * 8f);
             }
+            Ops.WatchA = curCity; Ops.WatchB = dstCity;
             Intel.Phase = focus == null ? "SURVEYING THE WORLD" : focus.Tag + "  " + Ops.StateName[focus.State];
         }
 
@@ -857,7 +880,7 @@ namespace HackerLock
             Intel.DotN = dn; Intel.CamX = vx0; Intel.CamY = vy0; Intel.CamW = vw; Intel.CamH = vh;
             Intel.SubX = focus != null && focus.Subj != null && focus.State >= 2 ? focus.Subj.X : -1f; Intel.SubY = focus != null && focus.Subj != null ? focus.Subj.Y : -1f;
 
-            if (phase == 1 || phase == 3) DrawBanner(g, look, "TRANSIT  //  " + (dstCity >= 0 ? Cities.All[dstCity].Name : "THE WORLD"), focus != null ? focus.Tag + "  //  " + focus.Kind + "  //  PRIORITY " + focus.Sev : "", Pal.Yellow);
+            if (phase == 1 || phase == 3) DrawBanner(g, look, "TRANSIT  //  " + (dstCity >= 0 ? Cities.All[dstCity].Full : "THE WORLD"), focus != null ? focus.Tag + "  //  " + focus.Kind + "  //  PRIORITY " + focus.Sev : "", Pal.Yellow);
             else DrawFocusBanner(g, look);
             DrawIncidentList(g, look);
             if (phase == 0 && focus != null && focus.Subj != null)
@@ -983,8 +1006,8 @@ namespace HackerLock
         // the banner at the top: what the Machine is looking at now
         void DrawFocusBanner(Graphics g, Look look)
         {
-            if (focus == null) { DrawBanner(g, look, "WATCHING " + Cities.All[curCity].Name, Ops.OpenCount + " INCIDENTS OPEN IN THE WORLD", Pal.Green); return; }
-            string city = Cities.All[curCity].Name;
+            if (focus == null) { DrawBanner(g, look, "WATCHING " + Cities.All[curCity].Full, Ops.OpenCount + " INCIDENTS OPEN IN THE WORLD", Pal.Green); return; }
+            string city = Cities.All[curCity].Full;
             Color c = focus.State == 5 ? Pal.Green : SevColor(focus.Sev);
             string l1, l2;
             switch (focus.State)
@@ -1046,6 +1069,7 @@ namespace HackerLock
             float W = f.W, H = f.H;
             for (int c = 0; c < Cities.All.Count; c++)
             {
+                if (!Cities.Visible(c)) continue;
                 CityInfo ci = Cities.All[c];
                 PointF p = WorldMap.ToScreen(ci.Lon, ci.Lat, wlon, wlat, wppd, W, H);
                 if (p.X < -60f || p.Y < -60f || p.X > W + 60f || p.Y > H + 60f) continue;
@@ -1069,10 +1093,10 @@ namespace HackerLock
         void DrawWorldBanner(Graphics g, Look look)
         {
             string l1, l2;
-            if (flying && dstCity >= 0 && focus != null) { l1 = "TRANSIT  //  " + Cities.All[dstCity].Name; l2 = focus.Tag + "  //  " + focus.Kind + "  //  PRIORITY " + focus.Sev; }
+            if (flying && dstCity >= 0 && focus != null) { l1 = "TRANSIT  //  " + Cities.All[dstCity].Full; l2 = focus.Tag + "  //  " + focus.Kind + "  //  PRIORITY " + focus.Sev; }
             else if (flying) { l1 = "SURVEYING THE WORLD"; l2 = Ops.OpenCount + " INCIDENTS OPEN"; }
             else { l1 = "SURVEYING THE WORLD"; l2 = "LISTENING  //  " + Cities.All.Count + " CITIES  //  " + Ops.OpenCount + " INCIDENTS OPEN"; }
-            if (flying && dstCity >= 0 && maps.ContainsKey(dstCity) && maps[dstCity].Img == null && age - flightT0 >= flightDur) l2 = "ACQUIRING IMAGERY OF " + Cities.All[dstCity].Name + new string('.', (int)(age * 3) % 4);
+            if (flying && dstCity >= 0 && maps.ContainsKey(dstCity) && maps[dstCity].Img == null && age - flightT0 >= flightDur) l2 = "ACQUIRING IMAGERY OF " + Cities.All[dstCity].Full + new string('.', (int)(age * 3) % 4);
             DrawBanner(g, look, l1, l2, flying ? Pal.Yellow : Pal.Green);
             DrawIncidentList(g, look);
         }
@@ -1089,7 +1113,7 @@ namespace HackerLock
             double since = Math.Max(0.0, Ops.Now - inc.Born);
             CultureInfo ci = CultureInfo.InvariantCulture;
             string[] lines = {
-                "NAME      " + inc.Name, "WANTED    " + inc.Kind, "WHERE     " + Cities.All[inc.City].Name + "  " + Intel.SubWhere.Replace(Ops.CityOf(inc) + " ", ""),
+                "NAME      " + inc.Name, "WANTED    " + inc.Kind, "WHERE     " + Cities.All[inc.City].Full + "  " + Intel.SubWhere.Replace(Ops.CityOf(inc) + " ", ""),
                 "SPEED     " + (inc.Subj != null ? inc.Subj.V * inc.Subj.Slow : 0f).ToString("0.0", ci) + " M/S" + (inc.Fleeing ? "  IN A VEHICLE" : ""), "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Green))) g.DrawString("SUBJECT  //  " + inc.Tag + "  //  PRIORITY " + inc.Sev, look.Tiny, b, x + 14f, y + 10f);
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), c))) g.DrawString(inc.Num, look.Big, b, x + 12f, y + 28f);

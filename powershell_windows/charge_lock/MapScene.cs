@@ -746,19 +746,36 @@ namespace ChargeLock
         static string N0(double v) { return Math.Round(v).ToString("N0", CultureInfo.InvariantCulture); }
 
         // a soft glow under every station that is delivering, bigger and hotter for more power
+        readonly List<Site> glowList = new List<Site>();
+        readonly Dictionary<long, int> glowCells = new Dictionary<long, int>();
+        readonly Dictionary<long, int> ringCells = new Dictionary<long, int>();
+
         void DrawGlow(Graphics g)
         {
             if (zn > 6f) return;
-            // with thousands of stations only the ones that deliver a lot glow, unless the camera is close
-            double thr = zn < 1.3f ? 90.0 : zn < 2.5f ? 40.0 : 8.0;
-            int glows = 0;
+            // with thousands of stations only the busiest in each part of the country glow (a few per cell of the map), so that the
+            // middle and the south light up as much as the cities do, unless the camera is close
+            double thr = zn < 1.3f ? 11.0 : zn < 2.5f ? 8.0 : 5.0;
+            float cell = zn < 1.3f ? 22000f : zn < 2.5f ? 9000f : 3500f;
+            int cap = zn < 1.3f ? 2 : zn < 2.5f ? 3 : 6;
+            glowList.Clear();
             foreach (Site st in s.Sites)
             {
                 if (st.X < vx0 || st.X > vx1 || st.Y < vy0 || st.Y > vy1) continue;
+                if (st.LoadKw + st.QN * 15.0 >= thr) glowList.Add(st);
+            }
+            glowList.Sort(delegate (Site a, Site b) { return (b.LoadKw + b.QN * 15.0).CompareTo(a.LoadKw + a.QN * 15.0); });
+            glowCells.Clear();
+            int glows = 0;
+            foreach (Site st in glowList)
+            {
+                long ck = ((long)(int)Math.Floor(st.X / cell) << 32) ^ (uint)(int)Math.Floor(st.Y / cell);
+                int have; glowCells.TryGetValue(ck, out have);
+                if (have >= cap) continue;
+                glowCells[ck] = have + 1;
+                if (++glows > 90) break;
                 double kw = st.LoadKw + st.QN * 15.0;
-                if (kw < thr) continue;
-                if (++glows > 60) break;
-                double inten = Math.Min(1.0, kw / Math.Max(60.0, st.LimitKw * 0.8));
+                double inten = Math.Max(0.4, Math.Min(1.0, Math.Sqrt(kw / Math.Max(60.0, st.LimitKw * 0.8))));
                 PointF p = S(st.X, st.Y);
                 float rM = 110f + 28f * (float)Math.Sqrt(st.Cn.Length);
                 float r = Math.Min(150f * Math.Max(1f, zn * 0.8f), rM * camZ * k0 * (0.55f + 0.45f * (float)inten));
@@ -814,16 +831,26 @@ namespace ChargeLock
             }
             else vis = visOrder.FindAll(delegate (int i) { Site q = s.Sites[i]; return q.X >= vx0 && q.X <= vx1 && q.Y >= vy0 && q.Y <= vy1 && HubDetailAmount(q, kk) <= 0.5f; });
             // a few thousand stations cannot all be drawn as rings: the busiest are, the rest are a dot coloured by how busy they are
-            int ringBudget = zn >= 5f ? 160 : zn >= 2.5f ? 110 : zn >= 1.4f ? 60 : 18;
+            int ringBudget = zn >= 5f ? 160 : zn >= 2.5f ? 110 : zn >= 1.4f ? 60 : 26;
             List<RectangleF>[] dots = new List<RectangleF>[6];
             for (int k = 0; k < dots.Length; k++) dots[k] = new List<RectangleF>();
             int rank = 0;
+            // the rings too are shared out over the country: a few to a cell of the map, the busiest first
+            float rcell = zn >= 5f ? 4000f : zn >= 2.5f ? 9000f : zn >= 1.4f ? 14000f : 24000f;
+            int rcap = zn >= 5f ? 6 : zn >= 2.5f ? 3 : zn >= 1.4f ? 2 : 1;
+            ringCells.Clear();
             for (int ti = 0; ti < vis.Count; ti++)
             {
                 int i = vis[ti];
                 Site st = s.Sites[i];
                 bool followed = cur != null && cur.Site == i && cur.Kind != VAll;
-                bool ring = followed || (rank < ringBudget && (st.Cn.Length >= 3 || zn >= 2.5f));
+                bool ring = followed;
+                if (!ring && rank < ringBudget && (st.Cn.Length >= 3 || zn >= 2.5f))
+                {
+                    long ck = ((long)(int)Math.Floor(st.X / rcell) << 32) ^ (uint)(int)Math.Floor(st.Y / rcell);
+                    int have; ringCells.TryGetValue(ck, out have);
+                    if (have < rcap) { ringCells[ck] = have + 1; ring = true; }
+                }
                 PointF p = S(st.X, st.Y);
                 if (!ring)
                 {

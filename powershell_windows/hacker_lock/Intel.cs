@@ -129,6 +129,7 @@ namespace HackerLock
             Incident focus = Ops.Focus;
             for (int c = 0; c < Cities.All.Count; c++)
             {
+                if (!Cities.Visible(c)) continue;
                 CityInfo ci = Cities.All[c];
                 PointF p = WorldMap.ToScreen(ci.Lon, ci.Lat, clon, clat, ppd, m.Width, m.Height);
                 int open = 0, top = 0;
@@ -209,7 +210,7 @@ namespace HackerLock
             float cx = 36f, cy = 240f;
             int fin = Ops.Neutralised + Ops.Detained;
             string[] names = { "NUMBERS CLASSIFIED", "INCIDENTS OPEN", "ASSETS DEPLOYED", "STOPPED  /  DISMISSED  /  LOST" };
-            string[] vals = { Intel.Classified.ToString("N0", ci), Ops.OpenCount.ToString(ci), Ops.Deployed + " OF " + (Ops.Pool == null ? 0 : Ops.Pool.Length * Ops.AssetsPerCity), fin + " / " + Ops.Dismissed + " / " + Ops.Lost };
+            string[] vals = { Intel.Classified.ToString("N0", ci), Ops.OpenCount.ToString(ci), Ops.Deployed + " OF " + (Ops.Pool == null ? 0 : Ops.AssetTotal), fin + " / " + Ops.Dismissed + " / " + Ops.Lost };
             Color[] cols = { Pal.Pale, Pal.Red, Pal.Blue, Pal.Green };
             for (int i = 0; i < names.Length; i++)
             {
@@ -288,7 +289,7 @@ namespace HackerLock
                 using (SolidBrush b = new SolidBrush(fc)) g.DrawString(fo.Tag, look.Big, b, sx + 12f, sy + 30f);
                 double since = Math.Max(0.0, Ops.Now - fo.Born);
                 string[] lines = {
-                    "WHAT      " + fo.Kind, "WHERE     " + Cities.All[fo.City].Name, "SUBJECT   " + fo.Name, "NUMBER    " + fo.Num,
+                    "WHAT      " + fo.Kind, "WHERE     " + Cities.All[fo.City].Full, "SUBJECT   " + fo.Name, "NUMBER    " + fo.Num,
                     "PRIORITY  " + fo.Sev + "   STATE  " + Ops.StateName[fo.State], "OPEN FOR  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
                 for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(lines[i], look.Term, b, sx + 14f, sy + 100f + i * 22f);
                 using (SolidBrush b = new SolidBrush(Pal.Yellow)) g.DrawString(fo.State == 5 ? fo.Result : fo.Line, look.Small, b, sx + 14f, sy + 236f);
@@ -296,11 +297,13 @@ namespace HackerLock
             // the assets in every city
             float ay = sy + 270f;
             using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ASSETS BY CITY  //  BUSY OF " + Ops.AssetsPerCity, look.Tiny, b, sx + 14f, ay);
+            int row = 0;
             for (int c = 0; c < Cities.All.Count && Ops.Pool != null; c++)
             {
+                if (!Cities.Visible(c)) continue;
                 int busy = 0, down = 0;
                 foreach (FieldAsset a in Ops.Pool[c]) { if (a.Inc != null) busy++; else if (Ops.Now < a.DownUntil) down++; }
-                float y = ay + 20f + c * 20f;
+                float y = ay + 20f + row++ * 20f;
                 using (SolidBrush b = new SolidBrush(busy > 0 ? Pal.Pale : Pal.Muted)) g.DrawString(Cities.All[c].Code + "  " + Cities.All[c].Name.PadRight(11), look.Small, b, sx + 14f, y);
                 for (int k = 0; k < Ops.AssetsPerCity; k++)
                 {
@@ -310,7 +313,7 @@ namespace HackerLock
                 if (down > 0) using (SolidBrush b = new SolidBrush(Pal.Red)) g.DrawString(down + " DOWN", look.Tiny, b, sx + 330f, y + 1f);
             }
             // the team of the one on display 1
-            float ty2 = ay + 20f + Cities.All.Count * 20f + 14f;
+            float ty2 = ay + 20f + row * 20f + 14f;
             if (fo != null && ty2 < H - 120f)
             {
                 using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ITS ASSETS", look.Tiny, b, sx + 14f, ty2);
