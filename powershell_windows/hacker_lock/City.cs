@@ -24,6 +24,7 @@ namespace HackerLock
         readonly byte[,] owner = new byte[GW, GH];
         readonly bool[,] water = new bool[GW, GH];
         readonly bool[,] avenue = new bool[GW, GH];
+        readonly Dictionary<long, float[]> ranges = new Dictionary<long, float[]>();   // where each street of each district starts and stops, along itself
 
         // colours of the picture
         static readonly Color Land = Color.FromArgb(16, 19, 25);
@@ -76,6 +77,26 @@ namespace HackerLock
             th.IsBackground = true;
             th.Priority = ThreadPriority.BelowNormal;
             th.Start();
+        }
+
+        static long LineKey(int d, int dir, int k) { return ((long)d << 40) | ((long)dir << 36) | (uint)(k + 100000); }
+
+        // ------------------------------------------------------------------ what walkers and cars need to know
+
+        public int Districts { get { return nd; } }
+        public float Sx(int d) { return sx[d]; }
+        public float Sy(int d) { return sy[d]; }
+        public float Block(int d) { return bs[d]; }
+        public void Axes(int d, out float e1x, out float e1y) { e1x = (float)Math.Cos(ang[d]); e1y = (float)Math.Sin(ang[d]); }
+        public int DistrictAt(float x, float y) { return Owner(x, y); }
+        // a place where a street of this district really is (not in another district's land, not in the water)
+        public bool OnStreet(int d, float x, float y) { return Owner(x, y) == d && !Water(x, y); }
+        // how far along a street (of district d, direction dir, number k) it runs
+        public bool LineRange(int d, int dir, int k, out float t0, out float t1)
+        {
+            float[] r;
+            if (ranges.TryGetValue(LineKey(d, dir, k), out r)) { t0 = r[0]; t1 = r[1]; return true; }
+            t0 = t1 = 0f; return false;
         }
 
         // ------------------------------------------------------------------ the layout
@@ -234,6 +255,7 @@ namespace HackerLock
                         // some streets stop part of the way, so there are T junctions and dead ends
                         float t0 = -diag, t1 = diag;
                         if (rnd.NextDouble() < 0.16) { if (rnd.Next(2) == 0) t0 = (float)(rnd.NextDouble() - 0.5) * 1400f; else t1 = (float)(rnd.NextDouble() - 0.5) * 1400f; }
+                        ranges[LineKey(d, dir, k)] = new float[] { t0, t1 };
                         List<PointF> run = new List<PointF>();
                         for (float t = t0; t <= t1; t += step)
                         {
@@ -342,15 +364,28 @@ namespace HackerLock
         }
     }
 
-    // the camera drifting over the city, slowly
+    // someone on foot or in a car, moving along the streets of the city
+    class Walker
+    {
+        public int D, Dir, K;          // the district, which way the street runs, which street
+        public float T, V;             // how far along it, and how fast (a minus is the other way)
+        public bool Car;
+        public float X, Y, Hx = 1f, Hy;
+    }
+
+    // the camera drifting over the city, slowly, and the people and cars moving on its streets
     class CityScene : Scene
     {
         readonly SaverForm f;
         readonly CityMap map;
         readonly DateTime start = DateTime.UtcNow;
+        readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
+        readonly List<Walker> walkers = new List<Walker>();
+        const int Count = 2600;
         float cx = CityMap.MW / 2f, cy = CityMap.MH / 2f, zoom = 1.2f;
         DateTime last = DateTime.UtcNow;
         double age;
+        float vx0, vy0, vw, vh;        // the part of the map on the screen
 
         static CityMap shared;
         static readonly object gate = new object();
@@ -365,16 +400,102 @@ namespace HackerLock
             }
         }
 
+        // where a walker is, from the street it is on
+        void Place(Walker w)
+        {
+            float e1x, e1y; map.Axes(w.D, out e1x, out e1y);
+            float e2x = -e1y, e2y = e1x, b = map.Block(w.D);
+            float ux = w.Dir == 0 ? e1x : e2x, uy = w.Dir == 0 ? e1y : e2y, vx = w.Dir == 0 ? e2x : e1x, vy = w.Dir == 0 ? e2y : e1y;
+            w.X = map.Sx(w.D) + vx * w.K * b + ux * w.T; w.Y = map.Sy(w.D) + vy * w.K * b + uy * w.T;
+            float s = w.V >= 0f ? 1f : -1f;
+            w.Hx = ux * s; w.Hy = uy * s;
+        }
+
+        // a new walker on a street near the camera
+        bool Spawn(Walker w, float nearX, float nearY, float spread)
+        {
+            for (int tries = 0; tries < 12; tries++)
+            {
+                float px = nearX + ((float)rnd.NextDouble() * 2f - 1f) * spread, py = nearY + ((float)rnd.NextDouble() * 2f - 1f) * spread * 0.7f;
+                if (px < 0 || py < 0 || px >= CityMap.MW || py >= CityMap.MH) continue;
+                int d = map.DistrictAt(px, py);
+                if (d < 0) continue;
+                float e1x, e1y; map.Axes(d, out e1x, out e1y);
+                float e2x = -e1y, e2y = e1x, b = map.Block(d), dx = px - map.Sx(d), dy = py - map.Sy(d);
+                int dir = rnd.Next(2);
+                float along = dir == 0 ? dx * e1x + dy * e1y : dx * e2x + dy * e2y, across = dir == 0 ? dx * e2x + dy * e2y : dx * e1x + dy * e1y;
+                int k = (int)Math.Round(across / b);
+                float t0, t1;
+                if (!map.LineRange(d, dir, k, out t0, out t1) || along < t0 || along > t1) continue;
+                w.D = d; w.Dir = dir; w.K = k; w.T = along;
+                w.Car = rnd.NextDouble() < 0.28;
+                float speed = w.Car ? 26f + (float)rnd.NextDouble() * 22f : 5f + (float)rnd.NextDouble() * 5f;
+                w.V = rnd.Next(2) == 0 ? speed : -speed;
+                Place(w);
+                if (!map.OnStreet(d, w.X, w.Y)) continue;
+                return true;
+            }
+            return false;
+        }
+
+        void Move(Walker w, float dt)
+        {
+            float b = map.Block(w.D), oldT = w.T;
+            w.T += w.V * dt;
+            // at a crossing, some turn into the other street
+            float lo = Math.Min(oldT, w.T), hi = Math.Max(oldT, w.T);
+            int m = (int)Math.Floor(hi / b);
+            if (m * b > lo && m * b <= hi && rnd.NextDouble() < 0.4)
+            {
+                int oldDir = w.Dir, oldK = w.K; float oldV = w.V, newT = w.T;
+                int nd = 1 - w.Dir, nk = m;
+                float nt = w.K * b, t0, t1;
+                if (map.LineRange(w.D, nd, nk, out t0, out t1) && nt >= t0 && nt <= t1)
+                {
+                    float speed = Math.Abs(w.V);
+                    w.Dir = nd; w.K = nk; w.T = nt; w.V = rnd.Next(2) == 0 ? speed : -speed;
+                    Place(w);
+                    if (map.OnStreet(w.D, w.X, w.Y)) return;
+                    w.Dir = oldDir; w.K = oldK; w.V = oldV; w.T = newT;
+                }
+            }
+            float r0, r1;
+            Place(w);
+            if (!map.LineRange(w.D, w.Dir, w.K, out r0, out r1) || w.T < r0 || w.T > r1 || !map.OnStreet(w.D, w.X, w.Y))
+            {
+                // the street ends (or the river is there): turn round
+                w.T = oldT; w.V = -w.V;
+                Place(w);
+            }
+        }
+
         public override void Step()
         {
             DateTime now = DateTime.UtcNow;
-            age = (now - start).TotalSeconds;
+            float dt = (float)Math.Min(0.1, (now - last).TotalSeconds);
             last = now;
+            age = (now - start).TotalSeconds;
             // a slow wandering path
             double t = age;
             cx = CityMap.MW / 2f + 1500f * (float)Math.Sin(t * 0.021) + 500f * (float)Math.Sin(t * 0.047 + 1.0);
             cy = CityMap.MH / 2f + 800f * (float)Math.Sin(t * 0.015 + 0.8) + 300f * (float)Math.Sin(t * 0.039);
             zoom = 1.25f + 0.22f * (float)Math.Sin(t * 0.011 + 2.0);
+            if (map.Img == null) return;
+            float spread = Math.Max(f.W, f.H) / zoom * 0.95f;
+            // the walkers: people and cars come up near the camera, and the ones that have fallen far behind are given a new place
+            int budget = 60;
+            while (walkers.Count < Count && budget-- > 0)
+            {
+                Walker w = new Walker();
+                if (Spawn(w, cx, cy, spread)) walkers.Add(w);
+            }
+            for (int i = 0; i < walkers.Count; i++)
+            {
+                Walker w = walkers[i];
+                Move(w, dt);
+                float dx = w.X - cx, dy = w.Y - cy;
+                if ((dx * dx + dy * dy > spread * spread * 1.6f) && budget-- > 0) Spawn(w, cx, cy, spread);
+            }
         }
 
         public override void Draw(Graphics g)
@@ -382,17 +503,30 @@ namespace HackerLock
             g.Clear(Color.Black);
             Bitmap img = map.Img;
             if (img == null) return;
-            float vw = f.W / zoom, vh = f.H / zoom;
-            float x = Math.Max(0f, Math.Min(CityMap.MW - vw, cx - vw / 2f)), y = Math.Max(0f, Math.Min(CityMap.MH - vh, cy - vh / 2f));
+            vw = f.W / zoom; vh = f.H / zoom;
+            vx0 = Math.Max(0f, Math.Min(CityMap.MW - vw, cx - vw / 2f)); vy0 = Math.Max(0f, Math.Min(CityMap.MH - vh, cy - vh / 2f));
             GraphicsState st = g.Save();
             g.InterpolationMode = InterpolationMode.HighQualityBilinear;
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.SmoothingMode = SmoothingMode.None;
             g.CompositingMode = CompositingMode.SourceCopy;
-            g.DrawImage(img, new RectangleF(0, 0, f.W, f.H), new RectangleF(x, y, vw, vh), GraphicsUnit.Pixel);
+            g.DrawImage(img, new RectangleF(0, 0, f.W, f.H), new RectangleF(vx0, vy0, vw, vh), GraphicsUnit.Pixel);
             g.Restore(st);
-            // fade in once the picture is ready
-            double readyFor = age;
+            // the people and cars
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float sc = zoom;
+            using (SolidBrush person = new SolidBrush(Color.FromArgb(235, 232, 240, 255)))
+            using (SolidBrush carB = new SolidBrush(Color.FromArgb(235, 255, 214, 120)))
+                foreach (Walker w in walkers)
+                {
+                    float sx = (w.X - vx0) * sc, sy = (w.Y - vy0) * sc;
+                    if (sx < -10f || sy < -10f || sx > f.W + 10f || sy > f.H + 10f) continue;
+                    if (!w.Car) { g.FillEllipse(person, sx - 1.8f, sy - 1.8f, 3.6f, 3.6f); continue; }
+                    // a car is a short bar along the street
+                    float hl = 4.2f * sc, hw = 1.7f * sc;
+                    PointF[] q = { new PointF(sx - w.Hx * hl - w.Hy * hw, sy - w.Hy * hl + w.Hx * hw), new PointF(sx + w.Hx * hl - w.Hy * hw, sy + w.Hy * hl + w.Hx * hw), new PointF(sx + w.Hx * hl + w.Hy * hw, sy + w.Hy * hl - w.Hx * hw), new PointF(sx - w.Hx * hl + w.Hy * hw, sy - w.Hy * hl - w.Hx * hw) };
+                    g.FillPolygon(carB, q);
+                }
         }
     }
 }
