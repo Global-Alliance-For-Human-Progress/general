@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         TikTok Helper (No Carousel Autoplay, Image Copier, Image & Video Downloader)
 // @namespace    tiktok-no-autoplay
-// @version      2026.11.29
-// @description  Disables TikTok photo auto-scrolling and provides a button to copy the current image to the clipboard, plus download buttons for all slide images and videos. Buttons can be dragged anywhere and remember their position
+// @version      2026.11.29.1
+// @description  Disables TikTok photo auto-scrolling and provides a button to copy the current image (or the still of a video) to the clipboard, plus download buttons for all slide images and videos. Buttons can be dragged anywhere and remember their position
 // @match        https://www.tiktok.com/*
 // @grant        GM_download
 // @grant        GM_xmlhttpRequest
@@ -253,6 +253,82 @@
     return id ? await fetchVideoUrlById(id) : null;
   }
 
+  // Cover image of a video post, for videos that are just a still image with audio
+  function coverFromItem(item, id) {
+    if (!item || (id && item.id !== id)) return null;
+    const v = item.video || {};
+    return v.originCover || v.cover || v.dynamicCover || null;
+  }
+
+  function getRehydrationCoverUrl(id) {
+    try {
+      const el = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+      if (!el) return null;
+      const data = JSON.parse(el.textContent);
+      const item = data.__DEFAULT_SCOPE__['webapp.video-detail'].itemInfo.itemStruct;
+      return coverFromItem(item, id);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function fetchCoverUrlById(id) {
+    return new Promise(resolve => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url: `https://www.tiktok.com/@_/video/${id}`,
+        headers: { Referer: 'https://www.tiktok.com/' },
+        onload: res => {
+          try {
+            const m = (res.responseText || '').match(/<script[^>]*id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/);
+            const data = m && JSON.parse(m[1]);
+            const item = data.__DEFAULT_SCOPE__['webapp.video-detail'].itemInfo.itemStruct;
+            resolve(coverFromItem(item, id));
+          } catch (e) {
+            resolve(null);
+          }
+        },
+        onerror: () => resolve(null),
+        ontimeout: () => resolve(null)
+      });
+    });
+  }
+
+  // The still shown for the visible video: poster attribute, an image or background next to it,
+  // then the cover from the page data
+  async function getVideoCoverUrl() {
+    const v = getVisibleVideo();
+    if (v && v.poster && v.poster.startsWith('http')) return v.poster;
+    let el = v;
+    for (let i = 0; el && i < 6; i++, el = el.parentElement) {
+      const img = Array.from(el.querySelectorAll('img')).find(im => {
+        const src = im.currentSrc || im.src;
+        return src && src.startsWith('http') && im.offsetWidth > 200 && im.offsetHeight > 200;
+      });
+      if (img) return img.currentSrc || img.src;
+      const bg = getComputedStyle(el).backgroundImage;
+      const m = bg && bg.match(/url\("?(https?:[^")]+)"?\)/);
+      if (m) return m[1];
+    }
+    const id = getVideoId(v);
+    const embedded = getRehydrationCoverUrl(id);
+    if (embedded) return embedded;
+    return id ? await fetchCoverUrlById(id) : null;
+  }
+
+  function hasCarousel() {
+    return !!document.querySelector('.swiper, [class*="swiper"] img, [class*="Photo"] img');
+  }
+
+  // Current slide for photo posts, cover still for videos
+  async function getCopyImageUrl() {
+    if (hasCarousel()) {
+      const u = getActiveSlideImageUrl();
+      if (u) return u;
+    }
+    return getVideoCoverUrl();
+  }
+
   // 5. Download Execution via Tampermonkey GM privileges
   function downloadUrl(btn, url, filename, idleLabel) {
     const reset = () => setTimeout(() => { btn.innerText = idleLabel; }, 1500);
@@ -342,8 +418,8 @@
     return pngCache.get(url);
   }
 
-  function prefetchCurrentImage() {
-    const url = getActiveSlideImageUrl();
+  async function prefetchCurrentImage() {
+    const url = await getCopyImageUrl();
     if (url) getPngForUrl(url).catch(() => {});
   }
 
@@ -352,18 +428,18 @@
       btn.innerText = text;
       setTimeout(() => { btn.innerText = COPY_LABEL; }, ms);
     };
-    const imgUrl = getActiveSlideImageUrl();
-    if (!imgUrl) return finish('❌ No Image Found', 1500);
-
     btn.innerText = '⏳ Copying...';
     try {
-      // Passing a promise keeps the user gesture valid while the image is prepared
-      const pngPromise = getPngForUrl(imgUrl);
+      // Passing a promise keeps the user gesture valid while the image is looked up and prepared
+      const pngPromise = getCopyImageUrl().then(url => {
+        if (!url) throw new Error('No image found');
+        return getPngForUrl(url);
+      });
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]);
       finish('✅ Copied!', 1500);
     } catch (e) {
       console.error('Copy failed:', e);
-      finish('❌ Copy Failed', 1500);
+      finish(e && e.message === 'No image found' ? '❌ No Image Found' : '❌ Copy Failed', 1500);
     }
   }
 
@@ -653,14 +729,12 @@
   function updateButtonVisibility() {
     const allBtn = document.getElementById('tm-global-dl-all-btn');
     if (allBtn) {
-      const hasCarousel = document.querySelector('.swiper, [class*="swiper"] img, [class*="Photo"] img');
-      allBtn.style.display = hasCarousel ? 'block' : 'none';
+      allBtn.style.display = hasCarousel() ? 'block' : 'none';
     }
 
     const copyBtn = document.getElementById('tm-global-copy-btn');
     if (copyBtn) {
-      const hasCarousel = document.querySelector('.swiper, [class*="swiper"] img, [class*="Photo"] img');
-      copyBtn.style.display = hasCarousel ? 'block' : 'none';
+      copyBtn.style.display = (hasCarousel() || getVisibleVideo()) ? 'block' : 'none';
     }
 
     const videoBtn = document.getElementById('tm-global-dl-video-btn');
