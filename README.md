@@ -24,6 +24,7 @@ Browser userscripts for enhanced productivity, grouped into one folder per appli
 - **jira/** - Removes height constraints on the Team Workload gadget
 - **linkedin/** - Unfollow all
 - **odoo/** - Debug mode and search focus fix
+- **outlook/** - Block sender button for the Outlook Junk Email folder
 - **reddit/** - Modmail turbo scroll
 - **render/** - Billing usage tracker with dynamic colors
 - **whatsapp/** - Keeps WhatsApp Web synced while its tab is in the background
