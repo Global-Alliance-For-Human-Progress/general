@@ -213,7 +213,8 @@ namespace ChargeLock
                 float al = i.State == 5 ? (float)(1.0 - Pal.Smooth((float)((age - 2.8) / 1.7))) : 1f;
                 if (al < 0.03f) continue;
                 g.FillEllipse(Ink.B(Pal.Af(0.16 * al, c)), p.X - r, p.Y - r, r * 2f, r * 2f);
-                g.DrawEllipse(Ink.P(Pal.Af(al, c), 2.4f), p.X - r, p.Y - r, r * 2f, r * 2f);
+                g.DrawEllipse(Ink.P(Pal.Af(0.5 * al, c), 1.4f), p.X - r, p.Y - r, r * 2f, r * 2f);
+                if (i.State < 5) Hud.Reticle(g, p.X, p.Y, r + 5f, now + i.Id, c, al);
                 if (i.State <= 1) { float rr = r + 6f + (float)((now * 18.0) % 22.0); g.DrawEllipse(Ink.P(Pal.Af(0.6 * al * (1.0 - (rr - r - 6f) / 22.0), c), 1.6f), p.X - rr, p.Y - rr, rr * 2f, rr * 2f); }
                 if (i.State == 5) { g.DrawLine(Ink.P(Pal.Af(al, Pal.Free), 3f), p.X - 5f, p.Y, p.X - 1f, p.Y + 4f); g.DrawLine(Ink.P(Pal.Af(al, Pal.Free), 3f), p.X - 1f, p.Y + 4f, p.X + 6f, p.Y - 5f); }
                 // the label, where there is room
@@ -236,9 +237,7 @@ namespace ChargeLock
                 RectangleF b = new RectangleF(p.X + i.OffX, p.Y + i.OffY, Math.Max(bw, i.W), i.H);
                 float ex = i.OffX > 0f ? b.X : b.Right, ey = b.Y + b.Height / 2f;
                 g.DrawLine(Ink.P(Pal.Af(0.7 * al, c), 1.2f), p.X, p.Y, ex, ey);
-                g.FillRectangle(Ink.B(Pal.Af(0.82 * al, Pal.Black)), b);
-                g.DrawRectangle(Ink.P(Pal.Af(al, c), 1.2f), b.X, b.Y, b.Width, b.Height);
-                g.FillRectangle(Ink.B(Pal.Af(al, c)), b.X, b.Y, 5f, b.Height);
+                Hud.Panel(g, b, c, al, 8f);
                 Ink.T(g, l1, look.Small, Pal.Af(al, Pal.Pale), b.X + 12f, b.Y + 2f);
                 Ink.T(g, l2, look.Tiny, Pal.Af(al, c), b.X + 12f, b.Y + 4f + s1.Height);
             }
@@ -250,9 +249,8 @@ namespace ChargeLock
             float w = 430f, x = W - 36f - w, y = 376f, rh = 25f;
             int rows = 8;
             float h = 92f + rows * rh;
-            g.FillRectangle(Ink.B(Pal.Af(0.74, Pal.Black)), x, y, w, h);
-            g.DrawRectangle(Ink.P(Pal.Af(0.6, Pal.Pale), 1f), x, y, w, h);
-            Ink.T(g, "INCIDENT RESPONSE", look.Tiny, Pal.Cyan, x + 12f, y + 8f);
+            Hud.Panel(g, x, y, w, h, Pal.Cyan, 1.0, 14f);
+            Hud.Title(g, look.Tiny, "INCIDENT RESPONSE", Pal.Cyan, x + 12f, y + 8f, w, 1.0);
             int open = 0; foreach (Issue i in issues) if (i.State < 5) open++;
             double med = 0.0;
             if (fixTimes.Count > 0) { List<double> c = new List<double>(fixTimes); c.Sort(); med = c[c.Count / 2]; }

@@ -107,7 +107,7 @@ namespace ChargeLock
                     cg.SmoothingMode = SmoothingMode.AntiAlias;
                     cg.Clear(Bg);
                     PaintBackdrop(cg);
-                    Ink.T(cg, TitleText(), look.Mid, Pal.Pale, 40f, 34f);
+                    Ink.T(cg, TitleText(), look.Mid, Pal.Pale, 100f, 34f);
                     PaintChrome(cg);
                 }
             }
@@ -115,15 +115,25 @@ namespace ChargeLock
             g.DrawImageUnscaled(chrome, 0, 0);
             g.CompositingMode = CompositingMode.SourceOver;
             PaintLive(g);
+            Hud.Reactor(g, 56f, 50f, 24f, (now - f.Started).TotalSeconds, Pal.Cyan, 1.0);
             f.DrawHud(g);
             f.DrawBanner(g);
         }
 
         void PaintBackdrop(Graphics g)
         {
-            Pen fine = Ink.P(Color.FromArgb(16, 120, 200, 255), 1f), coarse = Ink.P(Color.FromArgb(30, 120, 200, 255), 1f);
-            for (int x = 0; x < W; x += 64) g.DrawLine((x % 256 == 0) ? coarse : fine, x, 0, x, H);
-            for (int y = 0; y < H; y += 64) g.DrawLine((y % 256 == 0) ? coarse : fine, 0, y, W, y);
+            Hud.HexGrid(g, W, H, 34f, Color.FromArgb(120, 210, 255), 15, 44);
+            // a glow in the middle and darker edges, like a projection that fades out
+            using (GraphicsPath gp = new GraphicsPath())
+            {
+                gp.AddEllipse(-W * 0.2f, -H * 0.3f, W * 1.4f, H * 1.6f);
+                using (PathGradientBrush pg = new PathGradientBrush(gp))
+                {
+                    pg.CenterColor = Color.FromArgb(0, 0, 0, 0); pg.SurroundColors = new Color[] { Color.FromArgb(150, 0, 0, 0) };
+                    pg.FocusScales = new PointF(0.55f, 0.55f);
+                    g.FillRectangle(pg, 0, 0, W, H);
+                }
+            }
         }
 
         // the part of a panel under its title
@@ -159,9 +169,8 @@ namespace ChargeLock
 
         protected void Panel(Graphics g, RectangleF r, string title)
         {
-            g.FillRectangle(look.Panel, r);
-            g.DrawRectangle(look.Border, r.X, r.Y, r.Width, r.Height);
-            Ink.T(g, title, look.Tiny, Pal.Cyan, r.X + 12f, r.Y + 8f);
+            Hud.Panel(g, r, Pal.Cyan, 1.0);
+            Hud.Title(g, look.Tiny, title, Pal.Cyan, r.X + 12f, r.Y + 8f, r.Width, 1.0);
         }
 
         // ------------------------------------------------------------------ text
@@ -285,10 +294,9 @@ namespace ChargeLock
         // a tile with one number, what it is, and a small line of how it has been going
         protected void KpiTile(Graphics g, RectangleF r, string label, string value, string unit, Color c, Series spark, int sparkN)
         {
-            g.FillRectangle(look.Panel, r);
-            g.DrawRectangle(look.Border, r.X, r.Y, r.Width, r.Height);
-            g.FillRectangle(Ink.B(c), r.X, r.Y, 3f, r.Height);
-            Ink.T(g, label, look.Tiny, Pal.Muted, r.X + 12f, r.Y + 7f);
+            Hud.Panel(g, r, c, 1.0, 12f);
+            g.FillRectangle(Ink.B(Pal.Af(0.9, c)), r.X + 14f, r.Y + r.Height - 3f, 36f, 2f);
+            Ink.T(g, label, look.Tiny, Pal.Muted, r.X + 14f, r.Y + 7f);
             Ink.T(g, value, look.Kpi, c, r.X + 12f, r.Y + 24f);
             SizeF vs = g.MeasureString(value, look.Kpi);
             Ink.T(g, unit, look.Small, Pal.Muted, r.X + 16f + vs.Width, r.Y + 42f);

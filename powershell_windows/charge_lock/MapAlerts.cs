@@ -145,9 +145,7 @@ namespace ChargeLock
                 RectangleF b = new RectangleF(p.X + a.OffX, p.Y + a.OffY, a.W, a.H);
                 float ex = a.OffX > 0f ? b.X : b.Right, ey = b.Y + b.Height / 2f;
                 g.DrawLine(Ink.P(Pal.Af(0.8 * al, a.Col), 1.4f), p.X, p.Y, ex, ey);
-                g.FillRectangle(Ink.B(Pal.Af(0.78 * al, Pal.Black)), b);
-                g.DrawRectangle(Ink.P(Pal.Af(al, a.Col), 1.4f), b.X, b.Y, b.Width, b.Height);
-                g.FillRectangle(Ink.B(Pal.Af(al, a.Col)), b.X, b.Y, 5f, b.Height);
+                Hud.Panel(g, b, a.Col, al, 8f);
                 Ink.T(g, a.Title, look.Small, Pal.Af(al, a.Col), b.X + 14f, b.Y + 3f);
                 Ink.T(g, a.Text, look.Tiny, Pal.Af(al, Pal.Pale), b.X + 14f, b.Y + 4f + s1.Height);
                 taken.Add(b);

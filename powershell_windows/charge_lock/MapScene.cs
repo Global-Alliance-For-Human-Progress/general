@@ -1040,9 +1040,7 @@ namespace ChargeLock
             string l2 = TitleDetail();
             float bw = Math.Max(g.MeasureString(l1, look.Mid).Width, g.MeasureString(l2, look.Small).Width) + 40f, bh = 64f;
             float cx = (640f + (W - 480f)) / 2f, x = cx - bw / 2f, y = 40f;
-            g.FillRectangle(Ink.B(Pal.Af(0.7 * a, Pal.Black)), x, y, bw, bh);
-            g.DrawRectangle(Ink.P(Pal.Af(a, Pal.Cyan), 1.6f), x, y, bw, bh);
-            g.FillRectangle(Ink.B(Pal.Af(a, Pal.Cyan)), x, y, 5f, bh);
+            Hud.Panel(g, x, y, bw, bh, Pal.Cyan, a, 14f);
             Ink.T(g, l1, look.Mid, Pal.Af(a, Pal.Cyan), x + 18f, y + 8f);
             Ink.T(g, l2, look.Small, Pal.Af(a, Pal.Pale), x + 18f, y + 36f);
         }

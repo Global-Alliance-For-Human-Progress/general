@@ -15,7 +15,7 @@ namespace ChargeLock
         static readonly float[] WidthM = { 14f, 10f, 8f, 7f, 5.5f, 3.5f, 1.6f };
         static readonly float[] MinPx = { 1.9f, 1.6f, 1.4f, 1.2f, 1.0f, 0.8f, 0.6f };
         static readonly float[] Pavement = { 0f, 1.5f, 2.6f, 2.6f, 2.2f, 1.2f, 0f };      // the pavement on each side of a street, in metres
-        static readonly Color[] RoadDim = { Color.FromArgb(112, 126, 142), Color.FromArgb(96, 110, 126), Color.FromArgb(80, 94, 110), Color.FromArgb(66, 78, 94), Color.FromArgb(54, 66, 80), Color.FromArgb(42, 54, 66), Color.FromArgb(32, 42, 52) };
+        static readonly Color[] RoadDim = { Color.FromArgb(104, 140, 168), Color.FromArgb(88, 124, 152), Color.FromArgb(72, 106, 134), Color.FromArgb(58, 90, 116), Color.FromArgb(46, 76, 98), Color.FromArgb(36, 62, 82), Color.FromArgb(28, 48, 64) };
         static readonly Color[] RoadReal = { Color.FromArgb(70, 72, 76), Color.FromArgb(68, 70, 74), Color.FromArgb(64, 66, 70), Color.FromArgb(62, 64, 68), Color.FromArgb(60, 62, 66), Color.FromArgb(58, 60, 64), Color.FromArgb(104, 96, 82) };
 
         // which streets are drawn at this scale: a whole country shows its motorways and main roads, a city every lane

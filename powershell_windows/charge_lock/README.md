@@ -52,6 +52,13 @@ every counter is already full of real history.
 - **Connectors fault** now and then (ground failure, lock failure, ...), end the session that was running, and come
   back after a while.
 
+## The look: a suit's heads-up display
+
+Every display is drawn like the HUD of a suit (`Hud.cs`): glass panels with two cut corners, gold brackets and a small ruler on
+the edge, titles with a hexagon and a rule, a hexagon grid behind the dashboards, roads drawn as a faint blue hologram, an arc
+reactor that turns beside the title (and in the "session locked" box), turning target reticles on every incident, and tick rings
+with a gold arc round the connector status ring.
+
 ## Display 1: the map
 
 The map is a reporting dashboard and stays on the whole country: no zooming in and out. Every station is a ring of its
@@ -118,6 +125,7 @@ when you run them. The saver itself never connects to anything. Map data (c) Ope
 | `MapOps.cs` | The incidents on the map and how they are solved: the control code, or a technician from a depot |
 | `MapHub.cs` | Display 1: the station close-up, the cards, the network box |
 | `MapPaint.cs`, `Art.cs` | The ground: the dim map from far away and the aerial look close up (asphalt, markings, parked cars, roofs, trees); the car and tree pictures |
+| `Hud.cs` | The heads-up display parts: glass panels, titles, the arc reactor, reticles, tick rings, the hexagon grid |
 | `Lots.cs` | Where the bays are: real car parks and street kerbs, bay layout, the way in from the street |
 | `Charts.cs`, `Dash.cs`, `Traffic.cs` | Displays 2 and 3: chart parts, the two dashboards and the live map of the drivers |
 | `Roads.cs` | The street network and shortest ways over it |

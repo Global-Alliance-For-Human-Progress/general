@@ -321,7 +321,7 @@ namespace ChargeLock
             string c = "DAY " + s.Clock() + "   CHARGING " + s.ChargingNow + "   WAITING " + s.QueuedNow + "   " + (s.ChargeKw / 1000.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " MW";
             SizeF sb = g.MeasureString(b, Look.Mid), sc = g.MeasureString(c, Look.Small), sa = g.MeasureString(a, Look.Mid);
             float right = W - 40f;
-            g.FillRectangle(Ink.B(Color.FromArgb(150, 0, 0, 0)), Math.Min(right - sb.Width - sa.Width - 110f, right - sc.Width - 10f), 30f, Math.Max(sb.Width + sa.Width + 120f, sc.Width + 20f), sb.Height + sc.Height + 12f);
+            Hud.Panel(g, Math.Min(right - sb.Width - sa.Width - 120f, right - sc.Width - 20f), 28f, Math.Max(sb.Width + sa.Width + 140f, sc.Width + 40f), sb.Height + sc.Height + 16f, Pal.Cyan, 0.9, 9f);
             Ink.T(g, b, Look.Mid, Pal.Pale, right - sb.Width, 36f);
             Ink.T(g, c, Look.Small, Pal.Pale, right - sc.Width, 36f + sb.Height);
             Ink.T(g, a, Look.Mid, Pal.Pale, right - sb.Width - sa.Width - 100f, 36f);
@@ -339,10 +339,10 @@ namespace ChargeLock
             SizeF ts = g.MeasureString(title, Look.Big), ss = g.MeasureString(sub, Look.Mid), cs = g.MeasureString(clock, Look.Mid);
             float w = Math.Max(ts.Width, ss.Width) + 80f;
             float h = ts.Height + ss.Height + cs.Height + 56f;
-            RectangleF cb = new RectangleF(36f, 36f, w, h);
-            g.FillRectangle(Look.Panel, cb);
-            g.DrawRectangle(Look.Border, cb.X, cb.Y, cb.Width, cb.Height);
-            float mx = cb.X + cb.Width / 2f;
+            RectangleF cb = new RectangleF(36f, 36f, w + 70f, h);
+            Hud.Panel(g, cb, Pal.Cyan, 1.0, 18f);
+            Hud.Reactor(g, cb.X + 58f, cb.Y + cb.Height / 2f, 30f, (DateTime.UtcNow - Started).TotalSeconds, Pal.Cyan, 1.0);
+            float mx = cb.X + 70f + (cb.Width - 70f) / 2f;
             Ink.T(g, title, Look.Big, Color.FromArgb(120, 235, 255), mx - ts.Width / 2f, cb.Y + 20f);
             Ink.T(g, sub, Look.Mid, Color.FromArgb(60, 190, 230), mx - ss.Width / 2f, cb.Y + 30f + ts.Height);
             Ink.T(g, clock, Look.Mid, Color.FromArgb(60, 190, 230), mx - cs.Width / 2f, cb.Y + 40f + ts.Height + ss.Height);
@@ -353,8 +353,9 @@ namespace ChargeLock
         {
             string text = "DISPLAY " + (Index + 1) + "   SESSION LOCKED   move the mouse or press any key to sign in";
             SizeF ts = g.MeasureString(text, Look.Small);
-            g.FillRectangle(Ink.B(Color.FromArgb(185, 0, 10, 0)), 0, H - 38f, W, 38f);
-            Ink.T(g, text, Look.Small, Pal.Cyan, (W - ts.Width) / 2f, H - 28f);
+            float bx = (W - ts.Width) / 2f - 40f;
+            Hud.Panel(g, bx, H - 40f, ts.Width + 80f, 32f, Pal.Cyan, 0.95, 10f);
+            Ink.T(g, text, Look.Small, Pal.Cyan, (W - ts.Width) / 2f, H - 31f);
         }
 
         // a panel of feed lines
@@ -364,9 +365,8 @@ namespace ChargeLock
             int n = Math.Min(count, lines.Count);
             int bh = n * lineH + pad * 2 + 22;
             Rectangle box = new Rectangle(x, y, w, bh);
-            g.FillRectangle(Look.Panel, box);
-            g.DrawRectangle(Look.Border, box);
-            Ink.T(g, title, Look.Tiny, Pal.Cyan, box.X + pad, box.Y + 8);
+            Hud.Panel(g, box.X, box.Y, box.Width, box.Height, Pal.Cyan, 1.0, 10f);
+            Hud.Title(g, Look.Tiny, title, Pal.Cyan, box.X + pad, box.Y + 8, box.Width, 1.0);
             for (int i = 0; i < n; i++)
             {
                 string line = lines[lines.Count - n + i];
