@@ -35,6 +35,7 @@ namespace HackerLock
             public int Seed;                           // decides which way they turn at crossings
             public float Pull;                         // how far a car has pulled over to the kerb to let an emergency vehicle by (0 to 1)
             public bool Held;                          // stopped for something in the way (a queue forms behind it)
+            public float Fv = 1f;                      // how fast a car is moving off at the moment (0 to 1), so a queue pulls away gradually once the way is clear
         }
 
         class Ed { public int A, B; public float L, Ux, Uy; public byte Cls; }
@@ -653,13 +654,15 @@ namespace HackerLock
         readonly List<float> sirX = new List<float>(), sirY = new List<float>(), sirH = new List<float>(), sirV = new List<float>();       // units on their way with their lights on
         readonly List<float> unX = new List<float>(), unY = new List<float>();         // every unit on the ground (people keep clear of them)
         readonly List<float> thX = new List<float>(), thY = new List<float>();         // threats that are being contained (people keep clear of them)
+        readonly List<float> zoX = new List<float>(), zoY = new List<float>();         // closed zones around a threat that is being contained: no car drives in, they queue up outside until it is over
+        const float ZoneR = 58f;
 
         void BuildObstacles()
         {
-            obsX.Clear(); obsY.Clear(); obsH.Clear(); obsV.Clear(); sirX.Clear(); sirY.Clear(); sirH.Clear(); sirV.Clear(); unX.Clear(); unY.Clear(); thX.Clear(); thY.Clear();
+            obsX.Clear(); obsY.Clear(); obsH.Clear(); obsV.Clear(); sirX.Clear(); sirY.Clear(); sirH.Clear(); sirV.Clear(); unX.Clear(); unY.Clear(); thX.Clear(); thY.Clear(); zoX.Clear(); zoY.Clear();
             foreach (Incident inc in incidents)
             {
-                if (inc.State >= 1 && inc.State < 3) { thX.Add(inc.T.X); thY.Add(inc.T.Y); }
+                if (inc.State >= 1 && inc.State < 3) { thX.Add(inc.T.X); thY.Add(inc.T.Y); zoX.Add(inc.T.X); zoY.Add(inc.T.Y); }
                 foreach (Unit u in inc.U)
                 {
                     if (u.Kind >= 2) continue;
@@ -668,7 +671,7 @@ namespace HackerLock
                     obsX.Add(u.X); obsY.Add(u.Y); obsH.Add(u.Hx); obsV.Add(u.Hy);
                 }
             }
-            if (obsX.Count > 0) foreach (Person p in people) if (p.Car && p.Held) { obsX.Add(p.X); obsY.Add(p.Y); obsH.Add(p.Hx); obsV.Add(p.Hy); }
+            if (obsX.Count > 0 || zoX.Count > 0) foreach (Person p in people) if (p.Car && p.Held) { obsX.Add(p.X); obsY.Add(p.Y); obsH.Add(p.Hx); obsV.Add(p.Hy); }
         }
 
         // how fast they may go this moment (0 to 1 of their pace); cars also pull over to the kerb for a unit coming up behind them
@@ -677,9 +680,18 @@ namespace HackerLock
             float f = 1f, pull = 0f;
             if (p.Car)
             {
-                if (obsX.Count > 0 || sirX.Count > 0)
+                if (obsX.Count > 0 || sirX.Count > 0 || zoX.Count > 0)
                 {
                     float half = Half(edges[p.E].Cls), band = half * 0.6f + 1.5f;
+                    for (int i = 0; i < zoX.Count; i++)
+                    {
+                        // the street is closed around a threat that is being contained: a car heading into the zone stops outside it (and the cars behind it queue up), one leaving it carries on
+                        float dx = zoX[i] - p.X, dy = zoY[i] - p.Y, d2 = dx * dx + dy * dy;
+                        if (d2 > (ZoneR + 40f) * (ZoneR + 40f) || d2 < 0.25f) continue;
+                        float d = (float)Math.Sqrt(d2);
+                        if ((dx * p.Hx + dy * p.Hy) / d < 0.15f) continue;
+                        f = Math.Min(f, Math.Max(0f, Math.Min(1f, (d - ZoneR) / 40f)));
+                    }
                     for (int i = 0; i < obsX.Count; i++)
                     {
                         float dx = obsX[i] - p.X, dy = obsY[i] - p.Y, d2 = dx * dx + dy * dy;
@@ -710,6 +722,9 @@ namespace HackerLock
                     }
                 }
                 p.Held = f < 0.05f;
+                float ramp = p.Fv + (float)dt * 0.3f;                                        // a stopped queue pulls away gradually, front car first, not all at once
+                if (f > ramp) f = ramp;
+                p.Fv = f;
             }
             else if (unX.Count > 0)
             {
