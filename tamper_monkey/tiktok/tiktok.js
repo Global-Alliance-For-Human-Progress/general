@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         TikTok Disable Photo Carousel Autoplay + Image & Video Downloader + Image Copier
+// @name         TikTok Helper (No Carousel Autoplay, Image Copier, Image & Video Downloader)
 // @namespace    tiktok-no-autoplay
-// @version      2026.11.24
-// @description  Disables TikTok photo auto-scrolling and provides download buttons for slide images and videos, plus a button to copy the current image to the clipboard. Buttons can be dragged anywhere and remember their position
+// @version      2026.11.29
+// @description  Disables TikTok photo auto-scrolling and provides a button to copy the current image to the clipboard, plus download buttons for all slide images and videos. Buttons can be dragged anywhere and remember their position
 // @match        https://www.tiktok.com/*
 // @grant        GM_download
 // @grant        GM_xmlhttpRequest
@@ -10,8 +10,8 @@
 // @run-at       document-start
 // @homepageURL  https://github.com/Global-Alliance-For-Human-Progress/general/tree/main/tamper_monkey/tiktok
 // @supportURL   https://github.com/Global-Alliance-For-Human-Progress/general/issues
-// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/tiktok/photo_carousel_autoplay_image_video_downloader_copier.user.js
-// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/tiktok/photo_carousel_autoplay_image_video_downloader_copier.user.js
+// @downloadURL  https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/tiktok/tiktok.js
+// @updateURL    https://raw.githubusercontent.com/Global-Alliance-For-Human-Progress/general/main/tamper_monkey/tiktok/tiktok.js
 // ==/UserScript==
 
 (function () {
@@ -303,16 +303,6 @@
     }
   }
 
-  function handleImageDownload(btn) {
-    const imgUrl = getActiveSlideImageUrl();
-    if (!imgUrl) {
-      btn.innerText = '❌ No Image Found';
-      setTimeout(() => { btn.innerText = IMAGE_LABEL; }, 1500);
-      return;
-    }
-    downloadUrl(btn, imgUrl, `photo_${Date.now()}.jpeg`, IMAGE_LABEL);
-  }
-
   // Clipboard only accepts PNG, so decode whatever TikTok serves and re-encode it
   async function blobToPng(blob) {
     const bmp = await createImageBitmap(blob);
@@ -519,7 +509,6 @@
   }
 
   // 6. Create Standalone Floating Overlay Buttons
-  const IMAGE_LABEL = '💾 Download Current Image';
   const ALL_IMAGES_LABEL = '🖼️ Download All Images';
   const VIDEO_LABEL = '🎬 Download Video';
   const COPY_LABEL = '📋 Copy Current Image';
@@ -662,12 +651,6 @@
   });
 
   function updateButtonVisibility() {
-    const imgBtn = document.getElementById('tm-global-dl-btn');
-    if (imgBtn) {
-      const hasCarousel = document.querySelector('.swiper, [class*="swiper"] img, [class*="Photo"] img');
-      imgBtn.style.display = hasCarousel ? 'block' : 'none';
-    }
-
     const allBtn = document.getElementById('tm-global-dl-all-btn');
     if (allBtn) {
       const hasCarousel = document.querySelector('.swiper, [class*="swiper"] img, [class*="Photo"] img');
@@ -689,15 +672,14 @@
   function scanAndApply() {
     const swipers = document.querySelectorAll('.swiper, [class*="swiper"]');
     swipers.forEach(el => disableAutoplayOnInstance(el));
-    createFloatingButton('tm-global-dl-btn', IMAGE_LABEL, 80, handleImageDownload);
+    createFloatingButton('tm-global-copy-btn', COPY_LABEL, 80, handleImageCopy);
     createFloatingButton('tm-global-dl-all-btn', ALL_IMAGES_LABEL, 130, handleAllImagesDownload);
-    createFloatingButton('tm-global-copy-btn', COPY_LABEL, 180, handleImageCopy);
     const copyBtn = document.getElementById('tm-global-copy-btn');
     if (copyBtn && !copyBtn.dataset.prefetch) {
       copyBtn.dataset.prefetch = '1';
       copyBtn.addEventListener('pointerenter', prefetchCurrentImage);
     }
-    createFloatingButton('tm-global-dl-video-btn', VIDEO_LABEL, 230, handleVideoDownload);
+    createFloatingButton('tm-global-dl-video-btn', VIDEO_LABEL, 180, handleVideoDownload);
     updateButtonVisibility();
   }
 
