@@ -263,22 +263,8 @@
     'use strict';
 
     const KEY = 'ytm-fix-volume';
-    const DEBUG_VOLUME = false; // true: log volume restore to the console and the log listener
-    const vlog = (...a) => {
-        if (!DEBUG_VOLUME) return;
-        const msg = a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
-        console.log('[YTM-fix][vol]', msg);
-        try { GM_xmlhttpRequest({ method: 'POST', url: 'http://localhost:8765/', data: '[vol] ' + msg, onerror: () => {} }); } catch (e) {}
-    };
-    const snap = () => {
-        const b = bar(), s = document.querySelector('input[aria-label="Volume"], #volume-slider'), v = document.querySelector('video');
-        return { slider: sliderValue(), sliderAria: s && s.getAttribute('aria-valuenow'), sliderValueProp: s && s.value,
-            video: v ? +(v.volume * 100).toFixed(1) : null, muted: v ? v.muted : null,
-            bar: !!b, playerApi: !!(b && b.playerApi), apiVol: b && b.playerApi && b.playerApi.getVolume ? b.playerApi.getVolume() : null };
-    };
     const read = () => { try { const n = parseFloat(localStorage.getItem(KEY)); return n >= 0 && n <= 100 ? n : null; } catch (e) { return null; } };
     const write = n => { try { localStorage.setItem(KEY, String(n)); } catch (e) { /* ignore */ } };
-    const bar = () => document.querySelector('ytmusic-player-bar');
     const sliderValue = () => {
         const s = document.querySelector('input[aria-label="Volume"], #volume-slider');
         const n = s && parseFloat(s.getAttribute('aria-valuenow') ?? s.value);
@@ -288,7 +274,6 @@
     };
 
     const saved = read();
-    vlog('init saved =', saved, 'raw =', (() => { try { return localStorage.getItem(KEY); } catch (e) { return 'ERR ' + e; } })(), 'url =', location.href);
     let restored = saved === null; // nothing to restore: start saving right away
 
     function apply() {
@@ -299,31 +284,26 @@
             setter.call(s, String(saved));
             s.dispatchEvent(new Event('input', { bubbles: true }));
             s.dispatchEvent(new Event('change', { bubbles: true }));
-            vlog('apply via slider input', saved, snap());
-            return true;
+            return;
         }
         const v = document.querySelector('video');
-        if (v) { v.volume = saved / 100; vlog('apply via video.volume', saved, snap()); return true; }
-        vlog('apply: nothing to apply to', snap());
-        return false;
+        if (v) v.volume = saved / 100;
     }
 
     if (!restored) {
         const t0 = Date.now();
         const timer = setInterval(() => {
             const cur = sliderValue();
-            vlog('tick', Date.now() - t0 + 'ms', snap());
-            if (cur !== null && Math.abs(cur - saved) < 1) { vlog('restored OK'); restored = true; clearInterval(timer); return; }
+            if (cur !== null && Math.abs(cur - saved) < 1) { restored = true; clearInterval(timer); return; }
             if (document.querySelector('video')) apply();
-            if (Date.now() - t0 > 15000) { vlog('gave up after 15s', snap()); restored = true; clearInterval(timer); }
+            if (Date.now() - t0 > 15000) { restored = true; clearInterval(timer); }
         }, 500);
     }
 
     // Save only user changes, never the reset that happens while restoring
     document.addEventListener('volumechange', () => {
-        const cur = sliderValue();
-        vlog('volumechange restored=' + restored, snap(), restored && cur !== null ? '-> saving ' + cur : '-> not saving');
         if (!restored) return;
+        const cur = sliderValue();
         if (cur !== null) write(cur);
     }, true);
 })();
