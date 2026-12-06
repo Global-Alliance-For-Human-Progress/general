@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         Cineby: Subtitle Fullscreen Fix + Popup Blocker
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.20
+// @version      2026.12.06
 // @description  Keeps subtitles visible in fullscreen on cineby.xyz, blocks ad popups / new tabs opened by clicks (e.g. on pause) and keeps arrow keys controlling the player after focus drifts
 // @author       Liam
 // @match        https://cineby.xyz/*
 // @match        https://*.cineby.xyz/*
-// @match        https://*/embed/*
+// @match        https://*/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=cineby.xyz
 // @grant        none
 // @run-at       document-start
@@ -23,44 +23,98 @@
     // Runs at document-start in every frame (the player iframe included) so the overrides
     // are in place before the page's ad code. Ads open tabs via window.open, via
     // <a target="_blank"> clicks, via synthetic anchor.click(), or via forms with a blank target.
+    // Only act on cineby itself or on frames embedded in a cineby page.
+    const CINEBY = /(^|\.)cineby\.[a-z]+$/i;
+    const hostOf = u => { try { return new URL(u).hostname; } catch (e) { return ''; } };
+    const ancestors = (location.ancestorOrigins && Array.from(location.ancestorOrigins)) || [];
+    const inCineby = CINEBY.test(location.hostname) ||
+        ancestors.some(o => CINEBY.test(hostOf(o))) ||
+        (document.referrer && CINEBY.test(hostOf(document.referrer)));
+    if (!inCineby) return;
+
     const isBlankTarget = t => {
         const v = (t || '').toLowerCase();
         return v !== '' && v !== '_self' && v !== '_top' && v !== '_parent';
     };
 
-    window.open = function () {
-        console.log('[cineby popup blocker] blocked window.open', arguments[0]);
-        return null;
+    const fakeWindow = () => ({
+        closed: false, focus() {}, blur() {}, close() {}, postMessage() {},
+        location: { href: '', assign() {}, replace() {} }, document: { write() {}, close() {} }
+    });
+
+    const patchWindow = w => {
+        try {
+            if (w.__tmPatched) return;
+            const blocked = function () {
+                return fakeWindow();
+            };
+            Object.defineProperty(w, 'open', { value: blocked, writable: false, configurable: false });
+            Object.defineProperty(w, '__tmPatched', { value: true });
+        } catch (e) { /* cross-origin or already locked */ }
     };
+    patchWindow(window);
+
+    // windows of iframes the page creates later start with a fresh window.open
+    try {
+        const desc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
+        Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+            configurable: true,
+            get() {
+                const w = desc.get.call(this);
+                if (w) patchWindow(w);
+                return w;
+            }
+        });
+    } catch (e) { /* ignore */ }
 
     const origAnchorClick = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function () {
         if (isBlankTarget(this.target)) {
-            console.log('[cineby popup blocker] blocked anchor.click', this.href);
             return;
         }
         return origAnchorClick.apply(this, arguments);
     };
 
+    const origDispatch = EventTarget.prototype.dispatchEvent;
+    EventTarget.prototype.dispatchEvent = function (ev) {
+        if (ev && ev.type === 'click' && this instanceof HTMLAnchorElement && isBlankTarget(this.target)) {
+            return false;
+        }
+        return origDispatch.apply(this, arguments);
+    };
+
     const origSubmit = HTMLFormElement.prototype.submit;
     HTMLFormElement.prototype.submit = function () {
         if (isBlankTarget(this.target)) {
-            console.log('[cineby popup blocker] blocked form.submit', this.action);
             return;
         }
         return origSubmit.apply(this, arguments);
     };
 
-    // user-clicked links that would open a new tab (capture phase, before the page's handlers)
-    document.addEventListener('click', e => {
-        if (!e.isTrusted) return;
+    // links that would open a new tab, trusted or not (capture phase, before the page's handlers)
+    const blockLinkEvent = e => {
         const a = e.target && e.target.closest && e.target.closest('a[target]');
         if (a && isBlankTarget(a.target)) {
-            console.log('[cineby popup blocker] blocked link', a.href);
             e.preventDefault();
             e.stopImmediatePropagation();
         }
-    }, true);
+    };
+    ['click', 'auxclick'].forEach(t => document.addEventListener(t, blockLinkEvent, true));
+
+    // neutralise blank targets as they appear
+    const fixTarget = el => {
+        if (el.matches && el.matches('a[target], form[target]') && isBlankTarget(el.getAttribute('target'))) {
+            el.setAttribute('target', '_self');
+        }
+    };
+    new MutationObserver(muts => {
+        for (const m of muts) m.addedNodes.forEach(n => {
+            if (n.nodeType !== 1) return;
+            fixTarget(n);
+            n.querySelectorAll && n.querySelectorAll('a[target], form[target]').forEach(fixTarget);
+        });
+    }).observe(document, { childList: true, subtree: true });
+
 
     // The actual player lives in a cross-origin iframe (vidsrc style embed, domain rotates),
     // so this script has to run inside that frame. It only does anything if the frame
