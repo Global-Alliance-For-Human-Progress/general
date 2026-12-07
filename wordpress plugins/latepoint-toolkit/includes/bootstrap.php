@@ -13,10 +13,12 @@ function lpics_bootstrap() {
 
 	// Make sure the voucher tables exist after plugin updates too (activation does not run on update).
 	LPSP_Vouchers::maybe_upgrade();
+	LPDP_Promos::maybe_upgrade();
 
 	// Settings pages always load (so the admin can see the "LatePoint required" notice).
 	new LPICS_Settings();
 	new LPSP_Settings();
+	new LPDP_Settings();
 
 	if ( ! $latepoint_active ) {
 		add_action( 'admin_notices', function () {
@@ -32,5 +34,6 @@ function lpics_bootstrap() {
 	new LPICS_Sync();
 	add_action( 'latepoint_service_saved', array( 'LPICS_Options', 'apply_slot_capacity' ), 20 );
 	new LPSP_Methods();
+	LPDP_Promos::register_hooks();
 	new LPWS_Schedule();
 }

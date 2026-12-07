@@ -3,12 +3,12 @@ Contributors: Liam Bartsch
 Requires at least: 5.8
 Tested up to: 6.6
 Requires PHP: 7.4
-Stable tag: 1.5.6
+Stable tag: 1.7.0
 License: GPLv2 or later
 
 Free LatePoint add-ons as a companion plugin: two-way Apple iCloud Calendar sync
 over CalDAV with ntfy alerts, plus fee-free Swiss payment options (QR-bill bank
-transfer, manual TWINT, prepaid voucher codes).
+transfer, manual TWINT, prepaid voucher codes), and discount promo links with QR codes.
 
 == Swiss payments (QR-bill, TWINT, vouchers) ==
 
@@ -35,6 +35,13 @@ Configure under LatePoint Toolkit > Swiss Payments (sidebar). Verified against L
 Notes: the voucher tables (wp_lpsp_vouchers, wp_lpsp_redemptions) are kept when
 the plugin is deleted because they hold customer balances. If an order fails
 after a voucher was redeemed, the balance is not restored automatically.
+
+== Promo links ==
+
+Create a discount under LatePoint Toolkit > Promo links, print its QR code, and anyone
+who opens the link books at the lower price (percent or amount, per service or all,
+with optional expiry and use limit). The price shown, the cart total and the charge
+all use the discounted amount. No LatePoint Pro needed.
 
 == What it does ==
 
@@ -140,6 +147,15 @@ or run only one. They use separate booking meta keys so they will not corrupt
 each other, but syncing the same booking into two places at once is confusing.
 
 == Changelog ==
+
+= 1.7.0 =
+* New: Promos have a start and an end date and time (site time zone). Existing expiry dates stay valid through the end of that day.
+
+= 1.6.1 =
+* Change: A promo link takes its service from the promo (selected_service is added for a one-service promo), so the booking URL no longer needs a service in it.
+
+= 1.6.0 =
+* New: Promo links. Create a discount code (percent or amount, optional service, expiry and use limit) under LatePoint Toolkit > Promo links and get a link plus a QR code for it. Opening the link lowers the price shown, the cart total and the amount charged for 24 hours. Needs no LatePoint Pro.
 
 = 1.5.6 =
 * Fix: [lp_week_schedule] long class names no longer take 3 lines in the 7-day layout; a bracketed part such as (Intermediate) shows as a small second line.
