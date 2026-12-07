@@ -26,7 +26,6 @@ Browser userscripts for enhanced productivity, grouped into one folder per appli
 - **odoo/** - Debug mode and search focus fix
 - **reddit/** - Modmail turbo scroll
 - **render/** - Billing usage tracker with dynamic colors
-- **rexx/** - Translates the French rexx portal into near-native English
 - **whatsapp/** - Keeps WhatsApp Web synced while its tab is in the background
 - **rexx/** - Keeps the rexx portal session alive so you stay logged in
 - **swisscom/** - Mobile data usage tracker with ideal-pace bar and dynamic colors
