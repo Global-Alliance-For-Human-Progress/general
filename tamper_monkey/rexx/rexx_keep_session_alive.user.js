@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         rexx Keep Session Alive
 // @namespace    https://energie360.rexx-systems.com/
-// @version      2026.12.07
-// @description  Keeps the rexx portal session alive (periodic authenticated request plus simulated activity) so you are not logged out while the tab is open
+// @version      2026.12.08
+// @description  Keeps the rexx portal session alive (periodic authenticated request plus simulated activity) and, if the session expires, redirects to the portal main page so single sign-on logs you back in
 // @match        https://energie360.rexx-systems.com/portal/*
 // @run-at       document-idle
 // @grant        none
@@ -15,7 +15,8 @@
 (function () {
   'use strict';
 
-  const PING_URL = '/portal/rx/?targetRealm=portal&menu=1&script=my_workday/my_workday.php';
+  const PING_URL = '/portal/main.php';
+  const MAIN_URL = '/portal/main.php'; // server adds a fresh mttoken after (re)login
   const INTERVAL_MS = 4 * 60 * 1000; // well below typical 15-30 min idle timeouts
   const TAG = '[rexx keep-alive]';
 
@@ -31,6 +32,18 @@
     });
   }
 
+  // Go to main.php so rexx re-authenticates (SSO) and issues a new mttoken.
+  // Guarded so a login that really needs credentials does not cause a redirect loop.
+  function redirectToMain() {
+    const last = Number(sessionStorage.getItem('rexxKeepAliveRedirect') || 0);
+    if (Date.now() - last < 60 * 1000) return;
+    sessionStorage.setItem('rexxKeepAliveRedirect', String(Date.now()));
+    location.href = MAIN_URL;
+  }
+
+  // Already on a login page (e.g. after a night away): try the main page right away.
+  if (document.querySelector('input[type="password"]')) redirectToMain();
+
   // Authenticated request that refreshes the server-side session.
   async function ping() {
     simulateActivity();
@@ -39,7 +52,8 @@
       const text = await res.text();
       const loggedOut = /type=["']password["']/i.test(text) || /[?&]login/i.test(res.url);
       if (loggedOut) {
-        console.warn(TAG, 'session already expired, a login is required');
+        console.warn(TAG, 'session already expired, redirecting to the portal main page');
+        redirectToMain();
       } else {
         console.debug(TAG, 'session refreshed', new Date().toLocaleTimeString());
       }
