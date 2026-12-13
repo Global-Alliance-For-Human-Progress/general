@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.9
-// @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and hovers Block so its submenu opens, and confirms the Block sender dialog with OK
+// @version      2026.12.13.10
+// @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email, hovers Block, clicks the first option of its submenu and confirms the Block dialog with OK
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=outlook.live.com
@@ -108,6 +108,11 @@
         }) || null;
     };
 
+    const allMenuItems = () => [...document.querySelectorAll('.fui-MenuItem, [role="menuitem"]')];
+
+    // First visible menu item that was not in the menu before the Block submenu opened
+    const findFirstNewItem = (before) => allMenuItems().find((el) => !before.has(el) && isVisible(el)) || null;
+
     let running = false;
 
     const blockSelectedSender = async (button) => {
@@ -143,9 +148,21 @@
                 console.warn('[Outlook Block] Block menu item not found');
                 return;
             }
-            // Only hover: this opens the Block submenu, the final choice stays with the user
+            // Hover opens the Block submenu, then click its first option
+            const before = new Set(allMenuItems());
             hover(blockItem);
             blockItem.focus({ preventScroll: true });
+            let firstOption = await waitFor(() => findFirstNewItem(before), 1500);
+            if (!firstOption) {
+                // Keyboard fallback: Right Arrow opens a submenu
+                blockItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39, bubbles: true, cancelable: true }));
+                firstOption = await waitFor(() => findFirstNewItem(before), 1500);
+            }
+            if (!firstOption) {
+                console.warn('[Outlook Block] Block submenu did not open');
+                return;
+            }
+            realClick(firstOption);
         } finally {
             button.disabled = false;
             running = false;
@@ -165,7 +182,7 @@
         button.id = BUTTON_ID;
         button.type = 'button';
         button.textContent = 'Block sender';
-        button.title = 'Open the 3 dots menu of the selected (or first) email and hover Block';
+        button.title = 'Open the 3 dots menu of the selected (or first) email, hover Block and click its first option';
         Object.assign(button.style, {
             position: 'fixed',
             bottom: '20px',
