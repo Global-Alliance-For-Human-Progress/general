@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.5
+// @version      2026.12.13.6
 // @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and hovers Block so its submenu opens
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
@@ -70,14 +70,27 @@
     const DANGEROUS_RE = /delete|remove|archive|move|junk|spam|report|phish|l(ö|oe)schen|entfernen|archivieren|verschieben|melden/i;
     const labelOf = (b) => `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`;
 
-    const findMoreButton = (message) => {
-        const buttons = [...message.querySelectorAll('button, [role="button"]')]
-            .filter((b) => !DANGEROUS_RE.test(labelOf(b)));
+    const isVisible = (el) => el.getClientRects().length > 0;
+
+    const pickMoreButton = (root) => {
+        const buttons = [...root.querySelectorAll('button, [role="button"]')]
+            .filter((b) => isVisible(b) && !DANGEROUS_RE.test(labelOf(b)));
         const labelled = buttons.find((b) => MORE_ACTIONS_RE.test(labelOf(b)));
         if (labelled) return labelled;
         // The 3 dots button opens a menu, the delete/pin/flag buttons do not
         const menuTriggers = buttons.filter((b) => hasOnlyIcon(b) && b.getAttribute('aria-haspopup') === 'menu');
         return menuTriggers[menuTriggers.length - 1] || null;
+    };
+
+    // The 3 dots is either on the list row (hover actions) or in the header of the reading pane
+    const findMoreButton = (message) => {
+        const inRow = pickMoreButton(message);
+        if (inRow) return inRow;
+        if (message.getAttribute('aria-selected') !== 'true') return null;
+        const outside = [...document.querySelectorAll('button, [role="button"]')]
+            .filter((b) => !b.closest('[role="listbox"]') && isVisible(b) && !DANGEROUS_RE.test(labelOf(b)))
+            .find((b) => MORE_ACTIONS_RE.test(labelOf(b)));
+        return outside || null;
     };
 
     // Outlook shows the row actions on hover or keyboard focus, so trigger both
@@ -108,12 +121,19 @@
                 return;
             }
             message.scrollIntoView({ block: 'nearest' });
+            if (message.getAttribute('aria-selected') !== 'true') {
+                realClick(message);
+                await sleep(400);
+            }
             const more = await waitFor(() => {
                 revealActions(message);
                 return findMoreButton(message);
             }, 3000, 150);
             if (!more) {
-                console.warn('[Outlook Block] 3 dots button not found');
+                console.warn('[Outlook Block] 3 dots button not found. Buttons mentioning "more" or "mehr":',
+                    [...document.querySelectorAll('button, [role="button"]')]
+                        .filter((b) => /more|mehr|weitere/i.test(labelOf(b)))
+                        .map((b) => `${labelOf(b).trim()} | visible=${isVisible(b)} | inList=${!!b.closest('[role="listbox"]')}`));
                 return;
             }
             realClick(more);
