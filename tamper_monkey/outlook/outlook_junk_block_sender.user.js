@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.8
-// @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and hovers Block so its submenu opens
+// @version      2026.12.13.9
+// @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and hovers Block so its submenu opens, and confirms the Block sender dialog with OK
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=outlook.live.com
@@ -184,7 +184,29 @@
         document.body.appendChild(button);
     };
 
+    // Confirms the "Block <sender>?" dialog that appears after choosing Block sender in the submenu.
+    // Only dialogs whose title starts with Block (or Blockieren) are confirmed, never other dialogs like delete.
+    const BLOCK_DIALOG_TITLE_RE = /^\s*(block|blockieren)\b/i;
+    const OK_RE = /^\s*(ok)\s*$/i;
+    const confirmedDialogs = new WeakSet();
+
+    const confirmBlockDialog = () => {
+        if (!location.pathname.toLowerCase().startsWith(JUNK_PATH)) return;
+        for (const dialog of document.querySelectorAll('[role="dialog"]')) {
+            if (confirmedDialogs.has(dialog)) continue;
+            const title = dialog.querySelector('[id^="dialog-title"], .fui-DialogTitle');
+            if (!title || !BLOCK_DIALOG_TITLE_RE.test(title.textContent)) continue;
+            const ok = [...dialog.querySelectorAll('button')].find((b) => OK_RE.test(b.textContent));
+            if (!ok) continue;
+            confirmedDialogs.add(dialog);
+            realClick(ok);
+        }
+    };
+
     // Outlook is a single page app: re-check on every DOM change (cheap) so the button follows folder navigation
-    new MutationObserver(addButton).observe(document.documentElement, { childList: true, subtree: true });
+    new MutationObserver(() => {
+        addButton();
+        confirmBlockDialog();
+    }).observe(document.documentElement, { childList: true, subtree: true });
     addButton();
 })();
