@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.3
+// @version      2026.12.13.4
 // @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and hovers Block so its submenu opens
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
@@ -23,6 +23,19 @@
     // Labels of the 3 dots button and the Block menu item (English and German UI)
     const MORE_ACTIONS_RE = /more actions|more options|weitere aktionen|weitere optionen|mehr/i;
     const BLOCK_RE = /^\s*(block|blockieren|sperren)\s*$/i;
+
+    // TEMPORARY DEBUG (remove again): traces what happens so console_log_forwarder can write it to a file
+    const DEBUG = true;
+    const dbg = (...a) => { if (DEBUG) console.log('[Outlook Block DEBUG]', ...a); };
+    const short = (el) => (el && el.outerHTML ? el.outerHTML.slice(0, 400) : String(el));
+    if (DEBUG) {
+        document.addEventListener('click', (e) => {
+            const t = e.target;
+            dbg('user click target:', short(t));
+            const btn = t.closest && t.closest('button, [role="button"], [role="menuitem"]');
+            if (btn) dbg('  closest button:', short(btn));
+        }, true);
+    }
 
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -107,16 +120,18 @@
                 return;
             }
             message.scrollIntoView({ block: 'nearest' });
+            dbg('target row:', short(message));
             const more = await waitFor(() => {
                 revealActions(message);
                 return findMoreButton(message);
             }, 3000, 150);
             if (!more) {
-                console.warn('[Outlook Block] 3 dots button not found. Row buttons:',
-                    [...message.querySelectorAll('button, [role="button"]')].map((b) => b.outerHTML.slice(0, 300)),
-                    'Row:', message);
+                const rowButtons = [...message.querySelectorAll('button, [role="button"]')];
+                console.warn('[Outlook Block] 3 dots button not found, row has ' + rowButtons.length + ' buttons');
+                rowButtons.forEach((b, i) => dbg('row button ' + i + ':', short(b)));
                 return;
             }
+            dbg('clicking 3 dots candidate:', short(more));
             realClick(more);
 
             const blockItem = await waitFor(findBlockItem);
@@ -124,6 +139,8 @@
                 console.warn('[Outlook Block] Block menu item not found');
                 return;
             }
+            dbg('menu items:', [...document.querySelectorAll('.fui-MenuItem, [role="menuitem"]')].map((el) => el.textContent.trim()).join(' | '));
+            dbg('hovering block item:', short(blockItem));
             // Only hover: this opens the Block submenu, the final choice stays with the user
             hover(blockItem);
             blockItem.focus({ preventScroll: true });
