@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.6
+// @version      2026.12.13.7
 // @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and hovers Block so its submenu opens
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
@@ -24,6 +24,10 @@
     // Real aria-label is "More message actions"
     const MORE_ACTIONS_RE = /more\s+(\w+\s+)?(actions|options)|weitere\s+\w*(aktionen|optionen)/i;
     const BLOCK_RE = /^\s*(block|blockieren|sperren)\s*$/i;
+
+    // TEMPORARY DEBUG (remove again): traces what happens so console_log_forwarder can write it to a file
+    const dbg = (...a) => console.log('[Outlook Block DEBUG]', ...a);
+    const short = (el) => (el && el.outerHTML ? el.outerHTML.slice(0, 500) : String(el));
 
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -136,11 +140,16 @@
                         .map((b) => `${labelOf(b).trim()} | visible=${isVisible(b)} | inList=${!!b.closest('[role="listbox"]')}`));
                 return;
             }
+            dbg('target row:', short(message).slice(0, 300));
+            dbg('clicking candidate, inRow=' + message.contains(more) + ' inListbox=' + !!more.closest('[role="listbox"]') + ':', short(more));
+            dbg('candidate ancestors:', (() => { const a = []; for (let e = more.parentElement; e && a.length < 8; e = e.parentElement) a.push(e.tagName + (e.getAttribute('role') ? '[role=' + e.getAttribute('role') + ']' : '') + (e.getAttribute('aria-label') ? '[aria-label=' + e.getAttribute('aria-label') + ']' : '')); return a.join(' < '); })());
+            dbg('all visible buttons matching MORE:', [...document.querySelectorAll('button, [role="button"]')].filter((b) => isVisible(b) && MORE_ACTIONS_RE.test(labelOf(b))).map((b) => labelOf(b).trim()).join(' || '));
             realClick(more);
 
             const blockItem = await waitFor(findBlockItem);
             if (!blockItem) {
                 console.warn('[Outlook Block] Block menu item not found');
+                dbg('open menu items:', [...document.querySelectorAll('.fui-MenuItem, [role="menuitem"]')].map((el) => el.textContent.trim()).join(' | '));
                 return;
             }
             // Only hover: this opens the Block submenu, the final choice stays with the user
