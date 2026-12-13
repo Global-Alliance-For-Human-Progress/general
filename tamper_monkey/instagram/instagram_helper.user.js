@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Instagram Auto Unmute, Background Play & Media Downloader
+// @name         Instagram Auto Unmute, Background Play, Image Copier & Video Downloader
 // @namespace    http://tampermonkey.net/
-// @version      2026.11.15.1
-// @description  Autoplay on page load, force unmute, allow background play, and download current image or video
+// @version      2026.12.13
+// @description  Autoplay on page load, force unmute, allow background play, and copy the current image to the clipboard, or download the current video
 // @author       Liam
 // @match        https://www.instagram.com/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=instagram.com
@@ -173,7 +173,7 @@
         handleVideoState(video);
     }
 
-    /* --- IMAGE DOWNLOADER SECTION --- */
+    /* --- IMAGE COPY / VIDEO DOWNLOAD SECTION --- */
 
     function getActiveVideo() {
         const videos = Array.from(document.querySelectorAll('video')).filter(v => isElementVisible(v) && v.offsetWidth > 180 && v.offsetHeight > 180);
@@ -259,7 +259,62 @@
     }
 
     function labelFor(media) {
-        return media && media.type === 'video' ? '💾 Download Video' : '💾 Download Image';
+        return media && media.type === 'video' ? '💾 Download Video' : '📋 Copy Current Image';
+    }
+
+    // Clipboard only accepts PNG, so decode whatever Instagram serves and re-encode it
+    async function blobToPng(blob) {
+        const bmp = await createImageBitmap(blob);
+        const canvas = document.createElement('canvas');
+        canvas.width = bmp.width;
+        canvas.height = bmp.height;
+        canvas.getContext('2d').drawImage(bmp, 0, 0);
+        return new Promise((resolve, reject) => {
+            canvas.toBlob(b => (b ? resolve(b) : reject(new Error('PNG encode failed'))), 'image/png');
+        });
+    }
+
+    function gmFetchBlob(url) {
+        return new Promise(resolve => {
+            GM_xmlhttpRequest({
+                method: 'GET',
+                url,
+                responseType: 'blob',
+                onload: res => resolve(res.status >= 200 && res.status < 300 ? res.response : null),
+                onerror: () => resolve(null),
+                ontimeout: () => resolve(null)
+            });
+        });
+    }
+
+    // The image is already loaded, so a normal fetch usually hits the browser cache.
+    // GM_xmlhttpRequest is the fallback when the CDN does not allow CORS.
+    async function fetchImageBlob(url) {
+        try {
+            const res = await fetch(url, { mode: 'cors', credentials: 'omit', cache: 'force-cache' });
+            if (res.ok) return await res.blob();
+        } catch (e) {
+            // CORS not allowed, fall through
+        }
+        return gmFetchBlob(url);
+    }
+
+    async function handleImageCopy(btn, img) {
+        const reset = () => setTimeout(() => { btn.dataset.busy = '0'; btn.innerText = labelFor(getActiveMedia()); }, 1500);
+        btn.dataset.busy = '1'; btn.innerText = '⏳ Copying...';
+        try {
+            // Passing a promise keeps the user gesture valid while the image is fetched and converted
+            const pngPromise = fetchImageBlob(img.currentSrc || img.src).then(b => {
+                if (!b) throw new Error('Image fetch failed');
+                return blobToPng(b);
+            });
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngPromise })]);
+            btn.innerText = '✅ Copied!';
+        } catch (e) {
+            console.error('Copy failed:', e);
+            btn.innerText = '❌ Copy Failed';
+        }
+        reset();
     }
 
     function saveUrl(url, filename, btn) {
@@ -307,6 +362,11 @@
             return;
         }
 
+        if (media.type === 'image') {
+            handleImageCopy(btn, media.el);
+            return;
+        }
+
         btn.dataset.busy = '1'; btn.innerText = '⏳ Downloading...';
         if (media.type === 'video') {
             try {
@@ -317,8 +377,6 @@
                 btn.innerText = '❌ Video Failed';
                 reset();
             }
-        } else {
-            saveUrl(media.el.src, `instagram_${Date.now()}.jpg`, btn);
         }
     }
 
@@ -327,7 +385,7 @@
 
         const btn = document.createElement('button');
         btn.id = 'tm-ig-dl-btn';
-        btn.innerText = '💾 Download Image';
+        btn.innerText = '📋 Copy Current Image';
         btn.style.cssText = `
             position: fixed;
             top: 80px;
