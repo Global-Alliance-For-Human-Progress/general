@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13
+// @version      2026.12.13.1
 // @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and clicks Block
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
@@ -57,15 +57,33 @@
         return options.find((el) => el.getAttribute('aria-selected') === 'true') || options[0] || null;
     };
 
+    // Font icons put a glyph into the <i>, so "icon only" means: no text outside the icon elements
+    const hasOnlyIcon = (b) => {
+        if (!b.querySelector('i[data-fui-icon], svg')) return false;
+        const clone = b.cloneNode(true);
+        clone.querySelectorAll('i, svg').forEach((n) => n.remove());
+        return !clone.textContent.trim();
+    };
+
     const findMoreButton = (message) => {
         const buttons = [...message.querySelectorAll('button, [role="button"]')];
         const labelled = buttons.find((b) => MORE_ACTIONS_RE.test(
             `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`
         ));
         if (labelled) return labelled;
+        // The 3 dots icon carries this icon class
+        const byIcon = buttons.find((b) => b.querySelector('i.aJy00'));
+        if (byIcon) return byIcon;
         // Fallback: the last icon-only button of the row is the 3 dots
-        const iconOnly = buttons.filter((b) => b.querySelector('i[data-fui-icon], svg') && !b.textContent.trim());
+        const iconOnly = buttons.filter(hasOnlyIcon);
         return iconOnly[iconOnly.length - 1] || null;
+    };
+
+    // Outlook shows the row actions on hover or keyboard focus, so trigger both
+    const revealActions = (message) => {
+        hover(message);
+        try { message.focus({ preventScroll: true }); } catch (e) {}
+        message.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     };
 
     const findBlockItem = () => {
@@ -89,11 +107,14 @@
                 return;
             }
             message.scrollIntoView({ block: 'nearest' });
-            hover(message);
-
-            const more = await waitFor(() => findMoreButton(message));
+            const more = await waitFor(() => {
+                revealActions(message);
+                return findMoreButton(message);
+            }, 3000, 150);
             if (!more) {
-                console.warn('[Outlook Block] 3 dots button not found');
+                console.warn('[Outlook Block] 3 dots button not found. Row buttons:',
+                    [...message.querySelectorAll('button, [role="button"]')].map((b) => b.outerHTML.slice(0, 300)),
+                    'Row:', message);
                 return;
             }
             realClick(more);
