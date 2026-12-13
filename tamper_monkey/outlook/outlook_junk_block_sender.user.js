@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Outlook Junk Folder Block Sender Button
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.13.1
-// @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and clicks Block
+// @version      2026.12.13.2
+// @description  Adds a button to the Outlook Junk Email folder that opens the 3 dots menu of the selected (or first) email and hovers Block so its submenu opens
 // @author       Liam
 // @match        https://outlook.live.com/mail/*
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=outlook.live.com
@@ -124,7 +124,9 @@
                 console.warn('[Outlook Block] Block menu item not found');
                 return;
             }
-            realClick(blockItem);
+            // Only hover: this opens the Block submenu, the final choice stays with the user
+            hover(blockItem);
+            blockItem.focus({ preventScroll: true });
         } finally {
             button.disabled = false;
             running = false;
@@ -144,7 +146,7 @@
         button.id = BUTTON_ID;
         button.type = 'button';
         button.textContent = 'Block sender';
-        button.title = 'Open the 3 dots menu of the selected (or first) email and click Block';
+        button.title = 'Open the 3 dots menu of the selected (or first) email and hover Block';
         Object.assign(button.style, {
             position: 'fixed',
             bottom: '20px',
