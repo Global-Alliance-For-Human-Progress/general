@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Music: Background Playback, Selectable Lyrics and Volume Memory
 // @namespace    http://tampermonkey.net/
-// @version      2026.12.05
+// @version      2026.12.15
 // @description  Keeps YouTube Music playing in background tabs (keeps the tab awake, resumes after stalls, advances the queue, dismisses idle prompts), makes lyrics selectable and copyable, and remembers the volume across reloads
 // @author       You
 // @match        https://music.youtube.com/*
@@ -263,10 +263,15 @@
     'use strict';
 
     const KEY = 'ytm-fix-volume';
+    const GIVE_UP_MS = 120000; // a slow browser start can take a long time before the player is ready
+    const SETTLE_TICKS = 6;    // slider must hold the saved value this many ticks (3 s) before we stop correcting
+    const VOL_SEL = '#volume-slider, .volume-slider, [aria-label="Volume"]';
+
     const read = () => { try { const n = parseFloat(localStorage.getItem(KEY)); return n >= 0 && n <= 100 ? n : null; } catch (e) { return null; } };
     const write = n => { try { localStorage.setItem(KEY, String(n)); } catch (e) { /* ignore */ } };
+    const sliderEl = () => document.querySelector('input[aria-label="Volume"], #volume-slider');
     const sliderValue = () => {
-        const s = document.querySelector('input[aria-label="Volume"], #volume-slider');
+        const s = sliderEl();
         const n = s && parseFloat(s.getAttribute('aria-valuenow') ?? s.value);
         if (Number.isFinite(n)) return n;
         const v = document.querySelector('video');
@@ -276,6 +281,11 @@
     const saved = read();
     let restored = saved === null; // nothing to restore: start saving right away
 
+    // Set the media element itself the moment it starts, so there is no loud first second
+    // even before the slider exists
+    function applyToElement(v) {
+        if (v && Math.abs(v.volume * 100 - saved) > 1) v.volume = saved / 100;
+    }
     function apply() {
         // Drive the real slider so YouTube Music's own state follows (video.volume alone gets overwritten)
         const s = document.querySelector('input[aria-label="Volume"]');
@@ -284,19 +294,37 @@
             setter.call(s, String(saved));
             s.dispatchEvent(new Event('input', { bubbles: true }));
             s.dispatchEvent(new Event('change', { bubbles: true }));
-            return;
         }
-        const v = document.querySelector('video');
-        if (v) v.volume = saved / 100;
+        applyToElement(document.querySelector('video'));
     }
 
     if (!restored) {
+        ['play', 'loadstart', 'loadedmetadata'].forEach(t => {
+            document.addEventListener(t, e => {
+                if (!restored && e.target && /^(VIDEO|AUDIO)$/.test(e.target.tagName)) applyToElement(e.target);
+            }, true);
+        });
+
+        // A real user change to the volume ends the correcting (our own events are not trusted)
+        ['pointerdown', 'keydown', 'wheel'].forEach(t => {
+            document.addEventListener(t, e => {
+                if (e.isTrusted && e.target && e.target.closest && e.target.closest(VOL_SEL)) restored = true;
+            }, true);
+        });
+
         const t0 = Date.now();
+        let stable = 0;
         const timer = setInterval(() => {
-            const cur = sliderValue();
-            if (cur !== null && Math.abs(cur - saved) < 1) { restored = true; clearInterval(timer); return; }
+            if (restored) { clearInterval(timer); return; }
+            const s = sliderEl();
+            const cur = s ? sliderValue() : null;
+            if (cur !== null && Math.abs(cur - saved) < 1) {
+                if (++stable >= SETTLE_TICKS) { restored = true; clearInterval(timer); }
+                return;
+            }
+            stable = 0;
             if (document.querySelector('video')) apply();
-            if (Date.now() - t0 > 15000) { restored = true; clearInterval(timer); }
+            if (Date.now() - t0 > GIVE_UP_MS) { restored = true; clearInterval(timer); }
         }, 500);
     }
 
