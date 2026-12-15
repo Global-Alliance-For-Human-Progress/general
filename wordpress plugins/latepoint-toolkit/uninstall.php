@@ -45,6 +45,12 @@ foreach ( $payment_keys as $key ) {
 delete_option( 'lpdp_booking_url' );
 delete_option( 'lpdp_db_version' );
 
+// Terms checkbox module options. The acceptance records (customer and booking meta
+// "lpte_accepted") are kept on purpose: they are proof of what customers agreed to.
+foreach ( array( 'enabled', 'label', 'link_text', 'url', 'error' ) as $key ) {
+	delete_option( 'lpte_' . $key );
+}
+
 global $wpdb;
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_lpics\_busy\_%'" );
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\_transient\_timeout\_lpics\_busy\_%'" );

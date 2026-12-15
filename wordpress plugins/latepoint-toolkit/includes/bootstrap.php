@@ -19,6 +19,7 @@ function lpics_bootstrap() {
 	new LPICS_Settings();
 	new LPSP_Settings();
 	new LPDP_Settings();
+	new LPTE_Terms();
 
 	if ( ! $latepoint_active ) {
 		add_action( 'admin_notices', function () {
@@ -35,5 +36,6 @@ function lpics_bootstrap() {
 	add_action( 'latepoint_service_saved', array( 'LPICS_Options', 'apply_slot_capacity' ), 20 );
 	new LPSP_Methods();
 	LPDP_Promos::register_hooks();
+	LPTE_Terms::register_hooks();
 	new LPWS_Schedule();
 }
