@@ -1,20 +1,21 @@
 // Hacker Lock: a live "hacking" screensaver for Windows (Matrix rain plus a fake terminal) with
-// Person of Interest touches layered on top (tracked people in colour-coded brackets, the
-// Machine's analysis feed, the show's opening lines) that covers every display. Installed as the system screensaver with "On resume, display logon
+// Person of Interest touches layered on top (a live relationship graph of numbers coloured by
+// category, traced from person to person; the Machine's analysis feed; the show's opening
+// lines) that covers every display. Installed as the system screensaver with "On resume, display logon
 // screen" switched on, so waking it asks for your Windows sign-in. Run it with "/lock" (what the
 // Ctrl+Alt+H shortcut does) to start it immediately instead of waiting for the idle timeout.
 //
 // Modes (the standard screensaver command line):
 //   /s     run the saver          /c   settings (none)      /p   preview (ignored)
-//   /t     test run: exits by itself after 8 seconds, never locks
+//   /t     test run: exits by itself after 9 seconds, never locks
 //   (a real /s run locks Windows, like Win+L, as soon as it is woken)
 //
 // Each display shows something different, as one wide extended screen rather than copies:
-//   primary  the main scene: Matrix rain, hacking terminal, tracked subjects, SESSION LOCKED
-//   next     TRACKING: a grid of tracked subjects with a live subject list
+//   primary  the main scene: Matrix rain, hacking terminal, relationship graph, SESSION LOCKED
+//   next     RELATIONSHIP GRAPH: a large live graph of subjects with a live subject list
 //   next     NETWORK: a full-height terminal beside a drifting node graph
 //   next     NUMBERS: rain with a "number received" card and analysis bars
-// (a fifth display starts the cycle again from TRACKING)
+// (a fifth display starts the cycle again from RELATIONSHIP GRAPH)
 //   /t <file.png> [role]  same, and also saves a picture of its own window to that file; the
 //          optional role (0 to 3) forces that display layout (for testing on a single display)
 //   /lock  ask Windows to start the configured screensaver right now
@@ -99,10 +100,10 @@ namespace HackerLock
 
     class Subject
     {
-        public float X, Y, VX, VY, Scale;
+        public float X, Y, VX, VY;
         public int Id, Cat, Flash, Timer, Hr;
         public double Conf;
-        public List<PointF> Trail = new List<PointF>();
+        public List<int> Links = new List<int>();
     }
 
     class Node
@@ -229,9 +230,10 @@ namespace HackerLock
                 last[i] = ' ';
             }
 
-            int count = role == 0 ? Math.Max(3, Math.Min(7, Width * Height / 420000))
-                      : role == 1 ? Math.Max(8, Math.Min(16, Width * Height / 190000)) : 0;
+            int count = role == 0 ? Math.Max(14, Math.Min(24, Width * Height / 170000))
+                      : role == 1 ? Math.Max(28, Math.Min(46, Width * Height / 80000)) : 0;
             for (int i = 0; i < count; i++) subjects.Add(NewSubject());
+            BuildLinks();
             if (role == 1 || role == 2) BuildBackdrop();
             if (role == 2)
             {
@@ -293,17 +295,54 @@ namespace HackerLock
         Subject NewSubject()
         {
             Subject s = new Subject();
-            s.Scale = 0.8f + (float)rnd.NextDouble() * 0.9f;
-            s.X = 80 + (float)rnd.NextDouble() * (Width - 160);
-            s.Y = 120 + (float)rnd.NextDouble() * (Height - 240);
-            s.VX = ((float)rnd.NextDouble() - 0.5f) * 3f;
-            s.VY = ((float)rnd.NextDouble() - 0.5f) * 2f;
-            s.Id = rnd.Next(1000, 9999);
+            s.X = (role == 1 ? 520 : 80) + (float)rnd.NextDouble() * Math.Max(1, Width - (role == 1 ? 600 : 160));
+            s.Y = 100 + (float)rnd.NextDouble() * Math.Max(1, Height - 220);
+            bool taken;
+            do
+            {
+                s.Id = rnd.Next(1000, 9999);
+                taken = false;
+                foreach (Subject other in subjects) if (other.Id == s.Id) taken = true;
+            } while (taken);
             s.Cat = PickCategory();
-            s.Timer = rnd.Next(120, 520);
+            s.Timer = rnd.Next(200, 700);
             s.Conf = 88 + rnd.NextDouble() * 11;
             s.Hr = rnd.Next(58, 118);
             return s;
+        }
+
+        // Each person is tied to their one or two nearest neighbours, plus a few long links, so the
+        // graph is a connected web rather than a pile of pairs.
+        readonly List<int[]> edges = new List<int[]>();
+        List<int> trace;
+        float traceT;
+        DateTime nextTrace = DateTime.UtcNow.AddSeconds(2);
+
+        void AddEdge(int a, int b)
+        {
+            if (a == b) return;
+            foreach (int[] e in edges) if ((e[0] == a && e[1] == b) || (e[0] == b && e[1] == a)) return;
+            edges.Add(new int[] { a, b });
+            subjects[a].Links.Add(b);
+            subjects[b].Links.Add(a);
+        }
+
+        void BuildLinks()
+        {
+            int n = subjects.Count;
+            for (int i = 1; i < n; i++)
+            {
+                // tie each new person to the nearest earlier one, which keeps the whole graph connected
+                int best = 0; float bd = float.MaxValue;
+                for (int j = 0; j < i; j++)
+                {
+                    float dx = subjects[i].X - subjects[j].X, dy = subjects[i].Y - subjects[j].Y;
+                    float d = dx * dx + dy * dy;
+                    if (d < bd) { bd = d; best = j; }
+                }
+                AddEdge(i, best);
+            }
+            for (int k = 0; k < n / 2; k++) AddEdge(rnd.Next(n), rnd.Next(n));
         }
 
         int PickCategory()
@@ -341,44 +380,13 @@ namespace HackerLock
             if (role == 0 || role == 3) StepRain();
             if (role == 2) StepNodes();
             if (role == 3) StepNumbers();
-            foreach (Subject s in subjects)
-            {
-                s.VX += ((float)rnd.NextDouble() - 0.5f) * 0.12f;
-                s.VY += ((float)rnd.NextDouble() - 0.5f) * 0.08f;
-                s.VX = Math.Max(-1.7f, Math.Min(1.7f, s.VX));
-                s.VY = Math.Max(-1.0f, Math.Min(1.0f, s.VY));
-                s.X += s.VX; s.Y += s.VY;
-                float mx = 60 * s.Scale, my = 70 * s.Scale;
-                if (s.X < mx) { s.X = mx; s.VX = Math.Abs(s.VX); }
-                if (s.X > Width - mx) { s.X = Width - mx; s.VX = -Math.Abs(s.VX); }
-                if (s.Y < my + 40) { s.Y = my + 40; s.VY = Math.Abs(s.VY); }
-                if (s.Y > Height - my - 40) { s.Y = Height - my - 40; s.VY = -Math.Abs(s.VY); }
-                if (frames % 2 == 0)
-                {
-                    s.Trail.Add(new PointF(s.X, s.Y));
-                    if (s.Trail.Count > 48) s.Trail.RemoveAt(0);
-                }
-                if (frames % 9 == 0) s.Conf = Math.Max(80, Math.Min(99.9, s.Conf + (rnd.NextDouble() - 0.5) * 1.4));
-                if (frames % 25 == 0) s.Hr = Math.Max(52, Math.Min(150, s.Hr + rnd.Next(-3, 4) + (s.Cat == 2 ? 1 : 0)));
-                if (s.Flash > 0) s.Flash--;
-                if (--s.Timer <= 0)
-                {
-                    int old = s.Cat;
-                    s.Cat = PickCategory();
-                    s.Timer = rnd.Next(150, 600);
-                    if (s.Cat != old)
-                    {
-                        s.Flash = 22;
-                        lines.Add(ClassificationLine(s));
-                    }
-                }
-            }
+            if (role == 0 || role == 1) StepPeople();
             if (DateTime.UtcNow >= nextLine)
             {
                 lines.Add(NewLine());
                 nextLine = DateTime.UtcNow.AddMilliseconds(role == 2 ? rnd.Next(60, 260) : rnd.Next(150, 700));
             }
-            if (shotPath != null && !shotDone && (DateTime.UtcNow - started).TotalSeconds > 3)
+            if (shotPath != null && !shotDone && (DateTime.UtcNow - started).TotalSeconds > 6)
             {
                 shotDone = true;
                 using (Bitmap pic = new Bitmap(Width, Height))
@@ -387,7 +395,7 @@ namespace HackerLock
                     pic.Save(shotPath, System.Drawing.Imaging.ImageFormat.Png);
                 }
             }
-            if (test && (DateTime.UtcNow - started).TotalSeconds > 8) Quit();
+            if (test && (DateTime.UtcNow - started).TotalSeconds > 9) Quit();
         }
 
         string Ip() { return rnd.Next(1, 223) + "." + rnd.Next(0, 255) + "." + rnd.Next(0, 255) + "." + rnd.Next(1, 255); }
@@ -446,55 +454,161 @@ namespace HackerLock
             g.DrawLine(p, x, y, x, y + dy * len);
         }
 
-        void DrawSubject(Graphics g, Subject s)
+        // ---- relationship graph: numbers as nodes, coloured by category, tied by their links ----
+        void StepPeople()
         {
-            Color c = CatColors[s.Cat];
-            float w = 44f * s.Scale, h = w * 2.3f;
-            float x = s.X - w / 2f, y = s.Y - h / 2f;
-
-            for (int i = 1; i < s.Trail.Count; i++)
+            int n = subjects.Count;
+            float area = (float)Width * Height;
+            float L = 0.42f * (float)Math.Sqrt(area / Math.Max(1, n));
+            // On the graph display the list panel owns the left edge, so the graph lives to its right.
+            float minX = role == 1 ? 500f : 70f;
+            float cx = (minX + Width - 70f) / 2f, cy = Height / 2f;
+            float[] fx = new float[n], fy = new float[n];
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                {
+                    float dx = subjects[i].X - subjects[j].X, dy = subjects[i].Y - subjects[j].Y;
+                    float d = (float)Math.Sqrt(dx * dx + dy * dy) + 0.5f;
+                    float f = (L * L * 0.22f) / d;
+                    fx[i] += dx / d * f; fy[i] += dy / d * f;
+                    fx[j] -= dx / d * f; fy[j] -= dy / d * f;
+                }
+            foreach (int[] e in edges)
             {
-                linePen.Color = Color.FromArgb(10 + (int)(120.0 * i / s.Trail.Count), c);
-                g.DrawLine(linePen, s.Trail[i - 1], s.Trail[i]);
+                Subject a = subjects[e[0]], b = subjects[e[1]];
+                float dx = b.X - a.X, dy = b.Y - a.Y;
+                float d = (float)Math.Sqrt(dx * dx + dy * dy) + 0.5f;
+                float f = (d - L) * 0.5f;
+                fx[e[0]] += dx / d * f; fy[e[0]] += dy / d * f;
+                fx[e[1]] -= dx / d * f; fy[e[1]] -= dy / d * f;
             }
-
-            // A faint figure inside the box: head and shoulders.
-            float hr = w * 0.2f;
-            using (SolidBrush fill = new SolidBrush(Color.FromArgb(40, c)))
-                g.FillEllipse(fill, s.X - hr, y + h * 0.12f, hr * 2f, hr * 2.3f);
-            linePen.Color = Color.FromArgb(130, c);
-            g.DrawEllipse(linePen, s.X - hr, y + h * 0.12f, hr * 2f, hr * 2.3f);
-            g.DrawArc(linePen, s.X - w * 0.4f, y + h * 0.4f, w * 0.8f, h * 0.55f, 180f, 180f);
-
-            int alpha = s.Cat == 2 ? 150 + (int)(105 * (0.5 + 0.5 * Math.Sin(frames * 0.35))) : 235;
-            float thick = s.Flash > 0 ? 3f : 2f;
-            using (Pen p = new Pen(Color.FromArgb(alpha, s.Flash > 0 ? Color.White : c), thick))
+            for (int i = 0; i < n; i++)
             {
-                float len = w * 0.28f;
-                Corner(g, p, x, y, 1, 1, len);
-                Corner(g, p, x + w, y, -1, 1, len);
-                Corner(g, p, x, y + h, 1, -1, len);
-                Corner(g, p, x + w, y + h, -1, -1, len);
+                Subject s = subjects[i];
+                fx[i] += (cx - s.X) * 0.012f + ((float)rnd.NextDouble() - 0.5f) * 1.6f;
+                fy[i] += (cy - s.Y) * 0.012f + ((float)rnd.NextDouble() - 0.5f) * 1.6f;
+                s.VX = (s.VX + fx[i] * 0.02f) * 0.9f;
+                s.VY = (s.VY + fy[i] * 0.02f) * 0.9f;
+                s.VX = Math.Max(-2.4f, Math.Min(2.4f, s.VX));
+                s.VY = Math.Max(-2.4f, Math.Min(2.4f, s.VY));
+                s.X = Math.Max(minX, Math.Min(Width - 70f, s.X + s.VX));
+                s.Y = Math.Max(90f, Math.Min(Height - 100f, s.Y + s.VY));
+                if (frames % 9 == 0) s.Conf = Math.Max(80, Math.Min(99.9, s.Conf + (rnd.NextDouble() - 0.5) * 1.4));
+                if (frames % 25 == 0) s.Hr = Math.Max(52, Math.Min(150, s.Hr + rnd.Next(-3, 4) + (s.Cat == 2 ? 1 : 0)));
+                if (s.Flash > 0) s.Flash--;
+                if (--s.Timer <= 0)
+                {
+                    int old = s.Cat;
+                    s.Cat = PickCategory();
+                    s.Timer = rnd.Next(300, 900);
+                    if (s.Cat != old) { s.Flash = 26; lines.Add(ClassificationLine(s)); }
+                }
             }
-            if (s.Flash > 0)
-            {
-                float grow = s.Flash * 1.6f;
-                using (Pen ring = new Pen(Color.FromArgb(s.Flash * 9, c), 1f))
-                    g.DrawRectangle(ring, x - grow, y - grow, w + grow * 2f, h + grow * 2f);
-            }
+            StepTrace();
+        }
 
-            // Labels sit on a dark strip so they stay readable over the rain.
-            using (SolidBrush strip = new SolidBrush(Color.FromArgb(170, 0, 0, 0)))
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(alpha, c)))
+        // Every few seconds: follow the links from one person to another, then classify who it lands on.
+        void StepTrace()
+        {
+            if (trace == null)
             {
-                SizeF top = g.MeasureString(CatNames[s.Cat], tiny);
-                g.FillRectangle(strip, x - 2f, y - 18f, top.Width, 16f);
-                g.DrawString(CatNames[s.Cat], tiny, b, x, y - 18f);
-                int rows = s.Cat == 2 ? 3 : 2;
-                g.FillRectangle(strip, x - 2f, y + h + 2f, 112f, rows * 14f + 4f);
-                g.DrawString("ID " + s.Id.ToString("0000") + "-" + (char)('A' + s.Id % 7), small, b, x, y + h + 3f);
-                g.DrawString("CONF " + s.Conf.ToString("0.0") + "%", small, b, x, y + h + 17f);
-                if (s.Cat == 2) g.DrawString("HR " + s.Hr + " BPM", small, b, x, y + h + 31f);
+                if (DateTime.UtcNow < nextTrace) return;
+                int start = rnd.Next(subjects.Count);
+                int[] prev = new int[subjects.Count];
+                int[] dist = new int[subjects.Count];
+                for (int i = 0; i < prev.Length; i++) { prev[i] = -1; dist[i] = -1; }
+                Queue<int> q = new Queue<int>();
+                q.Enqueue(start); dist[start] = 0;
+                while (q.Count > 0)
+                {
+                    int u = q.Dequeue();
+                    foreach (int v in subjects[u].Links) if (dist[v] < 0) { dist[v] = dist[u] + 1; prev[v] = u; q.Enqueue(v); }
+                }
+                List<int> far = new List<int>();
+                for (int i = 0; i < dist.Length; i++) if (dist[i] >= 2) far.Add(i);
+                if (far.Count == 0) { nextTrace = DateTime.UtcNow.AddSeconds(2); return; }
+                int target = far[rnd.Next(far.Count)];
+                List<int> path = new List<int>();
+                for (int v = target; v != -1; v = prev[v]) path.Add(v);
+                path.Reverse();
+                trace = path;
+                traceT = 0f;
+                lines.Add("[NET] TRACING SUBJECT " + subjects[start].Id + " TO " + subjects[target].Id + " (" + (path.Count - 1) + " HOPS)");
+                return;
+            }
+            traceT += 0.07f;
+            if (traceT >= trace.Count - 1)
+            {
+                Subject t = subjects[trace[trace.Count - 1]];
+                int old = t.Cat;
+                t.Cat = old == 0 ? (rnd.Next(100) < 60 ? 1 : (rnd.Next(100) < 55 ? 2 : 3)) : PickCategory();
+                t.Flash = 30;
+                t.Timer = rnd.Next(400, 900);
+                lines.Add(ClassificationLine(t));
+                trace = null;
+                nextTrace = DateTime.UtcNow.AddMilliseconds(rnd.Next(4000, 8000));
+            }
+        }
+
+        void DrawPeople(Graphics g)
+        {
+            float dim = role == 0 ? 0.6f : 1f; // behind the centre message on the main display
+            foreach (int[] e in edges)
+            {
+                Subject a = subjects[e[0]], b = subjects[e[1]];
+                int top = Math.Max(a.Cat, b.Cat);
+                Color c = top == 0 ? Pale : CatColors[top];
+                linePen.Color = Color.FromArgb((int)((top == 0 ? 60 : 110) * dim), c);
+                g.DrawLine(linePen, a.X, a.Y, b.X, b.Y);
+            }
+            if (trace != null)
+            {
+                Color tc = Color.FromArgb(235, 255, 255, 255);
+                using (Pen p = new Pen(tc, 3f))
+                {
+                    int full = (int)traceT;
+                    for (int i = 0; i < full && i + 1 < trace.Count; i++)
+                        g.DrawLine(p, subjects[trace[i]].X, subjects[trace[i]].Y, subjects[trace[i + 1]].X, subjects[trace[i + 1]].Y);
+                    if (full + 1 < trace.Count)
+                    {
+                        Subject a = subjects[trace[full]], b = subjects[trace[full + 1]];
+                        float f = traceT - full;
+                        float px = a.X + (b.X - a.X) * f, py = a.Y + (b.Y - a.Y) * f;
+                        g.DrawLine(p, a.X, a.Y, px, py);
+                        using (SolidBrush glow = new SolidBrush(Color.FromArgb(90, 255, 255, 255))) g.FillEllipse(glow, px - 9f, py - 9f, 18f, 18f);
+                        g.FillEllipse(Brushes.White, px - 4f, py - 4f, 8f, 8f);
+                    }
+                }
+            }
+            foreach (Subject s in subjects)
+            {
+                Color c = CatColors[s.Cat];
+                float r = s.Cat == 0 ? 4.5f : 7f;
+                if (s.Cat > 0)
+                {
+                    double pulse = 0.5 + 0.5 * Math.Sin(frames * (s.Cat == 2 ? 0.30 : 0.12) + s.Id);
+                    float hr = r + 5f + (float)pulse * 5f;
+                    using (Pen ring = new Pen(Color.FromArgb((int)((60 + 100 * pulse) * dim), c), 1.5f))
+                        g.DrawEllipse(ring, s.X - hr, s.Y - hr, hr * 2f, hr * 2f);
+                }
+                if (s.Flash > 0)
+                {
+                    float fr = 10f + (26 - Math.Min(26, s.Flash)) * 1.8f;
+                    using (Pen ring = new Pen(Color.FromArgb(Math.Min(255, s.Flash * 9), Color.White), 2f))
+                        g.DrawEllipse(ring, s.X - fr, s.Y - fr, fr * 2f, fr * 2f);
+                }
+                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(240 * (s.Cat == 0 ? dim : 1f)), c)))
+                {
+                    g.FillEllipse(b, s.X - r, s.Y - r, r * 2f, r * 2f);
+                    if (role == 1 || s.Cat > 0)
+                    {
+                        string label = s.Id.ToString() + (s.Cat > 0 ? "  " + CatNames[s.Cat] : "");
+                        SizeF ls = g.MeasureString(label, tiny);
+                        using (SolidBrush strip = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))
+                            g.FillRectangle(strip, s.X + r + 3f, s.Y - 8f, ls.Width - 2f, 15f);
+                        g.DrawString(label, tiny, b, s.X + r + 4f, s.Y - 8f);
+                    }
+                }
             }
         }
 
@@ -504,7 +618,7 @@ namespace HackerLock
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             if (role == 1 || role == 2) g.DrawImageUnscaled(back, 0, 0); else g.DrawImageUnscaled(buf, 0, 0);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            foreach (Subject s in subjects) DrawSubject(g, s);
+            if (role == 0 || role == 1) DrawPeople(g);
             if (role == 2) DrawNodes(g);
             g.SmoothingMode = SmoothingMode.Default;
             if (role == 0) { DrawLog(g, false); DrawCentre(g); }
@@ -564,20 +678,26 @@ namespace HackerLock
         {
             int rowH = 22, pad = 14;
             int rows = Math.Min(subjects.Count, Math.Max(3, (Height - 200) / rowH));
+            List<Subject> ordered = new List<Subject>(subjects);
+            ordered.Sort(delegate (Subject a, Subject b)
+            {
+                int ra = a.Cat == 2 ? 0 : a.Cat == 1 ? 1 : a.Cat == 3 ? 2 : 3, rb = b.Cat == 2 ? 0 : b.Cat == 1 ? 1 : b.Cat == 3 ? 2 : 3;
+                return ra != rb ? ra.CompareTo(rb) : a.Id.CompareTo(b.Id);
+            });
             Rectangle box = new Rectangle(36, 36, 420, rows * rowH + pad * 2 + 24);
             g.FillRectangle(panel, box);
             g.DrawRectangle(border, box);
             using (SolidBrush hb = new SolidBrush(Green))
-                g.DrawString("SUBJECTS IN VIEW  //  " + subjects.Count, tiny, hb, box.X + pad, box.Y + 8);
+                g.DrawString("RELATIONSHIP GRAPH  //  " + subjects.Count + " SUBJECTS  //  " + edges.Count + " LINKS", tiny, hb, box.X + pad, box.Y + 8);
             for (int i = 0; i < rows; i++)
             {
-                Subject s = subjects[i];
+                Subject s = ordered[i];
                 Color c = CatColors[s.Cat];
                 float yy = box.Y + 26 + pad + i * rowH;
                 using (SolidBrush b = new SolidBrush(c))
                 {
                     g.FillRectangle(b, box.X + pad, yy + 4f, 8f, 8f);
-                    g.DrawString("ID " + s.Id.ToString("0000") + "-" + (char)('A' + s.Id % 7), term, b, box.X + pad + 18f, yy);
+                    g.DrawString("ID " + s.Id.ToString("0000"), term, b, box.X + pad + 18f, yy);
                     g.DrawString(CatNames[s.Cat], term, b, box.X + pad + 150f, yy);
                     g.DrawString(s.Conf.ToString("0.0") + "%", term, b, box.X + pad + 320f, yy);
                 }
