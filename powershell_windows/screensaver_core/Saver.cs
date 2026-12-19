@@ -16,6 +16,8 @@ namespace Lock
         public string Name;
         public Color Brand;
         public float BX, BY, Ra, Rb, Sp, Ph; // map position and orbit (Charge Lock)
+        public int Country;                   // Charge Lock: index into Swiss.Countries
+        public bool Minor;                    // Charge Lock: a small location that does not carry its name
         public List<int> Links = new List<int>();
     }
 
@@ -503,6 +505,7 @@ namespace Lock
                 s.Links[0] = np;
                 subjects[np].Links.Add(li);
                 s.Site = np;
+                if (theme.Ev) NewOrbit(s); // takes the new location's code and country
                 s.Flash = 20;
                 lines.Add(theme.Ev ? "[AMPECO] " + s.Name + " MOVED TO SITE " + subjects[np].Name : "[NET] LINK " + s.Name + " TO " + subjects[np].Name + " ESTABLISHED");
             }
@@ -520,7 +523,7 @@ namespace Lock
             {
                 Trace t = theme.Ev ? StartTraceEv() : StartTracePoi();
                 if (t != null) traces.Add(t);
-                nextTrace = now.AddMilliseconds(rnd.Next(1200, 5000));
+                nextTrace = now.AddMilliseconds(theme.Ev ? rnd.Next(300, 1300) : rnd.Next(1200, 5000));
             }
             for (int i = traces.Count - 1; i >= 0; i--)
             {
@@ -625,7 +628,7 @@ namespace Lock
                 Subject a = subjects[e[0]], b = subjects[e[1]];
                 Color c; int alpha;
                 if (a.Kind == 2 && b.Kind == 2) { c = Theme.Pale; alpha = 150; }
-                else if (theme.Ev && (a.Kind == 2 || b.Kind == 2)) { c = theme.Accent; alpha = 55; }
+                else if (theme.Ev && (a.Kind == 2 || b.Kind == 2)) continue; // every location is linked to the cloud; only the traces show it
                 else
                 {
                     int top = Math.Max(a.Kind == 0 ? a.Cat : 0, b.Kind == 0 ? b.Cat : 0);
@@ -658,16 +661,17 @@ namespace Lock
                 bool hub = s.Kind != 0;
                 Color c = s.Kind == 0 ? theme.ClassColors[s.Cat] : s.Brand;
                 float r = s.Kind == 2 ? 12f : s.Kind == 1 ? 7f : 4.5f;
+                if (theme.Ev && s.Kind != 2) r = s.Kind == 1 ? (s.Minor ? 3.2f : 5.5f) : 3.2f; // hundreds of charge points: keep them small
                 if (s.Kind == 2 || (s.Kind == 0 && s.Cat > 0))
                 {
                     double pulse = 0.5 + 0.5 * Math.Sin(frames * (s.Cat == 2 ? 0.30 : 0.12) + s.Id);
-                    float hr = r + 5f + (float)pulse * 5f;
+                    float hr = theme.Ev && s.Kind == 0 ? r + 2.5f + (float)pulse * 3f : r + 5f + (float)pulse * 5f;
                     using (Pen ring = new Pen(Color.FromArgb((int)((60 + 100 * pulse) * dim), c), 1.5f))
                         g.DrawEllipse(ring, s.X - hr, s.Y - hr, hr * 2f, hr * 2f);
                 }
                 if (s.Flash > 0)
                 {
-                    float fr = 10f + (30 - Math.Min(30, s.Flash)) * 1.8f;
+                    float fr = theme.Ev ? 6f + (30 - Math.Min(30, s.Flash)) * 0.6f : 10f + (30 - Math.Min(30, s.Flash)) * 1.8f;
                     using (Pen ring = new Pen(Color.FromArgb(Math.Min(255, s.Flash * 9), Color.White), 2f))
                         g.DrawEllipse(ring, s.X - fr, s.Y - fr, fr * 2f, fr * 2f);
                 }
@@ -676,8 +680,8 @@ namespace Lock
                     if (s.Kind == 1) g.FillRectangle(b, s.X - r, s.Y - r, r * 2f, r * 2f);
                     else g.FillEllipse(b, s.X - r, s.Y - r, r * 2f, r * 2f);
                     string label = null;
-                    if (hub) label = s.Name;
-                    else if (theme.Ev ? (s.Cat == 2 || (scene == GRAPH && s.Cat == 1)) : (scene == GRAPH || s.Cat == 2 || s.Cat == 3)) label = s.Name + (s.Cat > 0 ? "  " + theme.StateNames[s.Cat] : "");
+                    if (hub) label = s.Minor ? null : s.Name;
+                    else if (theme.Ev ? (s.Cat == 2 || s.Flash > 0) : (scene == GRAPH || s.Cat == 2 || s.Cat == 3)) label = s.Name + (s.Cat > 0 ? "  " + theme.StateNames[s.Cat] : "");
                     if (label != null)
                     {
                         SizeF ls = g.MeasureString(label, look.Tiny);
