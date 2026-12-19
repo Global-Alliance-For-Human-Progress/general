@@ -13,7 +13,7 @@ General repo for hosting useful tools and scripts.
 
 ## Windows utilities
 
-- **powershell_windows/hacker_lock/** - Live "hacking" screensaver (Matrix rain plus a fake terminal) for every display. Waking it locks Windows like Win+L, so the sign-in is always asked for. Ctrl+Alt+H starts it now. See its README.
+- **powershell_windows/hacker_lock/** - Person of Interest style surveillance screensaver for every display (tracked people, colour-coded brackets, "you are being watched"). Waking it locks Windows like Win+L, so the sign-in is always asked for. Ctrl+Alt+H starts it now. See its README.
 
 ## Tamper Monkey Scripts
 
