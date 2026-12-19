@@ -4,8 +4,9 @@ A live "hacking" screensaver for Windows in the style of Person of Interest. Mat
 terminal and, in the middle of it, the Machine watching a real map: Switzerland, or wherever you are
 in the world.
 
-- **A real map.** Real country borders, coastlines, lakes and cities (Natural Earth, public domain,
-  about 1 MB in `world\`), with a latitude and longitude grid and a scale bar. A country that is not
+- **A detailed real map.** Real country borders and coastlines, state and province borders, lakes, rivers,
+  motorways and main roads, railways, built-up areas, towns, airports (with their codes) and ports
+  (Natural Earth, public domain, about 7 MB in `world\`), with a latitude and longitude grid and a scale bar. A country that is not
   huge (Switzerland, Japan, the UK and so on) fills the screen; for a big one (the USA, Russia,
   Australia) the screen is centred on where you are. Your own country is a shade brighter than its
   neighbours.
@@ -29,14 +30,15 @@ Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver
 
 ## Where it shows
 
-In order: a place you set yourself, the place Windows' own location service last reported (asked in
-the background each time it starts; if the service is off nothing happens), the country of your
-Windows region, and Switzerland. Nothing is sent anywhere; the place is a small file in
-`%LOCALAPPDATA%\LockSavers`.
+In order: a place you set yourself, the place Windows' own location service reported (only if you chose
+`-Auto` below: then it asks again in the background each time it starts, so it follows you when you
+travel), the country of your Windows region, and Switzerland. The saver never reads your location unless
+you ask for it, and nothing is sent anywhere; the place is a small file in `%LOCALAPPDATA%\LockSavers`.
+Windows' location can be rough (it may put you just over a border), so `-Name` is the more predictable choice.
 
     pwsh -File set-place.ps1 -Name Zurich              a city from the built-in list
     pwsh -File set-place.ps1 -Lat 47.37 -Lon 8.54
-    pwsh -File set-place.ps1 -Auto                     ask Windows' location service now
+    pwsh -File set-place.ps1 -Auto                     follow Windows' location service (asks it now and at each start)
     pwsh -File set-place.ps1 -Clear                    forget the choices
     pwsh -File set-place.ps1 -Show                     say what is set
 
@@ -50,7 +52,7 @@ lives in `../screensaver_core`; read its README for what each display shows and 
 | `ThemePoi.cs` | Everything Hacker Lock says: feed lines, commands, alert headlines, the show's quotes |
 | `SaverWatch.cs` | The watch: the map scene, the numbers, the threats and the assets sent after them (plugs into the shared engine) |
 | `WorldMap.cs` | Loads the map data and works out where you are |
-| `world\` | The map data: `countries.txt`, `lakes.txt`, `places.txt` (7,342 cities) |
+| `world\` | The map data (gzipped): countries, lakes, roads, railways, rivers, built-up areas, state borders, plus `places.txt` (7,342 cities) and `points.txt` (airports and ports) |
 | `make-world.ps1`, `tools\MakeWorld.cs` | Rebuild `world\` from Natural Earth (only needed to refresh it) |
 | `set-place.ps1` | Choose the place |
 | `build.ps1` | Builds `HackerLock.exe` and `.scr` and puts `world\` beside it |
@@ -59,4 +61,4 @@ lives in `../screensaver_core`; read its README for what each display shows and 
 
 Install: `pwsh -File install.ps1`. It installs to `%LOCALAPPDATA%\HackerLock`. The lock on wake
 follows the shared switch (`../screensaver_core/set-lock.ps1 on|off`), which starts off while testing.
-The map is real; the people, threats and everything else on it are made up.
+The map is real (the roads are the main road network, not every street); the people, threats and everything else on it are made up.

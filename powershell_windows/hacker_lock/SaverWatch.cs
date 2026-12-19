@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 
 namespace Lock
@@ -60,6 +61,7 @@ namespace Lock
         readonly List<PointF[]> wLakes = new List<PointF[]>();
         readonly List<object[]> wCountryLabels = new List<object[]>();   // text, position, is it home
         int hubEnd;
+        Bitmap landBmp;   // the map, painted once
 
         // the watch
         readonly List<Spark> sparks = new List<Spark>();
@@ -119,6 +121,8 @@ namespace Lock
             mapTop = 112; mapBottom = 104 + regionH - 6;
 
             ProjectLand();
+            World.LoadDetail(vLon0 - lonSpan * 0.3, vLat1 - latSpan * 1.3, vLon0 + lonSpan * 1.3, vLat1 + latSpan * 0.3);
+            BakeLand(main ? 0.6f : 1f);
 
             // the cities that are on the screen, biggest first, kept apart from each other
             int hubCap = main ? 30 : 70, labelled = main ? 14 : 30;
@@ -602,7 +606,8 @@ namespace Lock
                     Color c = top == 2 ? Theme.Red : top == 1 ? Theme.Yellow : top == 3 ? Theme.Blue : pale;
                     int alpha = top == 2 ? 160 : top == 0 ? (road ? 80 : 34) : 70;
                     link.Color = Color.FromArgb((int)(alpha * dim + 8), c);
-                    link.Width = road ? 1.6f : 1f;
+                    link.Width = road ? 1.4f : 1f;
+                    link.DashStyle = road ? DashStyle.Dot : DashStyle.Solid;
                     g.DrawLine(link, a.X, a.Y, b.X, b.Y);
                 }
 
@@ -673,6 +678,35 @@ namespace Lock
 
         void DrawLand(Graphics g, float dim)
         {
+            if (landBmp != null) g.DrawImage(landBmp, 0, 0);
+        }
+
+        // The map does not change while a scene runs, so it is painted once into a picture and drawn from that.
+        void BakeLand(float dim)
+        {
+            if (landBmp != null) landBmp.Dispose();
+            landBmp = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+            using (Graphics bg = Graphics.FromImage(landBmp))
+            {
+                bg.SmoothingMode = SmoothingMode.AntiAlias;
+                PaintLand(bg, dim);
+            }
+        }
+
+        bool PieceInView(Piece p)
+        {
+            return p.MaxLon >= vLon0 && p.MinLon <= vLon0 + lonSpan && p.MaxLat >= vLat1 - latSpan && p.MinLat <= vLat1;
+        }
+
+        PointF[] ProjPiece(Piece p)
+        {
+            PointF[] pts = new PointF[p.Lon.Length];
+            for (int i = 0; i < pts.Length; i++) pts[i] = Proj(p.Lon[i], p.Lat[i]);
+            return pts;
+        }
+
+        void PaintLand(Graphics g, float dim)
+        {
             // a grid of latitude and longitude
             double step = latSpan <= 2.6 ? 0.5 : latSpan <= 6 ? 1 : latSpan <= 14 ? 2 : 5;
             using (Pen grid = new Pen(Color.FromArgb((int)(20 * dim + 8), 150, 190, 230), 1f))
@@ -695,16 +729,74 @@ namespace Lock
             // the land: your own country a shade brighter, its neighbours dimmer
             using (SolidBrush homeFill = new SolidBrush(Color.FromArgb((int)(76 * dim + 40), 16, 100, 112)))
             using (SolidBrush otherFill = new SolidBrush(Color.FromArgb((int)(70 * dim + 40), 66, 82, 124)))
+                for (int i = 0; i < wLand.Count; i++) g.FillPolygon(wHome[i] ? homeFill : otherFill, wLand[i], FillMode.Winding);
+
+            // built-up areas
+            using (SolidBrush urban = new SolidBrush(Color.FromArgb((int)(50 * dim + 16), 232, 204, 120)))
+                foreach (Piece p in World.Urban)
+                    if (PieceInView(p) && p.Lon.Length >= 3) g.FillPolygon(urban, ProjPiece(p), FillMode.Winding);
+
+            // state and province borders, rivers, railways
+            using (Pen region = new Pen(Color.FromArgb((int)(100 * dim + 30), Muted), 1f))
+            {
+                region.DashStyle = DashStyle.Dot;
+                foreach (Piece p in World.Admin1) if (PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(region, ProjPiece(p));
+            }
+            using (Pen river = new Pen(Color.FromArgb((int)(140 * dim + 50), 70, 140, 215), 1.3f))
+                foreach (Piece p in World.Rivers) if (PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(river, ProjPiece(p));
+            using (Pen rail = new Pen(Color.FromArgb((int)(110 * dim + 40), 160, 175, 195), 1f))
+            {
+                rail.DashPattern = new float[] { 5f, 3f };
+                foreach (Piece p in World.Rail) if (PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(rail, ProjPiece(p));
+            }
+
+            // roads: the small ones first so the motorways lie on top
+            using (Pen minor = new Pen(Color.FromArgb((int)(66 * dim + 24), 130, 150, 170), 0.9f))
+            using (Pen main = new Pen(Color.FromArgb((int)(120 * dim + 40), 180, 198, 216), 1.2f))
+            using (Pen motorway = new Pen(Color.FromArgb((int)(180 * dim + 50), 232, 240, 248), 1.7f))
+            {
+                Pen[] pens = { motorway, main, minor };
+                for (int kind = 2; kind >= 0; kind--)
+                    foreach (Piece p in World.Roads)
+                        if (p.Kind == kind && PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(pens[kind], ProjPiece(p));
+            }
+
+            // borders on top of the roads
             using (Pen homeBorder = new Pen(Color.FromArgb((int)(170 * dim + 50), 150, 200, 235), 2f))
             using (Pen otherBorder = new Pen(Color.FromArgb((int)(150 * dim + 60), Muted), 1.2f))
-                for (int i = 0; i < wLand.Count; i++)
-                {
-                    g.FillPolygon(wHome[i] ? homeFill : otherFill, wLand[i], FillMode.Winding);
-                    g.DrawPolygon(wHome[i] ? homeBorder : otherBorder, wLand[i]);
-                }
-            using (SolidBrush water = new SolidBrush(Color.FromArgb(120, 4, 10, 20)))
-            using (Pen shore = new Pen(Color.FromArgb(90, 150, 200, 235), 1f))
+                for (int i = 0; i < wLand.Count; i++) g.DrawPolygon(wHome[i] ? homeBorder : otherBorder, wLand[i]);
+            using (SolidBrush water = new SolidBrush(Color.FromArgb(150, 4, 10, 20)))
+            using (Pen shore = new Pen(Color.FromArgb(110, 120, 180, 235), 1f))
                 foreach (PointF[] lake in wLakes) { g.FillPolygon(water, lake); g.DrawPolygon(shore, lake); }
+
+            // towns, airports and ports
+            using (SolidBrush town = new SolidBrush(Color.FromArgb((int)(150 * dim + 40), Muted)))
+                foreach (City c in World.Cities)
+                {
+                    if (c.Lon < vLon0 || c.Lon > vLon0 + lonSpan || c.Lat > vLat1 || c.Lat < vLat1 - latSpan) continue;
+                    PointF p = Proj(c.Lon, c.Lat);
+                    g.FillEllipse(town, p.X - 1.8f, p.Y - 1.8f, 3.6f, 3.6f);
+                }
+            using (Pen air = new Pen(Color.FromArgb(200, 235, 240, 250), 1.3f))
+            using (SolidBrush airText = new SolidBrush(Color.FromArgb(170, 220, 230, 245)))
+            using (Pen port = new Pen(Color.FromArgb(190, 90, 170, 240), 1.3f))
+                foreach (Poi o in World.Points)
+                {
+                    if (o.Lon < vLon0 || o.Lon > vLon0 + lonSpan || o.Lat > vLat1 || o.Lat < vLat1 - latSpan) continue;
+                    PointF p = Proj(o.Lon, o.Lat);
+                    if (p.X < gx0 + 8 || p.X > gx1 - 8 || p.Y < mapTop || p.Y > mapBottom) continue;
+                    if (o.Airport)
+                    {
+                        if (o.Size == 0 && latSpan > 3.0) continue;
+                        float r = o.Size == 2 ? 6f : 4.5f;
+                        g.DrawEllipse(air, p.X - r, p.Y - r, r * 2f, r * 2f);
+                        g.DrawLine(air, p.X - r + 1.5f, p.Y, p.X + r - 1.5f, p.Y);
+                        g.DrawLine(air, p.X, p.Y - r + 1.5f, p.X, p.Y + r - 1.5f);
+                        if (o.Size >= 1) g.DrawString(o.Code, look.Tiny, airText, p.X + r + 2f, p.Y - 7f);
+                    }
+                    else if (latSpan <= 4.0)
+                        g.DrawPolygon(port, new[] { new PointF(p.X, p.Y - 4f), new PointF(p.X + 4f, p.Y), new PointF(p.X, p.Y + 4f), new PointF(p.X - 4f, p.Y) });
+                }
 
             foreach (object[] lab in wCountryLabels)
             {

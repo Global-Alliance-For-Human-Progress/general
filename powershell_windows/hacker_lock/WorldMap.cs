@@ -1,19 +1,23 @@
-// Hacker Lock only: the world map data (countries, lakes, cities from Natural Earth, see world\) and the
-// place the screensaver is showing. The place is, in order: one you set with set-place.ps1 (place.txt),
-// the one Windows' own location service last reported (place.auto.txt), the country of your Windows
-// region, and finally Switzerland. Nothing leaves the computer.
+// Hacker Lock only: the world map data (countries, lakes, cities, roads, railways, rivers, built-up areas,
+// state borders, airports and ports from Natural Earth, see world\) and the place the screensaver is
+// showing. The place is, in order: one you set with set-place.ps1 (place.txt), the one Windows' own
+// location service last reported (place.auto.txt, only if you chose set-place.ps1 -Auto), the country of your Windows region, and finally
+// Switzerland. Nothing leaves the computer.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
+using System.Text;
 using System.Threading;
 
 namespace Lock
 {
-    // One piece of land or water as longitude / latitude points, with its box.
+    // One piece of land, water, road or rail as longitude / latitude points, with its box.
     class Piece
     {
         public double[] Lon, Lat;
+        public int Kind;   // roads: 0 motorway, 1 secondary highway, 2 other road
         public double MinLon = 999, MinLat = 999, MaxLon = -999, MaxLat = -999;
     }
 
@@ -32,6 +36,15 @@ namespace Lock
         public bool Capital;
     }
 
+    // An airport or a port.
+    class Poi
+    {
+        public bool Airport;
+        public string Code, Name;
+        public double Lat, Lon;
+        public int Size;   // airports: 0 small, 1 medium, 2 major
+    }
+
     // Where the map is centred and how much of it to show.
     class Where
     {
@@ -43,10 +56,18 @@ namespace Lock
 
     static class World
     {
+        const double Step = 0.004;
         public static readonly List<Country> Countries = new List<Country>();
         public static readonly List<Country> Lakes = new List<Country>();
         public static readonly List<City> Cities = new List<City>();
+        public static readonly List<Poi> Points = new List<Poi>();
+        // the detail layers are only read for the part of the world on the screen
+        public static readonly List<Piece> Roads = new List<Piece>(), Rail = new List<Piece>(), Rivers = new List<Piece>(),
+                                           Urban = new List<Piece>(), Admin1 = new List<Piece>();
+        static double dMinLon, dMinLat, dMaxLon, dMaxLat;
+        static bool detailLoaded;
         static bool loaded;
+        static string dataDir;
         static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
 
         public static string SharedDir
@@ -60,21 +81,36 @@ namespace Lock
                 Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "world"),
                 Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Path.Combine("..", "world"))
             };
-            foreach (string t in tries) if (File.Exists(Path.Combine(t, "countries.txt"))) return t;
+            foreach (string t in tries) if (File.Exists(Path.Combine(t, "countries.txt.gz"))) return t;
             return null;
+        }
+
+        // a text file that may be gzipped, one line at a time
+        static IEnumerable<string> Lines(string name)
+        {
+            string path = Path.Combine(dataDir, name);
+            Stream raw = null;
+            if (File.Exists(path + ".gz")) raw = new GZipStream(File.OpenRead(path + ".gz"), CompressionMode.Decompress);
+            else if (File.Exists(path)) raw = File.OpenRead(path);
+            if (raw == null) yield break;
+            using (StreamReader r = new StreamReader(raw, Encoding.UTF8))
+            {
+                string line;
+                while ((line = r.ReadLine()) != null) yield return line;
+            }
         }
 
         public static void Load()
         {
             if (loaded) return;
             loaded = true;
-            string dir = DataDir();
-            if (dir == null) return;
+            dataDir = DataDir();
+            if (dataDir == null) return;
             try
             {
-                ReadShapes(Path.Combine(dir, "countries.txt"), Countries);
-                ReadShapes(Path.Combine(dir, "lakes.txt"), Lakes);
-                foreach (string line in File.ReadAllLines(Path.Combine(dir, "places.txt")))
+                ReadShapes("countries.txt", Countries);
+                ReadShapes("lakes.txt", Lakes);
+                foreach (string line in Lines("places.txt"))
                 {
                     string[] f = line.Split('|');
                     if (f.Length < 6) continue;
@@ -84,6 +120,15 @@ namespace Lock
                     c.Pop = long.Parse(f[4], Ci); c.Capital = f[5] == "1";
                     Cities.Add(c);
                 }
+                foreach (string line in Lines("points.txt"))
+                {
+                    string[] f = line.Split('|');
+                    if (f.Length < 6) continue;
+                    Poi p = new Poi();
+                    p.Airport = f[0] == "A"; p.Code = f[1]; p.Name = f[2];
+                    p.Lat = double.Parse(f[3], Ci); p.Lon = double.Parse(f[4], Ci); p.Size = int.Parse(f[5], Ci);
+                    Points.Add(p);
+                }
             }
             catch (Exception)
             {
@@ -91,10 +136,29 @@ namespace Lock
             }
         }
 
-        static void ReadShapes(string path, List<Country> into)
+        static Piece Decode(string pts)
+        {
+            string[] tokens = pts.Split(' ');
+            Piece p = new Piece();
+            p.Lon = new double[tokens.Length]; p.Lat = new double[tokens.Length];
+            int x = 0, y = 0;
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                int comma = tokens[i].IndexOf(',');
+                int dx = int.Parse(tokens[i].Substring(0, comma), Ci), dy = int.Parse(tokens[i].Substring(comma + 1), Ci);
+                if (i == 0) { x = dx; y = dy; } else { x += dx; y += dy; }
+                double lon = x * Step, lat = y * Step;
+                p.Lon[i] = lon; p.Lat[i] = lat;
+                if (lon < p.MinLon) p.MinLon = lon; if (lon > p.MaxLon) p.MaxLon = lon;
+                if (lat < p.MinLat) p.MinLat = lat; if (lat > p.MaxLat) p.MaxLat = lat;
+            }
+            return p;
+        }
+
+        static void ReadShapes(string name, List<Country> into)
         {
             Country cur = null;
-            foreach (string line in File.ReadAllLines(path))
+            foreach (string line in Lines(name))
             {
                 if (line.StartsWith("C|"))
                 {
@@ -106,23 +170,47 @@ namespace Lock
                     cur.MaxLon = double.Parse(b[2], Ci); cur.MaxLat = double.Parse(b[3], Ci);
                     into.Add(cur);
                 }
-                else if (line.StartsWith("P|") && cur != null)
-                {
-                    string[] pts = line.Substring(2).Split(' ');
-                    Piece p = new Piece();
-                    p.Lon = new double[pts.Length]; p.Lat = new double[pts.Length];
-                    int x = 0, y = 0;
-                    for (int i = 0; i < pts.Length; i++)
-                    {
-                        string[] xy = pts[i].Split(',');
-                        int dx = int.Parse(xy[0], Ci), dy = int.Parse(xy[1], Ci);
-                        if (i == 0) { x = dx; y = dy; } else { x += dx; y += dy; }
-                        p.Lon[i] = x * 0.004; p.Lat[i] = y * 0.004;
-                        p.MinLon = Math.Min(p.MinLon, p.Lon[i]); p.MaxLon = Math.Max(p.MaxLon, p.Lon[i]);
-                        p.MinLat = Math.Min(p.MinLat, p.Lat[i]); p.MaxLat = Math.Max(p.MaxLat, p.Lat[i]);
-                    }
-                    cur.Pieces.Add(p);
-                }
+                else if (line.StartsWith("P|") && cur != null) cur.Pieces.Add(Decode(line.Substring(2)));
+            }
+        }
+
+        // Reads the roads, railways and so on that lie in a box (longitude, latitude). Layers are kept between
+        // calls: asking again for a box that is already covered costs nothing.
+        public static void LoadDetail(double minLon, double minLat, double maxLon, double maxLat)
+        {
+            if (dataDir == null) return;
+            if (detailLoaded && minLon >= dMinLon && minLat >= dMinLat && maxLon <= dMaxLon && maxLat <= dMaxLat) return;
+            if (detailLoaded)
+            {
+                minLon = Math.Min(minLon, dMinLon); minLat = Math.Min(minLat, dMinLat);
+                maxLon = Math.Max(maxLon, dMaxLon); maxLat = Math.Max(maxLat, dMaxLat);
+            }
+            dMinLon = minLon; dMinLat = minLat; dMaxLon = maxLon; dMaxLat = maxLat;
+            detailLoaded = true;
+            try
+            {
+                ReadLayer("roads.txt", Roads); ReadLayer("rail.txt", Rail); ReadLayer("rivers.txt", Rivers);
+                ReadLayer("urban.txt", Urban); ReadLayer("admin1.txt", Admin1);
+            }
+            catch (Exception)
+            {
+                // the detail is a nicety: without it the map is just plainer
+            }
+        }
+
+        static void ReadLayer(string name, List<Piece> into)
+        {
+            into.Clear();
+            int x0 = (int)Math.Floor(dMinLon / Step), y0 = (int)Math.Floor(dMinLat / Step), x1 = (int)Math.Ceiling(dMaxLon / Step), y1 = (int)Math.Ceiling(dMaxLat / Step);
+            foreach (string line in Lines(name))
+            {
+                int a = line.IndexOf('|'), b = line.IndexOf('|', a + 1);
+                if (a < 0 || b < 0) continue;
+                string[] box = line.Substring(a + 1, b - a - 1).Split(',');
+                if (int.Parse(box[2], Ci) < x0 || int.Parse(box[0], Ci) > x1 || int.Parse(box[3], Ci) < y0 || int.Parse(box[1], Ci) > y1) continue;
+                Piece p = Decode(line.Substring(b + 1));
+                p.Kind = int.Parse(line.Substring(0, a), Ci);
+                into.Add(p);
             }
         }
 
@@ -181,7 +269,12 @@ namespace Lock
 
         static string ReadFirstLine(string file)
         {
-            try { return File.Exists(file) ? (File.ReadAllLines(file).Length > 0 ? File.ReadAllLines(file)[0] : null) : null; }
+            try
+            {
+                if (!File.Exists(file)) return null;
+                string[] all = File.ReadAllLines(file);
+                return all.Length > 0 ? all[0] : null;
+            }
             catch (Exception) { return null; }
         }
 
@@ -246,6 +339,8 @@ namespace Lock
         public static void RefreshFromWindows()
         {
             if (askedWindows) return;
+            // only for people who asked for it (set-place.ps1 -Auto leaves place.auto.txt): the saver never reads the location on its own
+            if (!File.Exists(Path.Combine(SharedDir, "place.auto.txt"))) return;
             askedWindows = true;
             Thread t = new Thread(delegate ()
             {
