@@ -384,7 +384,7 @@ namespace Lock
         void BuildGraph(bool main)
         {
             subjects.Clear(); edges.Clear();
-            if (theme.Ev) BuildEvMap(main); else BuildBrain(main);
+            if (theme.Ev) BuildEvMap(main); else BuildWatch(main);
         }
 
         // Charge Lock's map of Switzerland is implemented in charge_lock/SaverMap.cs. Hacker Lock has no
@@ -393,17 +393,17 @@ namespace Lock
         partial void StepMap();
         partial void DrawMap(Graphics g, float dim);
         partial void NewOrbit(Subject s);
-        // Hacker Lock's brain (the Machine's network, threats and the agents sent after them) is implemented in
-        // hacker_lock/SaverBrain.cs. Charge Lock has no such file, so these calls compile away and are never reached.
-        partial void BuildBrain(bool main);
-        partial void StepBrain();
-        partial void DrawBrain(Graphics g, float dim);
-        partial void BrainStatus(Subject s, ref string text);
+        // Hacker Lock's map (the Machine watching the world, its threats and the agents sent after them) is implemented in
+        // hacker_lock/SaverWatch.cs. Charge Lock has no such file, so these calls compile away and are never reached.
+        partial void BuildWatch(bool main);
+        partial void StepWatch();
+        partial void DrawWatch(Graphics g, float dim);
+        partial void WatchStatus(Subject s, ref string text);
 
         void StepNetwork()
         {
             if (subjects.Count == 0) return;
-            if (theme.Ev) StepMap(); else StepBrain();
+            if (theme.Ev) StepMap(); else StepWatch();
         }
 
         // A leaf either disappears and a new one arrives, or moves to a different parent: the graph never stays the same.
@@ -499,7 +499,7 @@ namespace Lock
             g.TranslateTransform(cx + (float)Math.Sin(t * 0.13 + ph2) * Width * 0.02f, cy + (float)Math.Cos(t * 0.11 + ph3) * Height * 0.018f);
             g.ScaleTransform(zoom, zoom);
             g.TranslateTransform(-cx, -cy);
-            if (!theme.Ev) { DrawBrain(g, dim); g.Restore(state); return; }
+            if (!theme.Ev) { DrawWatch(g, dim); g.Restore(state); return; }
             DrawMap(g, dim);
 
             foreach (int[] e in edges)
@@ -815,7 +815,7 @@ namespace Lock
                     g.DrawString(s.Name, look.Term, b, box.X + pad + 18f, yy);
                     g.DrawString(theme.StateNames[s.Cat], look.Term, b, box.X + pad + 120f, yy);
                     string extra = null;
-                    if (!theme.Ev) BrainStatus(s, ref extra);
+                    if (!theme.Ev) WatchStatus(s, ref extra);
                     g.DrawString(theme.Ev ? theme.VerdictNames[s.Cat] : extra ?? "LINKS " + s.Links.Count, look.Term, b, box.X + pad + 245f, yy);
                 }
             }
