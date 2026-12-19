@@ -1,6 +1,6 @@
-// Hacker Lock and Charge Lock: live "hacking" screensavers for Windows. They are built from the
-// same sources; which one you get depends on the program's name (a name containing "Charge" is
-// Charge Lock, anything else is Hacker Lock). See Theme.cs for what each says.
+// The shared engine of the Hacker Lock and Charge Lock screensavers. Each screensaver lives in its
+// own folder and builds this together with its own theme (Theme.Create) into its own program.
+// See Theme.cs for what a theme provides.
 //
 // Every display runs its own scene director: it picks a scene at random (main scene, relationship
 // or charging graph, backend feed, session card, radar, oscilloscope, hex wall, typing terminal),
@@ -39,13 +39,13 @@ namespace Lock
         // seconds of the start, which is why this does not rely on it.
         public static bool LockOnExit;
 
-        // The lock on wake can be switched off while testing: %LOCALAPPDATA%\HackerLock\lock.txt holds
+        // The lock on wake can be switched off while testing: %LOCALAPPDATA%\LockSavers\lock.txt holds
         // "on" or "off" (set it with set-lock.ps1). With no file it is on, so it is secure by default.
         static bool LockEnabled()
         {
             try
             {
-                string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HackerLock", "lock.txt");
+                string f = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LockSavers", "lock.txt");
                 if (File.Exists(f)) return File.ReadAllText(f).Trim().ToLowerInvariant() != "off";
             }
             catch { /* unreadable: stay secure */ }
@@ -57,7 +57,7 @@ namespace Lock
         {
             try
             {
-                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HackerLock");
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LockSavers");
                 Directory.CreateDirectory(dir);
                 File.AppendAllText(Path.Combine(dir, "error.log"), DateTime.Now.ToString("s") + "  " + (ex == null ? "unknown error" : ex.ToString()) + "\r\n\r\n");
             }
@@ -72,7 +72,7 @@ namespace Lock
         [STAThread]
         static int Main(string[] args)
         {
-            Theme theme = Theme.ForExecutable(Path.GetFileNameWithoutExtension(Application.ExecutablePath));
+            Theme theme = Theme.Create();
             string mode = args.Length > 0 ? args[0].Trim().ToLowerInvariant() : "/c";
 
             if (mode.StartsWith("/c") || mode.StartsWith("-c"))
