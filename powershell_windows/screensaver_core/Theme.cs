@@ -27,9 +27,9 @@ namespace Lock
         public static readonly Color Red = Color.FromArgb(235, 58, 58);
         public static readonly Color Blue = Color.FromArgb(84, 163, 255);
         public static readonly Color Amber = Color.FromArgb(255, 200, 70);
-        public static readonly Color Ampeco = Color.FromArgb(90, 205, 255);
-        public static readonly Color Chargebee = Color.FromArgb(255, 150, 60);
-        public static readonly Color Odoo = Color.FromArgb(196, 140, 255);
+        public static readonly Color EvCyan = Color.FromArgb(90, 205, 255);
+        public static readonly Color EvOrange = Color.FromArgb(255, 150, 60);
+        public static readonly Color EvPurple = Color.FromArgb(196, 140, 255);
 
         public int PickClass(Random rnd)
         {

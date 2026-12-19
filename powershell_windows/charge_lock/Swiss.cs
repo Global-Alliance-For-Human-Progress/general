@@ -16,6 +16,16 @@ namespace Lock
         public bool Label;          // big enough to carry its name on the map
     }
 
+    // A power station or grid node: nuclear, hydro (or pumped storage) or a substation / border link.
+    class Plant
+    {
+        public string Name;
+        public int Kind;            // 0 nuclear, 1 hydro, 2 substation or border link
+        public double Lon, Lat;
+        public int Mw;              // rated output in MW
+        public bool Label;          // carries its name on the map
+    }
+
     // A neighbouring country as a polygon (longitude / latitude) that shares its border with Switzerland.
     class Land
     {
@@ -130,6 +140,21 @@ namespace Lock
             S("FELDKIRCH", "FEL", "AT", 9.60, 47.24, 2, false), S("BLUDENZ", "BDZ", "AT", 9.82, 47.15, 1, false), S("LANDECK", "LDK", "AT", 10.57, 47.14, 1, false),
             S("VADUZ", "VDZ", "LI", 9.52, 47.14, 2, false),
             S("VARESE", "VAR", "IT", 8.83, 45.82, 2, false), S("DOMODOSSOLA", "DOM", "IT", 8.29, 46.12, 2, false), S("SONDRIO", "SON", "IT", 9.87, 46.17, 2, false)
+        };
+
+        static Plant PL(string name, int kind, double lon, double lat, int mw, bool label = true)
+        {
+            Plant p = new Plant();
+            p.Name = name; p.Kind = kind; p.Lon = lon; p.Lat = lat; p.Mw = mw; p.Label = label;
+            return p;
+        }
+
+        // Swiss power stations and grid nodes at their real places, with their rated output.
+        public static readonly Plant[] Plants = {
+            PL("LEIBSTADT", 0, 8.18, 47.60, 1220), PL("BEZNAU", 0, 8.23, 47.55, 740, false), PL("GOESGEN", 0, 7.97, 47.37, 1010),
+            PL("GRANDE DIXENCE", 1, 7.40, 46.08, 2000), PL("NANT DE DRANCE", 1, 6.97, 46.07, 900), PL("LINTH-LIMMERN", 1, 8.99, 46.81, 1450),
+            PL("GRIMSEL", 1, 8.33, 46.56, 1100), PL("ROBIEI", 1, 8.52, 46.45, 390), PL("VERZASCA", 1, 8.85, 46.26, 105), PL("SILS", 1, 9.43, 46.70, 460),
+            PL("LAUFENBURG", 2, 8.06, 47.56, 3000), PL("BASSECOURT", 2, 7.24, 47.34, 2400), PL("CAMPOCOLOGNO", 2, 10.13, 46.24, 1800)
         };
 
         // Motorway and main road links between locations (only drawn when both are on the map).

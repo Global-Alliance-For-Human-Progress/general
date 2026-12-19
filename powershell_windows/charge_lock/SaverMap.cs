@@ -1,6 +1,6 @@
 // Charge Lock only: the graph laid out on a map of Switzerland and its neighbours (real charging
-// locations, motorways, charge points circling each location, cars driving between them). It plugs
-// into the shared SaverForm through partial methods.
+// locations, motorways, power stations and power lines, charge points circling each location, cars
+// driving between them). It plugs into the shared SaverForm through partial methods.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -30,7 +30,10 @@ namespace Lock
         readonly List<PointF[]> mapLands = new List<PointF[]>();
         int leafTotal, lineThin;
         readonly int[] liveByCountry = new int[6];
-        double liveMw;
+        double liveKw;
+        // the grid: live output of each power station and the national numbers
+        readonly double[] plantMw = new double[Swiss.Plants.Length];
+        double nuclearMw, hydroMw, gridLoadGw, gridFreq;
 
         PointF Proj(double lon, double lat)
         {
@@ -40,7 +43,7 @@ namespace Lock
         partial void NewOrbit(Subject s)
         {
             Site st = null;
-            if (s.Kind == 0 && s.Site >= 3 && s.Site < subjects.Count && subjects[s.Site].Kind == 1)
+            if (s.Kind == 0 && s.Site >= 0 && s.Site < subjects.Count && subjects[s.Site].Kind == 1)
             {
                 st = Swiss.Sites[subjects[s.Site].Id];
                 s.Name = st.Code + "-" + s.Id;
@@ -51,6 +54,12 @@ namespace Lock
             s.Rb = s.Ra * (0.6f + (float)rnd.NextDouble() * 0.4f);
             s.Sp = (0.004f + (float)rnd.NextDouble() * 0.012f) * (rnd.Next(2) == 0 ? 1 : -1);
             s.Ph = (float)(rnd.NextDouble() * 6.28);
+        }
+
+        float Dist(Subject a, Subject b)
+        {
+            float dx = a.BX - b.BX, dy = a.BY - b.BY;
+            return (float)Math.Sqrt(dx * dx + dy * dy);
         }
 
         partial void BuildEvMap(bool main)
@@ -83,14 +92,6 @@ namespace Lock
                 mapLands.Add(pts);
             }
 
-            // The three systems sit together off in a corner: they live in the cloud, not in a city.
-            float cx0 = gx0 + regionW * 0.04f, cy0 = 108 + regionH * 0.04f;
-            subjects.Add(NewHub(2, "AMPECO CPMS", Theme.Ampeco, cx0 + 40, cy0 + 40));
-            subjects.Add(NewHub(2, "CHARGEBEE BILLING", Theme.Chargebee, cx0 + 230, cy0 + 10));
-            subjects.Add(NewHub(2, "ODOO ERP", Theme.Odoo, cx0 + 170, cy0 + 130));
-            AddEdge(0, 1); AddEdge(0, 2); AddEdge(1, 2);
-            foreach (Subject h in subjects) { h.BX = h.X; h.BY = h.Y; h.Ph = (float)(rnd.NextDouble() * 6.28); }
-
             // Every location that is on the screen, most important first, up to what the display can hold.
             int cap = main ? 64 : 150;
             Dictionary<string, int> byName = new Dictionary<string, int>();
@@ -104,9 +105,43 @@ namespace Lock
                 site.Id = d; site.Country = st.Country; site.Minor = !st.Label;
                 site.BX = pt.X; site.BY = pt.Y; site.Ph = (float)(rnd.NextDouble() * 6.28);
                 subjects.Add(site);
-                AddEdge(subjects.Count - 1, 0);
                 byName[st.Name] = subjects.Count - 1;
                 placed.Add(subjects.Count - 1);
+            }
+
+            // The power stations and grid nodes, joined to each other and to the big Swiss locations by power lines.
+            List<int> plants = new List<int>();
+            for (int d = 0; d < Swiss.Plants.Length; d++)
+            {
+                Plant pl = Swiss.Plants[d];
+                PointF pt = Proj(pl.Lon, pl.Lat);
+                if (pt.X < gx0 + 14 || pt.X > gx1 - 14 || pt.Y < mapTop || pt.Y > mapBottom) continue;
+                Color col = pl.Kind == 0 ? Theme.Yellow : pl.Kind == 1 ? Theme.EvCyan : Theme.Amber;
+                Subject p = NewHub(3, pl.Name, col, pt.X, pt.Y);
+                p.Id = d; p.Minor = !pl.Label; p.BX = pt.X; p.BY = pt.Y; p.Ph = (float)(rnd.NextDouble() * 6.28);
+                subjects.Add(p);
+                plants.Add(subjects.Count - 1);
+            }
+            foreach (int pi in plants)
+            {
+                int[] best = { -1, -1 };
+                float[] bd = { float.MaxValue, float.MaxValue };
+                foreach (int qi in plants)
+                {
+                    if (qi == pi) continue;
+                    float d = Dist(subjects[pi], subjects[qi]);
+                    if (d < bd[0]) { bd[1] = bd[0]; best[1] = best[0]; bd[0] = d; best[0] = qi; }
+                    else if (d < bd[1]) { bd[1] = d; best[1] = qi; }
+                }
+                foreach (int q in best) if (q >= 0) AddEdge(pi, q);
+            }
+            foreach (int si in placed)
+            {
+                Site st = Swiss.Sites[subjects[si].Id];
+                if (st.Country != 0 || st.Count < 3 || plants.Count == 0) continue;
+                int near = plants[0];
+                foreach (int pi in plants) if (Dist(subjects[si], subjects[pi]) < Dist(subjects[si], subjects[near])) near = pi;
+                AddEdge(si, near);
             }
 
             roads.Clear(); roadAdj.Clear();
@@ -158,6 +193,47 @@ namespace Lock
             maxTraces = main ? rnd.Next(2, 4) : rnd.Next(3, 6);
         }
 
+        // A power flow: from a power station along the power lines to a location, and on to one of its charge points.
+        partial void NewEvTrace(ref Trace t)
+        {
+            List<int> pool = new List<int>();
+            for (int i = 0; i < subjects.Count; i++)
+            {
+                Subject s = subjects[i];
+                if (s.Kind != 0 || s.Cat == 2) continue;
+                bool busy = false;
+                foreach (Trace tr in traces) if (tr.Path[tr.Path.Count - 1] == i) busy = true;
+                if (!busy && s.Cat == 3 && PlantOf(s.Site) >= 0) pool.Add(i);
+            }
+            if (pool.Count == 0) return;
+            int leaf = pool[rnd.Next(pool.Count)];
+            int site = subjects[leaf].Site, plant = PlantOf(site);
+            List<int> path = new List<int>();
+            if (rnd.Next(5) < 2)
+                foreach (int v in subjects[plant].Links) if (subjects[v].Kind == 3) { path.Add(v); break; }
+            path.Add(plant); path.Add(site); path.Add(leaf);
+            int kw = new[] { 22, 50, 150, 350 }[rnd.Next(4)];
+            lines.Add("[GRID] DISPATCH " + kw + " KW FROM " + Swiss.Plants[subjects[plant].Id].Name + " TO " + subjects[leaf].Name);
+            Trace nt = new Trace(); nt.Path = path; nt.Speed = 0.035f + (float)rnd.NextDouble() * 0.04f; nt.C = TraceColor();
+            t = nt;
+        }
+
+        partial void EndEvTrace(Trace t)
+        {
+            Subject cp = subjects[t.Path[t.Path.Count - 1]];
+            double kwh = rnd.Next(80, 650) / 10.0;
+            lines.Add("[METER] " + cp.Name + " " + kwh.ToString("0.0", CultureInfo.InvariantCulture) + " KWH METERED");
+            lines.Add("[GRID] " + subjects[cp.Site].Name + " LOAD UPDATED, SITE LIMIT OK");
+            cp.Flash = 30;
+        }
+
+        // The power station a location is joined to by a power line, or -1.
+        int PlantOf(int site)
+        {
+            foreach (int v in subjects[site].Links) if (subjects[v].Kind == 3) return v;
+            return -1;
+        }
+
         // A car arrives at a location and plugs in: one of the charge points there starts a session.
         void StartSession(int site)
         {
@@ -185,12 +261,20 @@ namespace Lock
             }
         }
 
+        // Output of one power station right now: nuclear is steady, hydro follows the day, a grid node carries a load.
+        double PlantNow(Plant pl, float phase, double t)
+        {
+            if (pl.Kind == 0) return pl.Mw * (0.96 + 0.03 * Math.Sin(t * 0.05 + phase));
+            if (pl.Kind == 1) return pl.Mw * (0.30 + 0.55 * (0.5 + 0.5 * Math.Sin(t * 0.02 + phase * 1.7)));
+            return pl.Mw * (0.45 + 0.30 * Math.Sin(t * 0.03 + phase));
+        }
+
         // On the map nothing is pulled around: locations stay where they are and charge points circle their location.
         partial void StepMap()
         {
             double t = (DateTime.UtcNow - started).TotalSeconds;
             Array.Clear(liveByCountry, 0, liveByCountry.Length);
-            liveMw = 0;
+            liveKw = 0; nuclearMw = 0; hydroMw = 0;
             foreach (Subject s in subjects)
             {
                 if (s.Kind == 0)
@@ -199,12 +283,20 @@ namespace Lock
                     s.Ph += s.Sp;
                     s.X = site.BX + (float)Math.Cos(s.Ph) * s.Ra;
                     s.Y = site.BY + (float)Math.Sin(s.Ph) * s.Rb;
-                    if (s.Cat == 3) { liveByCountry[s.Country]++; liveMw += 11 + (s.Id * 37) % 70; }
+                    if (s.Cat == 3) { liveByCountry[s.Country]++; liveKw += 11 + (s.Id * 37) % 70; }
                 }
                 else
                 {
                     s.X = s.BX + (float)Math.Sin(t * 0.4 + s.Ph) * 2f;
                     s.Y = s.BY + (float)Math.Cos(t * 0.35 + s.Ph) * 2f;
+                    if (s.Kind == 3)
+                    {
+                        Plant pl = Swiss.Plants[s.Id];
+                        double mw = PlantNow(pl, s.Ph, t);
+                        plantMw[s.Id] = mw;
+                        s.Name = pl.Name + " " + ((int)mw).ToString(CultureInfo.InvariantCulture) + " MW";
+                        if (pl.Kind == 0) nuclearMw += mw; else if (pl.Kind == 1) hydroMw += mw;
+                    }
                 }
                 if (s.Flash > 0) s.Flash--;
                 if (s.Kind == 0 && --s.Timer <= 0)
@@ -216,6 +308,8 @@ namespace Lock
                     if (s.Cat != old) { s.Flash = 26; if (rnd.Next(lineThin) == 0) lines.AddRange(theme.EventLines(rnd, s.Cat, s.Name)); }
                 }
             }
+            gridFreq = 50.0 + 0.022 * Math.Sin(t * 0.7) + 0.014 * Math.Sin(t * 1.9 + 1.0);
+            gridLoadGw = 6.6 + 0.7 * Math.Sin(t * 0.015) + 0.08 * Math.Sin(t * 0.9);
             StepCars();
             DateTime now = DateTime.UtcNow;
             if (now >= nextMutate) { Mutate(); nextMutate = now.AddMilliseconds(rnd.Next(1200, 3500)); }
@@ -224,6 +318,7 @@ namespace Lock
 
         partial void DrawMap(Graphics g, float dim)
         {
+            double t = (DateTime.UtcNow - started).TotalSeconds;
             // the neighbouring countries, a shade apart from Switzerland
             using (SolidBrush foreign = new SolidBrush(Color.FromArgb((int)(40 * dim + 22), 52, 66, 100)))
             using (Pen foreignBorder = new Pen(Color.FromArgb((int)(110 * dim + 50), Muted), 1.2f))
@@ -242,6 +337,22 @@ namespace Lock
                 {
                     Subject a = subjects[r[0]], b = subjects[r[1]];
                     g.DrawLine(a.Country == 0 && b.Country == 0 ? road : abroad, a.X, a.Y, b.X, b.Y);
+                }
+
+            // power flowing along the power lines
+            using (SolidBrush flow = new SolidBrush(Color.FromArgb(230, Theme.Amber)))
+            using (SolidBrush flowGlow = new SolidBrush(Color.FromArgb(60, Theme.Amber)))
+                foreach (int[] e in edges)
+                {
+                    Subject a = subjects[e[0]], b = subjects[e[1]];
+                    if (a.Kind != 3 && b.Kind != 3) continue;
+                    for (int k = 0; k < 2; k++)
+                    {
+                        float f = (float)((t * 0.11 + (e[0] * 7 + e[1] * 3) * 0.137 + k * 0.5) % 1.0);
+                        float x = a.X + (b.X - a.X) * f, y = a.Y + (b.Y - a.Y) * f;
+                        g.FillEllipse(flowGlow, x - 3.5f, y - 3.5f, 7f, 7f);
+                        g.FillEllipse(flow, x - 1.5f, y - 1.5f, 3f, 3f);
+                    }
                 }
 
             // cars with a short tail
@@ -280,7 +391,7 @@ namespace Lock
             return sb.ToString();
         }
 
-        // The numbers in the corner follow the charge points on the map: more blue on the map, more sessions here.
+        // The numbers in the corner follow the charge points and power stations on the map.
         void DrawLiveStats(Graphics g)
         {
             double t = (DateTime.UtcNow - started).TotalSeconds;
@@ -294,21 +405,28 @@ namespace Lock
                 total += shown[i];
             }
             CultureInfo ci = CultureInfo.InvariantCulture;
-            string l1 = "LIVE CHARGING SESSIONS  " + total.ToString(ci);
-            string l2 = "CH " + shown[0].ToString(ci) + "   DE " + shown[1].ToString(ci) + "   FR " + shown[2].ToString(ci) + "   IT " + shown[3].ToString(ci) + "   AT " + shown[4].ToString(ci) + "   LI " + shown[5].ToString(ci);
-            string l3 = "POWER " + (liveMw * scale / 1000.0).ToString("0.0", ci) + " MW   //   " + ((int)fleet).ToString(ci) + " CHARGE POINTS";
-            float w = Math.Max(g.MeasureString(l2, look.Tiny).Width, Math.Max(g.MeasureString(l1, look.Tiny).Width, g.MeasureString(l3, look.Tiny).Width)) + 20f;
-            float x = gx1 - w - 4f, y = mapBottom - 62f;
-            using (SolidBrush strip = new SolidBrush(Color.FromArgb(170, 0, 0, 0)))
-                g.FillRectangle(strip, x, y, w, 58f);
-            using (Pen edge = new Pen(Color.FromArgb(120, theme.Accent), 1f))
-                g.DrawRectangle(edge, x, y, w, 58f);
-            using (SolidBrush b1 = new SolidBrush(theme.Accent))
-                g.DrawString(l1, look.Tiny, b1, x + 10f, y + 6f);
-            using (SolidBrush b2 = new SolidBrush(Theme.Pale))
-                g.DrawString(l2, look.Tiny, b2, x + 10f, y + 24f);
-            using (SolidBrush b3 = new SolidBrush(Theme.Blue))
-                g.DrawString(l3, look.Tiny, b3, x + 10f, y + 40f);
+            double evMw = liveKw * scale / 1000.0;
+            double gen = (nuclearMw + hydroMw) / 1000.0 + 1.6;   // plus run-of-river, solar and the rest
+            double net = gen - gridLoadGw;
+            string[] l = new string[5];
+            l[0] = "SWISS CHARGING AND GRID  //  LIVE  //  " + ((int)fleet).ToString(ci) + " CHARGE POINTS";
+            l[1] = "CHARGING SESSIONS " + total.ToString(ci) + "    EV LOAD " + evMw.ToString("0.0", ci) + " MW";
+            l[2] = "CH " + shown[0].ToString(ci) + "   DE " + shown[1].ToString(ci) + "   FR " + shown[2].ToString(ci) + "   IT " + shown[3].ToString(ci) + "   AT " + shown[4].ToString(ci) + "   LI " + shown[5].ToString(ci);
+            l[3] = "GRID FREQ " + gridFreq.ToString("0.000", ci) + " HZ    NATIONAL LOAD " + gridLoadGw.ToString("0.00", ci) + " GW";
+            l[4] = "NUCLEAR " + (nuclearMw / 1000.0).ToString("0.00", ci) + " GW   HYDRO " + (hydroMw / 1000.0).ToString("0.00", ci) + " GW   NET " + (net >= 0 ? "EXPORT " : "IMPORT ") + Math.Abs(net).ToString("0.00", ci) + " GW";
+            float w = 0f;
+            foreach (string s in l) w = Math.Max(w, g.MeasureString(s, look.Tiny).Width);
+            w += 24f;
+            float h = 20f + l.Length * 17f;
+            float x = gx1 - w - 4f, y = mapBottom - h - 4f;
+            using (SolidBrush strip = new SolidBrush(Color.FromArgb(185, 0, 0, 0)))
+                g.FillRectangle(strip, x, y, w, h);
+            using (Pen edge = new Pen(Color.FromArgb(150, theme.Accent), 1f))
+                g.DrawRectangle(edge, x, y, w, h);
+            Color[] cols = { theme.Accent, Theme.Pale, Muted, Theme.Amber, Theme.Yellow };
+            for (int i = 0; i < l.Length; i++)
+                using (SolidBrush b = new SolidBrush(cols[i]))
+                    g.DrawString(l[i], look.Tiny, b, x + 12f, y + 8f + i * 17f);
         }
     }
 }
