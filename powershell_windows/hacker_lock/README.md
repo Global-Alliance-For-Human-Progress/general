@@ -38,7 +38,7 @@ A ninth display starts the list again. What happens inside a scene is random and
   parent, up to three traces run at once, and the camera slowly zooms and pans. Each graph is built
   fresh with a different size and shape.
 - **Glitches and alerts.** Random screen glitches (torn strips, flicker, a bright band rolling down),
-  and every 30 to 75 seconds a red alert interrupts for 8 to 13 seconds ("FAULT DETECTED: CP-4838",
+  and every 3 to 8 minutes a red alert interrupts for 8 to 13 seconds ("FAULT DETECTED: CP-4838",
   "THREAT DETECTED", the rain turns red) before the display goes back to its own scene.
 - **The rain** speeds up, slows down and surges.
 

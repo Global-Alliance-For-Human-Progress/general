@@ -157,7 +157,7 @@ namespace Lock
             Stage = "enter scene";
             jobs = new JobBoard(theme, rnd);
             EnterScene(forced >= 0 ? forced : FixedScene(index), true);
-            nextAlert = DateTime.UtcNow.AddSeconds(rnd.Next(25, 70));
+            nextAlert = DateTime.UtcNow.AddSeconds(rnd.Next(120, 240)); // the first one is a couple of minutes in
 
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
@@ -300,7 +300,7 @@ namespace Lock
                 alert.Start(text, rnd.Next(8000, 13000)); // long enough to read and watch it play out
                 glitch.Burst(650);
                 lines.Add(theme.Ev ? "[FAULT] " + text : "[THR] " + text);
-                nextAlert = now.AddSeconds(rnd.Next(30, 75));
+                nextAlert = now.AddSeconds(rnd.Next(180, 480)); // then one every 3 to 8 minutes
             }
             bool wantRed = alert.Active;
             if (wantRed != rainRed)
