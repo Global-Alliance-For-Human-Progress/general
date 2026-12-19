@@ -111,85 +111,276 @@ namespace Lock
         }
     }
 
-    // Radar: a sweep, rings, and contacts that light up and fade. Position, size, speed and direction change each time.
+    // A background task shown as a progress bar that runs from start to finish: it speeds up, stalls
+    // now and then, and ends with a result line (or, rarely, a failure). Used by the feed panels.
+    class Job
+    {
+        public string Run, Done, Fail;
+        public double P, Speed, FailAt;
+        public bool Fails;
+        public int Stall;
+    }
+
+    class JobBoard
+    {
+        readonly Theme theme; readonly Random rnd;
+        public readonly List<Job> Active = new List<Job>();
+        DateTime next = DateTime.UtcNow.AddSeconds(1);
+
+        public JobBoard(Theme theme, Random rnd) { this.theme = theme; this.rnd = rnd; }
+
+        public static string Bar(double p)
+        {
+            int n = (int)Math.Max(0, Math.Min(20, p / 5));
+            return "[" + new string('#', n) + new string('-', 20 - n) + "] " + ((int)Math.Min(100, p)) + "%";
+        }
+
+        public void Step(List<string> sink)
+        {
+            DateTime now = DateTime.UtcNow;
+            if (Active.Count < 2 && now >= next)
+            {
+                string[] t = theme.Job(rnd);
+                Job j = new Job();
+                j.Run = t[0]; j.Done = t[1]; j.Fail = t[2];
+                j.Speed = 100.0 / (rnd.Next(3, 14) * 25.0);   // finishes in 3 to 14 seconds
+                j.Fails = rnd.Next(100) < 12;
+                j.FailAt = 25 + rnd.NextDouble() * 60;
+                Active.Add(j);
+                next = now.AddMilliseconds(rnd.Next(1500, 5000));
+            }
+            for (int i = Active.Count - 1; i >= 0; i--)
+            {
+                Job j = Active[i];
+                if (j.Stall > 0) { j.Stall--; continue; }
+                if (rnd.Next(70) == 0) j.Stall = rnd.Next(6, 30);
+                j.P += j.Speed * (0.4 + rnd.NextDouble() * 1.3);
+                if (j.Fails && j.P >= j.FailAt) { sink.Add("[WARN] " + j.Fail); Active.RemoveAt(i); }
+                else if (j.P >= 100) { sink.Add("[ OK ] " + j.Done); Active.RemoveAt(i); }
+            }
+        }
+    }
+
+    // Radar: a sweep over rings with compass marks, contacts that drift, leave trails and light up as the
+    // sweep passes, lock-ons, a contact table, and a sector scan that runs to completion and starts again.
     class RadarScene
     {
-        class Blip { public double A, D; public DateTime Born; public string Label; public Color C; }
+        class Blip
+        {
+            public double A, D, VA, VD;
+            public DateTime Born, Lit = DateTime.MinValue, LockStart;
+            public string Label; public int Cat; public bool Locked;
+            public List<PointF> Trail = new List<PointF>();
+        }
 
         readonly Random rnd; readonly Theme theme; readonly int w, h;
-        readonly float cx, cy, r; readonly double speed; readonly int rings;
-        double ang;
+        readonly float cx, cy, r; readonly double speed; readonly int rings, rangeMax;
+        double ang, swept, wanted;
+        bool done;
+        DateTime holdUntil, nextBlip = DateTime.UtcNow, nextLock = DateTime.UtcNow.AddSeconds(4), nextRead = DateTime.UtcNow;
         readonly List<Blip> blips = new List<Blip>();
-        DateTime nextBlip = DateTime.UtcNow;
-        string r1 = "", r2 = "", r3 = "", r4 = ""; DateTime nextRead = DateTime.UtcNow;
+        readonly List<float[]> specks = new List<float[]>(); // x, y, frames left
+        string r1 = "", r2 = "", r3 = "", r4 = "";
+        int frame;
+        public string Message;
 
         public RadarScene(Theme theme, Random rnd, int w, int h)
         {
             this.theme = theme; this.rnd = rnd; this.w = w; this.h = h;
-            r = Math.Min(w, h) * (0.30f + (float)rnd.NextDouble() * 0.12f);
-            cx = w * (0.38f + (float)rnd.NextDouble() * 0.3f);
-            cy = h * (0.47f + (float)rnd.NextDouble() * 0.08f);
-            speed = (0.03 + rnd.NextDouble() * 0.05) * (rnd.Next(2) == 0 ? 1 : -1);
+            r = Math.Min(w, h) * (0.27f + (float)rnd.NextDouble() * 0.04f);
+            cx = w * 0.47f; cy = h * 0.45f;
+            speed = (0.035 + rnd.NextDouble() * 0.04) * (rnd.Next(2) == 0 ? 1 : -1);
             rings = rnd.Next(3, 6);
+            rangeMax = new[] { 120, 250, 400, 800 }[rnd.Next(4)];
             ang = rnd.NextDouble() * 6.28;
+            wanted = rnd.Next(3, 6);
+            for (int i = 0; i < 8; i++) Spawn();
         }
+
+        void Spawn()
+        {
+            Blip b = new Blip();
+            b.A = rnd.NextDouble() * Math.PI * 2; b.D = 0.1 + rnd.NextDouble() * 0.85;
+            b.VA = (rnd.NextDouble() - 0.5) * 0.0016; b.VD = (rnd.NextDouble() - 0.5) * 0.0010;
+            b.Born = DateTime.UtcNow; b.Label = theme.BlipLabel(rnd); b.Cat = theme.PickClass(rnd);
+            blips.Add(b);
+        }
+
+        static double Wrap(double d)
+        {
+            d = d % (Math.PI * 2);
+            if (d > Math.PI) d -= Math.PI * 2;
+            if (d < -Math.PI) d += Math.PI * 2;
+            return d;
+        }
+
+        float BX(Blip b) { return cx + (float)(Math.Cos(b.A) * b.D * r); }
+        float BY(Blip b) { return cy + (float)(Math.Sin(b.A) * b.D * r); }
+        int Bearing(Blip b) { return (int)(((b.A * 180 / Math.PI) + 90 + 360) % 360); }
+        int Range(Blip b) { return (int)(b.D * rangeMax); }
 
         public void Step()
         {
-            ang += speed;
+            frame++;
+            ang += speed; swept += Math.Abs(speed);
             DateTime now = DateTime.UtcNow;
-            if (now >= nextBlip)
+
+            // the sector scan: a set number of full sweeps, then a result, then the next scan
+            if (!done && swept >= Math.PI * 2 * wanted)
             {
-                Blip b = new Blip();
-                b.A = rnd.NextDouble() * Math.PI * 2; b.D = 0.12 + rnd.NextDouble() * 0.85;
-                b.Born = now; b.Label = theme.BlipLabel(rnd); b.C = theme.ClassColors[theme.PickClass(rnd)];
-                blips.Add(b);
-                nextBlip = now.AddMilliseconds(rnd.Next(250, 1300));
+                done = true; holdUntil = now.AddSeconds(3.5);
+                int classified = blips.FindAll(delegate (Blip b) { return b.Cat > 0; }).Count;
+                Message = "[ OK ] SECTOR SCAN COMPLETE: " + blips.Count + " CONTACTS, " + classified + " FLAGGED";
             }
-            blips.RemoveAll(delegate (Blip b) { return (now - b.Born).TotalSeconds > 7; });
+            else if (done && now >= holdUntil)
+            {
+                done = false; swept = 0; wanted = rnd.Next(3, 6);
+                Message = "[ .. ] SECTOR SCAN STARTED: " + (int)wanted + " SWEEPS, RANGE " + rangeMax + " KM";
+            }
+
+            if (blips.Count < 22 && now >= nextBlip) { Spawn(); nextBlip = now.AddMilliseconds(rnd.Next(180, 800)); }
+            foreach (Blip b in blips)
+            {
+                b.A += b.VA; b.D += b.VD;
+                if (b.D < 0.08) { b.D = 0.08; b.VD = Math.Abs(b.VD); }
+                if (b.D > 0.98) { b.D = 0.98; b.VD = -Math.Abs(b.VD); }
+                if (frame % 4 == 0) { b.Trail.Add(new PointF(BX(b), BY(b))); if (b.Trail.Count > 14) b.Trail.RemoveAt(0); }
+                if (Math.Abs(Wrap(b.A - ang)) < Math.Abs(speed) * 1.6) b.Lit = now;
+            }
+            blips.RemoveAll(delegate (Blip b) { return (now - b.Born).TotalSeconds > 45; });
+
+            // lock-ons: bracket a contact, track it for a few seconds, then classify it
+            foreach (Blip b in blips)
+                if (b.Locked && (now - b.LockStart).TotalSeconds > 4.5)
+                {
+                    b.Locked = false;
+                    Message = "[ OK ] " + b.Label + " TRACK CLASSIFIED " + theme.VerdictNames[b.Cat];
+                }
+            if (now >= nextLock)
+            {
+                List<Blip> pool = blips.FindAll(delegate (Blip b) { return !b.Locked && (now - b.Lit).TotalSeconds < 5; });
+                if (pool.Count > 0)
+                {
+                    Blip b = pool[rnd.Next(pool.Count)];
+                    b.Locked = true; b.LockStart = now;
+                    Message = "[ .. ] LOCK ON " + b.Label + " BRG " + Bearing(b).ToString("000") + " RNG " + Range(b) + " KM";
+                }
+                nextLock = now.AddMilliseconds(rnd.Next(4500, 9000));
+            }
+
+            // clutter: faint specks that appear and vanish
+            if (rnd.Next(3) == 0) specks.Add(new float[] { cx + (float)(rnd.NextDouble() * 2 - 1) * r, cy + (float)(rnd.NextDouble() * 2 - 1) * r, rnd.Next(8, 40) });
+            for (int i = specks.Count - 1; i >= 0; i--) { specks[i][2]--; if (specks[i][2] <= 0) specks.RemoveAt(i); }
+
             if (now >= nextRead)
             {
-                r1 = "BEARING  " + rnd.Next(0, 360).ToString("000");
-                r2 = "RANGE    " + rnd.Next(10, 999) + " KM";
+                r1 = "SWEEP    " + ((int)(((ang * 180 / Math.PI) + 90 + 360) % 360)).ToString("000") + " DEG";
+                r2 = "RANGE    " + rangeMax + " KM";
                 r3 = "CONTACTS " + blips.Count;
-                r4 = "SWEEP    " + (Math.Abs(speed) * 25 * 60 / 6.28).ToString("0.0") + " RPM";
-                nextRead = now.AddMilliseconds(350);
+                r4 = "LOCKS    " + blips.FindAll(delegate (Blip b) { return b.Locked; }).Count;
+                nextRead = now.AddMilliseconds(250);
             }
         }
 
         public void Draw(Graphics g, Look look)
         {
             Color ac = theme.Accent;
+            DateTime now = DateTime.UtcNow;
             using (Pen p = new Pen(Color.FromArgb(70, ac), 1f))
             {
-                for (int i = 1; i <= rings; i++) { float rr = r * i / rings; g.DrawEllipse(p, cx - rr, cy - rr, rr * 2, rr * 2); }
+                for (int i = 1; i <= rings; i++)
+                {
+                    float rr = r * i / rings;
+                    g.DrawEllipse(p, cx - rr, cy - rr, rr * 2, rr * 2);
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(130, ac))) g.DrawString((rangeMax * i / rings) + " KM", look.Tiny, b, cx + 4, cy - rr + 2);
+                }
                 g.DrawLine(p, cx - r, cy, cx + r, cy); g.DrawLine(p, cx, cy - r, cx, cy + r);
+                for (int deg = 0; deg < 360; deg += 10)
+                {
+                    double a = (deg - 90) * Math.PI / 180;
+                    float len = deg % 30 == 0 ? 14 : 7;
+                    g.DrawLine(p, cx + (float)Math.Cos(a) * r, cy + (float)Math.Sin(a) * r, cx + (float)Math.Cos(a) * (r + len), cy + (float)Math.Sin(a) * (r + len));
+                    if (deg % 30 == 0)
+                        using (SolidBrush b = new SolidBrush(Color.FromArgb(150, ac)))
+                            g.DrawString(deg.ToString("000"), look.Tiny, b, cx + (float)Math.Cos(a) * (r + 32) - 10, cy + (float)Math.Sin(a) * (r + 32) - 7);
+                }
             }
-            float deg = (float)(ang * 180 / Math.PI);
+            foreach (float[] sp in specks)
+                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)Math.Min(160, sp[2] * 6), ac))) g.FillRectangle(b, sp[0], sp[1], 2, 2);
+
+            float deg2 = (float)(ang * 180 / Math.PI);
             float dir = speed > 0 ? -1f : 1f;
             for (int i = 0; i < 26; i++)
                 using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(95 * (1 - i / 26.0)), ac)))
-                    g.FillPie(b, cx - r, cy - r, r * 2, r * 2, deg + dir * (i + 1) * 2.4f - (dir < 0 ? 0 : 2.4f), 2.4f);
+                    g.FillPie(b, cx - r, cy - r, r * 2, r * 2, deg2 + dir * (i + 1) * 2.4f - (dir < 0 ? 0 : 2.4f), 2.4f);
             using (Pen sw = new Pen(Color.FromArgb(230, ac), 2f))
                 g.DrawLine(sw, cx, cy, cx + (float)Math.Cos(ang) * r, cy + (float)Math.Sin(ang) * r);
-            DateTime now = DateTime.UtcNow;
+
             foreach (Blip b in blips)
             {
-                double age = (now - b.Born).TotalSeconds;
-                int a = (int)Math.Max(0, 255 * (1 - age / 7));
-                float x = cx + (float)(Math.Cos(b.A) * b.D * r), y = cy + (float)(Math.Sin(b.A) * b.D * r);
-                float ring = 5 + (float)Math.Min(age, 2) * 8;
-                using (Pen rp = new Pen(Color.FromArgb(a / 2, b.C), 1.5f)) g.DrawEllipse(rp, x - ring, y - ring, ring * 2, ring * 2);
-                using (SolidBrush fb = new SolidBrush(Color.FromArgb(a, b.C))) g.FillEllipse(fb, x - 4, y - 4, 8, 8);
-                if (age < 5) using (SolidBrush fb = new SolidBrush(Color.FromArgb(a, b.C))) g.DrawString(b.Label, look.Tiny, fb, x + 9, y - 8);
+                Color c = theme.ClassColors[b.Cat];
+                double since = b.Lit == DateTime.MinValue ? 99 : (now - b.Lit).TotalSeconds;
+                double bright = Math.Max(0.14, 1 - since / 3.5);
+                float x = BX(b), y = BY(b);
+                if (b.Trail.Count > 1)
+                    using (Pen tp = new Pen(Color.FromArgb((int)(120 * bright), c), 1f)) g.DrawLines(tp, b.Trail.ToArray());
+                using (SolidBrush fb = new SolidBrush(Color.FromArgb((int)(255 * bright), c))) g.FillEllipse(fb, x - 4, y - 4, 8, 8);
+                if (since < 1.0) using (Pen rp = new Pen(Color.FromArgb((int)(180 * (1 - since)), c), 1.5f)) g.DrawEllipse(rp, x - 4 - (float)since * 14, y - 4 - (float)since * 14, 8 + (float)since * 28, 8 + (float)since * 28);
+                if (bright > 0.4 || b.Locked)
+                    using (SolidBrush fb = new SolidBrush(Color.FromArgb((int)(255 * Math.Max(bright, 0.5)), c))) g.DrawString(b.Label, look.Tiny, fb, x + 9, y - 8);
+                if (b.Locked)
+                {
+                    double t = (now - b.LockStart).TotalSeconds;
+                    float s = 22 + (float)Math.Max(0, 1 - t * 3) * 26;
+                    using (Pen lp = new Pen(Theme.Red, 2f))
+                    {
+                        float l = 8;
+                        g.DrawLine(lp, x - s, y - s, x - s + l, y - s); g.DrawLine(lp, x - s, y - s, x - s, y - s + l);
+                        g.DrawLine(lp, x + s, y - s, x + s - l, y - s); g.DrawLine(lp, x + s, y - s, x + s, y - s + l);
+                        g.DrawLine(lp, x - s, y + s, x - s + l, y + s); g.DrawLine(lp, x - s, y + s, x - s, y + s - l);
+                        g.DrawLine(lp, x + s, y + s, x + s - l, y + s); g.DrawLine(lp, x + s, y + s, x + s, y + s - l);
+                    }
+                    using (Pen dp = new Pen(Color.FromArgb(120, Theme.Red), 1f)) { dp.DashStyle = DashStyle.Dash; g.DrawLine(dp, cx, cy, x, y); }
+                    string info = "LOCK  " + b.Label + "  BRG " + Bearing(b).ToString("000") + "  RNG " + Range(b);
+                    SizeF ls = g.MeasureString(info, look.Tiny);
+                    using (SolidBrush strip = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(strip, x + s + 4, y - s, ls.Width, 15);
+                    using (SolidBrush rb = new SolidBrush(Theme.Red)) g.DrawString(info, look.Tiny, rb, x + s + 4, y - s);
+                }
             }
-            Rectangle box = new Rectangle(36, 36, 250, 112);
+
+            // top-left panel: readouts and the sector scan progress
+            Rectangle box = new Rectangle(36, 36, 290, 168);
             g.FillRectangle(look.Panel, box); g.DrawRectangle(look.Border, box);
             using (SolidBrush b = new SolidBrush(Theme.Green))
             {
                 g.DrawString("RADAR  //  LONG RANGE", look.Tiny, b, 50, 44);
                 g.DrawString(r1, look.Term, b, 50, 64); g.DrawString(r2, look.Term, b, 50, 83);
                 g.DrawString(r3, look.Term, b, 50, 102); g.DrawString(r4, look.Term, b, 50, 121);
+                double pct = Math.Min(100, swept / (Math.PI * 2 * wanted) * 100);
+                if (done && (Environment.TickCount / 400) % 2 == 0) { }
+                else g.DrawString(done ? "SECTOR SCAN COMPLETE" : "SECTOR SCAN  " + (int)Math.Min(wanted, swept / (Math.PI * 2) + 1) + "/" + (int)wanted, look.Small, b, 50, 146);
+                g.DrawString(JobBoard.Bar(pct), look.Small, b, 50, 166);
+            }
+
+            // right: contact table, brightest first
+            List<Blip> sorted = new List<Blip>(blips);
+            sorted.Sort(delegate (Blip a, Blip b2) { return (b2.Locked ? 1 : 0) != (a.Locked ? 1 : 0) ? (b2.Locked ? 1 : 0).CompareTo(a.Locked ? 1 : 0) : b2.Lit.CompareTo(a.Lit); });
+            int rows = Math.Min(sorted.Count, 14);
+            Rectangle tb = new Rectangle(w - 36 - 400, 110, 400, rows * 22 + 44);
+            g.FillRectangle(look.Panel, tb); g.DrawRectangle(look.Border, tb);
+            using (SolidBrush b = new SolidBrush(Theme.Green)) g.DrawString("CONTACTS  //  " + blips.Count + "   LABEL        BRG   RNG   CLASS", look.Tiny, b, tb.X + 12, tb.Y + 8);
+            for (int i = 0; i < rows; i++)
+            {
+                Blip b = sorted[i];
+                using (SolidBrush fb = new SolidBrush(theme.ClassColors[b.Cat]))
+                {
+                    float yy = tb.Y + 28 + i * 22;
+                    g.FillRectangle(fb, tb.X + 12, yy + 4, 8, 8);
+                    g.DrawString(b.Label, look.Term, fb, tb.X + 26, yy);
+                    g.DrawString(Bearing(b).ToString("000"), look.Term, fb, tb.X + 176, yy);
+                    g.DrawString(Range(b).ToString(), look.Term, fb, tb.X + 226, yy);
+                    g.DrawString(b.Locked ? "LOCKED" : theme.VerdictNames[b.Cat], look.Small, fb, tb.X + 284, yy + 1);
+                }
             }
         }
     }
@@ -277,7 +468,7 @@ namespace Lock
         readonly Random rnd; readonly Theme theme; readonly int w, h;
         readonly List<Col> cols = new List<Col>();
         readonly int lineH = 18, colW = 440, rowsNeeded;
-        Rectangle scan; DateTime nextScan = DateTime.UtcNow; string scanText = "";
+        Rectangle scan; double scanP; DateTime foundUntil = DateTime.MinValue; string scanAddr = "", scanText = "";
 
         public HexWall(Theme theme, Random rnd, int w, int h)
         {
@@ -310,12 +501,22 @@ namespace Lock
                 c.Off += c.Speed;
                 while (c.Off >= lineH) { c.Off -= lineH; c.Rows.RemoveAt(c.Rows.Count - 1); c.Rows.Insert(0, NewRow()); }
             }
-            if (DateTime.UtcNow >= nextScan)
+            DateTime now = DateTime.UtcNow;
+            if (now < foundUntil) return; // holding on the match for a moment
+            if (scanP <= 0 || scanP >= 100)
             {
                 scan = new Rectangle(rnd.Next(20, Math.Max(21, w - 460)), rnd.Next(90, Math.Max(91, h - 200)), rnd.Next(240, 440), rnd.Next(60, 170));
-                scanText = "SCANNING 0x" + rnd.Next(0, 0xFFFFFF).ToString("X6") + "  MATCH " + rnd.Next(60, 100) + "%";
-                nextScan = DateTime.UtcNow.AddMilliseconds(rnd.Next(900, 2400));
+                scanAddr = "0x" + rnd.Next(0, 0xFFFFFF).ToString("X6");
+                scanP = 0.1;
             }
+            scanP += 0.8 + rnd.NextDouble() * 2.2;
+            if (scanP >= 100)
+            {
+                scanP = 100;
+                scanText = "MATCH FOUND " + scanAddr + "  " + rnd.Next(4, 4096) + " BYTES";
+                foundUntil = now.AddMilliseconds(1400);
+            }
+            else scanText = "SCANNING " + scanAddr + "  " + (int)scanP + "%";
         }
 
         public void Draw(Graphics g, Look look)
@@ -333,7 +534,8 @@ namespace Lock
                         g.DrawString(row, look.Small, b, x, i * lineH - lineH + c.Off);
                 }
             }
-            using (Pen p = new Pen(theme.Accent, 2f)) g.DrawRectangle(p, scan);
+            bool found = DateTime.UtcNow < foundUntil;
+            using (Pen p = new Pen(found ? Color.White : theme.Accent, found ? 4f : 2f)) g.DrawRectangle(p, scan);
             using (SolidBrush strip = new SolidBrush(Color.FromArgb(200, 0, 0, 0)))
             using (SolidBrush b = new SolidBrush(theme.Accent))
             {
@@ -344,13 +546,17 @@ namespace Lock
         }
     }
 
-    // Typing terminal: commands typed a character at a time, then bursts of output, then a pause.
+    // Typing terminal: commands typed a character at a time, then bursts of output, sometimes a job whose
+    // progress bar runs to completion in place (or fails), then a pause.
     class TypeTerm
     {
         readonly Random rnd; readonly Theme theme; readonly int w, h;
         readonly List<string> lines = new List<string>();
         string target = "", typing = "", prompt = "";
-        int phase, burst;
+        int phase, burst, jobIdx = -1;
+        string[] jobT = new string[3];
+        double jobP, jobSpeed, jobFailAt;
+        bool jobFails;
         DateTime next = DateTime.UtcNow;
 
         public TypeTerm(Theme theme, Random rnd, int w, int h)
@@ -366,6 +572,26 @@ namespace Lock
             target = theme.Command(rnd); typing = ""; phase = 0;
         }
 
+        void StartJob(DateTime now)
+        {
+            jobT = theme.Job(rnd);
+            jobP = 0; jobSpeed = 0.5 + rnd.NextDouble() * 1.6;
+            jobFails = rnd.Next(100) < 12; jobFailAt = 25 + rnd.NextDouble() * 60;
+            lines.Add(jobT[0] + " " + JobBoard.Bar(0));
+            jobIdx = lines.Count - 1;
+            phase = 3; next = now.AddMilliseconds(40);
+        }
+
+        void AdvanceJob(DateTime now)
+        {
+            jobP += jobSpeed * (0.3 + rnd.NextDouble() * 1.4);
+            next = now.AddMilliseconds(rnd.Next(25) == 0 ? rnd.Next(200, 700) : 40); // the odd stall
+            if (jobIdx < 0 || jobIdx >= lines.Count) { phase = 2; next = now.AddMilliseconds(600); return; }
+            if (jobFails && jobP >= jobFailAt) { lines[jobIdx] = "[WARN] " + jobT[2]; jobIdx = -1; phase = 2; next = now.AddMilliseconds(rnd.Next(700, 1800)); }
+            else if (jobP >= 100) { lines[jobIdx] = "[ OK ] " + jobT[1]; jobIdx = -1; phase = 2; next = now.AddMilliseconds(rnd.Next(600, 1600)); }
+            else lines[jobIdx] = jobT[0] + " " + JobBoard.Bar(jobP);
+        }
+
         public void Step()
         {
             DateTime now = DateTime.UtcNow;
@@ -379,7 +605,7 @@ namespace Lock
                 }
                 else
                 {
-                    lines.Add(prompt + target); phase = 1; burst = rnd.Next(4, 18); next = now.AddMilliseconds(rnd.Next(150, 600));
+                    lines.Add(prompt + target); phase = 1; burst = rnd.Next(3, 12); next = now.AddMilliseconds(rnd.Next(150, 600));
                 }
             }
             else if (phase == 1)
@@ -387,10 +613,15 @@ namespace Lock
                 int k = rnd.Next(1, 4);
                 for (int i = 0; i < k && burst > 0; i++, burst--) lines.Add(theme.Line(rnd));
                 next = now.AddMilliseconds(rnd.Next(20, 70));
-                if (burst <= 0) { phase = 2; next = now.AddMilliseconds(rnd.Next(500, 1800)); }
+                if (burst <= 0)
+                {
+                    if (rnd.Next(100) < 55) StartJob(now);
+                    else { phase = 2; next = now.AddMilliseconds(rnd.Next(500, 1800)); }
+                }
             }
+            else if (phase == 3) AdvanceJob(now);
             else NewCommand();
-            while (lines.Count > 200) lines.RemoveAt(0);
+            while (lines.Count > 200) { lines.RemoveAt(0); if (jobIdx >= 0) jobIdx--; }
         }
 
         public void Draw(Graphics g, Look look)
@@ -402,7 +633,7 @@ namespace Lock
                     g.DrawString(lines[i], look.TermBig, b, 40, 100 + (i - start) * lineH);
             bool cur = (Environment.TickCount / 450) % 2 == 0;
             using (SolidBrush b = new SolidBrush(Color.FromArgb(210, 255, 220)))
-                g.DrawString(prompt + typing + (cur ? "█" : " "), look.TermBig, b, 40, 100 + Math.Min(rows, lines.Count - start) * lineH);
+                g.DrawString(prompt + typing + (cur ? "\u2588" : " "), look.TermBig, b, 40, 100 + Math.Min(rows, lines.Count - start) * lineH);
         }
     }
 }

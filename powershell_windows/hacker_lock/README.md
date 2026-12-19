@@ -13,31 +13,34 @@ Win+L, so your sign-in, password or PIN, is always asked for; it does not rely o
 | Traces | A trace follows the links from one number to another and classifies the one it reaches | A trace follows a charging session from the plug to Ampeco, Chargebee and an Odoo invoice |
 | The feed | The Machine's analysis lines mixed with hacking commands | OCPP and OCPI messages, Ampeco / Chargebee / Odoo events, hacking commands and the Machine's verdicts |
 
-## It never repeats the same thing
+## Each display always shows the same thing
 
-Every display runs its own **scene director**. It picks a scene at random, holds it for 11 to 25
-seconds, then glitches into another. No two displays show the same scene at the same time.
+Every display keeps its own scene for good, so screen 1 is always the same kind of screen:
 
-| Scene | What it is |
-| --- | --- |
-| Main | Rain, the live graph behind it, a log panel in a random corner, and a lock message that wanders across the screen |
-| Graph | A large live graph over dimmed rain with a live list (left or right at random) |
-| Backend | A full-height event feed beside drifting nodes that flare red |
-| Card | A charging session counting up to an invoice (Charge Lock), or a number received with analysis bars (Hacker Lock) |
-| Radar | A sweep over rings, contacts that light up and fade; position, size, speed and direction change every time |
-| Scope | Five to eight oscilloscope channels, each a different signal, with the odd spike |
-| Hex wall | Columns of memory dump scrolling at different speeds, hot rows, and a roaming scan box |
-| Terminal | Commands typed a character at a time, then bursts of output |
+| Display | Scene | What it is |
+| --- | --- | --- |
+| 1 | Main | Rain, the live graph behind it, a log panel in a random corner, and a lock message that wanders across the screen |
+| 2 | Graph | A large live graph over dimmed rain with a live list (left or right at random) |
+| 3 | Radar | Rain falling behind a radar: compass ring, contacts that drift and leave trails and light up as the sweep passes, lock-ons with brackets, a live contact table, a feed panel, and a sector scan that runs its sweeps to 100%, reports a result and starts again |
+| 4 | Backend | A full-height event feed beside drifting nodes that flare red |
+| 5 | Scope | Five to eight oscilloscope channels, each a different signal, with the odd spike |
+| 6 | Hex wall | Columns of memory dump scrolling at different speeds, hot rows, and a roaming scan box that scans to 100% and reports a match |
+| 7 | Terminal | Commands typed a character at a time, then bursts of output and progress bars |
+| 8 | Card | A charging session counting up to an invoice (Charge Lock), or a number received searched against each source in turn (Hacker Lock) |
 
-On top of that, nothing stays still:
+A ninth display starts the list again. What happens inside a scene is random and never repeats:
 
-- The graph keeps changing: charge points / numbers drop out and new ones arrive, links move to a
-  new parent, up to three traces run at once, and the camera slowly zooms and pans. Each time a
-  graph scene starts, it is built fresh with a different size and shape.
-- Random screen glitches (torn strips, flicker, a bright band rolling down) and a fade between scenes.
-- Random red alerts interrupt whatever is showing for a few seconds ("FAULT DETECTED: CP-4838",
-  "THREAT DETECTED", the rain turns red), every 30 to 75 seconds.
-- The rain speeds up, slows down and surges.
+- **Real progress.** Scans and jobs run from 0% to 100% at an uneven pace (they speed up and stall),
+  then turn into a result line ("[ OK ] 187 payments reconciled", "scan of 10.0.4.0/24 complete: 14
+  hosts, 3 open ports"). A few fail instead ("[WARN] ... source timed out"). Nothing sits on a
+  random percentage.
+- **A living graph.** Charge points / numbers drop out and new ones arrive, links move to a new
+  parent, up to three traces run at once, and the camera slowly zooms and pans. Each graph is built
+  fresh with a different size and shape.
+- **Glitches and alerts.** Random screen glitches (torn strips, flicker, a bright band rolling down),
+  and every 30 to 75 seconds a red alert interrupts for a few seconds ("FAULT DETECTED: CP-4838",
+  "THREAT DETECTED", the rain turns red) before the display goes back to its own scene.
+- **The rain** speeds up, slows down and surges.
 
 ## Using them
 
@@ -56,7 +59,7 @@ Remove (restores your old settings): `pwsh -File uninstall.ps1`
 
 `HackerLock.exe /render shot.png 4 6` draws scene 4 (radar) after 6 seconds of animation straight
 into a picture file. No window is created, so it never appears on screen or steals keystrokes.
-Scenes are 0 Main, 1 Graph, 2 Backend, 3 Card, 4 Radar, 5 Scope, 6 Hex wall, 7 Terminal. (`/t` runs
+Scene numbers for `/render`: 0 Main, 1 Graph, 2 Backend, 3 Card, 4 Radar, 5 Scope, 6 Hex wall, 7 Terminal. (`/t` runs
 the real full-screen saver for 9 seconds, which does take over the display; use `/render` instead.)
 
 ## Sources

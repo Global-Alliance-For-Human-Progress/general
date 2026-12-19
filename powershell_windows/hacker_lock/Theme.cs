@@ -19,6 +19,7 @@ namespace Lock
         public Func<Random, string> Line, Command, BlipLabel, AlertText, NodeName;
         public Func<string, Color> LineColor;
         public Func<Random, int, string, string[]> EventLines; // (rnd, new class, node name)
+        public Func<Random, string[]> Job;                     // {running text, done text, failed text}
 
         public static readonly Color Pale = Color.FromArgb(222, 228, 234);
         public static readonly Color Green = Color.FromArgb(70, 255, 120);
@@ -41,6 +42,34 @@ namespace Lock
         static string Pick(Random rnd, string[] a) { return a[rnd.Next(a.Length)]; }
         static string Ssn(Random rnd) { return rnd.Next(100, 999) + "-" + rnd.Next(10, 99) + "-" + rnd.Next(1000, 9999); }
         static string HexLine(Random rnd) { return "0x" + Hex(rnd, 8) + "  " + Hex(rnd, 2) + " " + Hex(rnd, 2) + " " + Hex(rnd, 2) + " " + Hex(rnd, 2) + " " + Hex(rnd, 2) + " " + Hex(rnd, 2) + " " + Hex(rnd, 2) + " " + Hex(rnd, 2); }
+
+        static string[] PoiJob(Random rnd)
+        {
+            switch (rnd.Next(7))
+            {
+                case 0: { string net = "10." + rnd.Next(0, 255) + "." + rnd.Next(0, 255) + ".0/24"; return new[] { "scanning " + net, "scan of " + net + " complete: " + rnd.Next(3, 60) + " hosts, " + rnd.Next(1, 30) + " open ports", "scan of " + net + " aborted: host unreachable" }; }
+                case 1: return new[] { "decrypting handshake", "handshake decrypted, key recovered (" + Hex(rnd, 8) + ")", "handshake decryption failed: capture corrupt" };
+                case 2: { string src = Pick(rnd, PoiSources); return new[] { "cross-referencing " + src, src + ": " + rnd.Next(2, 90) + " matches linked", src + ": source timed out" }; }
+                case 3: return new[] { "downloading vault.bin", "vault.bin saved (" + (rnd.Next(10, 90) / 10.0).ToString("0.0") + " MB)", "vault.bin transfer failed: connection reset" };
+                case 4: { string ip = Ip(rnd); return new[] { "triangulating " + ip, "position of " + ip + " fixed to " + rnd.Next(2, 40) + " m", "signal from " + ip + " lost" }; }
+                case 5: return new[] { "running facial match batch", rnd.Next(5, 400) + " faces matched, " + rnd.Next(0, 6) + " flagged", "facial match batch aborted: feed offline" };
+                default: return new[] { "building behaviour model", "behaviour model updated, " + rnd.Next(2, 400) + " new patterns", "behaviour model build failed: not enough data" };
+            }
+        }
+
+        static string[] EvJob(Random rnd)
+        {
+            switch (rnd.Next(7))
+            {
+                case 0: { int n = rnd.Next(80, 400); return new[] { "firmware push fleet ac-22kw", "firmware installed on " + n + " charge points", rnd.Next(5, 40) + " charge points failed, retry queued" }; }
+                case 1: return new[] { "syncing sessions Ampeco to Chargebee", rnd.Next(100, 900) + " sessions synced to Chargebee", "sync stopped: Chargebee rate limit" };
+                case 2: return new[] { "posting invoices to Odoo", rnd.Next(20, 300) + " invoices posted to Odoo", "posting stopped: Odoo timeout" };
+                case 3: { string hub = Pick(rnd, EvPartners); return new[] { "importing OCPI CDRs from " + hub, rnd.Next(50, 600) + " CDRs imported from " + hub, "CDR import from " + hub + " failed: bad signature" }; }
+                case 4: { string city = Pick(rnd, EvCities); return new[] { "load balancing site " + city, "site " + city + " limit set to " + rnd.Next(2, 9) * 100 + "A", "load balancing for " + city + " rejected: meter offline" }; }
+                case 5: return new[] { "rating usage in Chargebee", rnd.Next(100, 900) + " usage records rated", "rating failed: tariff peak-2026 missing" };
+                default: return new[] { "reconciling payments in Odoo", rnd.Next(20, 250) + " payments reconciled", "reconcile blocked: duplicate payment reference" };
+            }
+        }
 
         public static Theme ForExecutable(string exeName)
         {
@@ -78,9 +107,7 @@ namespace Lock
                 case 5: return "[ .. ] scanning " + Ip(rnd) + ":" + new[] { 22, 80, 443, 3389, 8080, 5432 }[rnd.Next(6)];
                 case 6: return HexLine(rnd);
                 case 7: return "[WARN] " + Pick(rnd, PoiWarns);
-                case 8:
-                    int pct = rnd.Next(5, 100), filled = pct / 5;
-                    return "decrypting handshake [" + new string('#', filled) + new string('-', 20 - filled) + "] " + pct + "%";
+                case 8: return "[ OK ] " + Pick(rnd, PoiOks);
                 case 9: return "[SYS] SURVEILLANCE NODES ONLINE: " + rnd.Next(41000, 49999);
                 case 10: return "[CAM " + rnd.Next(1, 99).ToString("00") + "] SUBJECT " + rnd.Next(1000, 9999) + " ACQUIRED";
                 case 11: return "[ID ] FACIAL MATCH " + (88 + rnd.NextDouble() * 11).ToString("0.0") + "%  RECORD LINKED";
@@ -150,6 +177,7 @@ namespace Lock
                 return new[] { "THREAT DETECTED", "UNKNOWN SUBJECT ACQUIRED", "RELEVANT NUMBER LOST", "SURVEILLANCE GAP DETECTED", "UNAUTHORIZED ADMIN ACCESS", "PERPETRATOR IDENTIFIED" }[r.Next(6)];
             };
             t.EventLines = PoiEvent;
+            t.Job = PoiJob;
             t.LineColor = PoiColor;
             return t;
         }
@@ -273,6 +301,7 @@ namespace Lock
                 return new[] { "FAULT DETECTED: " + Cp(r), "TOKEN CLONING SUSPECTED", "OVERCURRENT: SITE " + Pick(r, EvCities), "ROAMING PARTNER OFFLINE", "UNAUTHORIZED ADMIN ACCESS", "GRID LIMIT EXCEEDED" }[r.Next(6)];
             };
             t.EventLines = EvEvent;
+            t.Job = EvJob;
             t.LineColor = EvColor;
             return t;
         }
