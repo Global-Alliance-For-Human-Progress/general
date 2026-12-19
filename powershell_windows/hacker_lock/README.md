@@ -14,7 +14,7 @@ wake within a few seconds.
 | Display | Shows |
 | --- | --- |
 | Primary | Matrix rain, hacking terminal, relationship graph behind it, SESSION LOCKED |
-| Next (left to right) | RELATIONSHIP GRAPH: a large live graph with a live subject list (threats first) |
+| Next (left to right) | RELATIONSHIP GRAPH: a large live graph over dimmed Matrix rain, with a live subject list (threats first) |
 | Next | NETWORK: a full-height terminal beside a drifting node graph |
 | Next | NUMBERS: rain with a "number received" card and analysis bars |
 
