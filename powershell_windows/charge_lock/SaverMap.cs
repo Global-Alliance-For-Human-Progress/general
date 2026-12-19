@@ -66,7 +66,7 @@ namespace Lock
         {
             float regionW = gx1 - gx0, regionH = Height - 215;
             // The view always spans the same latitudes; how much of east and west it shows follows the shape of the screen.
-            const double latSpan = 3.7, latMin = 44.95;
+            const double latSpan = 2.6, latMin = 45.55;
             double lonSpan = Math.Max(5.6, Math.Min(10.6, latSpan * (regionW / regionH) / 0.684));
             mapK = (float)Math.Min(regionW / (lonSpan * 0.684), regionH / latSpan) * 0.97f;
             mapX0 = gx0 + (regionW - (float)(lonSpan * 0.684) * mapK) / 2f;
@@ -100,7 +100,7 @@ namespace Lock
             {
                 Site st = Swiss.Sites[d];
                 PointF pt = Proj(st.Lon, st.Lat);
-                if (pt.X < gx0 + 14 || pt.X > gx1 - 14 || pt.Y < mapTop || pt.Y > mapBottom) continue;
+                if (pt.X < gx0 + 14 || pt.X > gx1 - 14 || pt.Y < mapTop || pt.Y > mapBottom || (pt.X > gx1 - 450 && pt.Y > mapBottom - 125)) continue; // the corner is kept free for the numbers
                 Subject site = NewHub(1, st.Name, st.Country == 0 ? Theme.Pale : Muted, pt.X, pt.Y);
                 site.Id = d; site.Country = st.Country; site.Minor = !st.Label;
                 site.BX = pt.X; site.BY = pt.Y; site.Ph = (float)(rnd.NextDouble() * 6.28);
@@ -115,7 +115,7 @@ namespace Lock
             {
                 Plant pl = Swiss.Plants[d];
                 PointF pt = Proj(pl.Lon, pl.Lat);
-                if (pt.X < gx0 + 14 || pt.X > gx1 - 14 || pt.Y < mapTop || pt.Y > mapBottom) continue;
+                if (pt.X < gx0 + 14 || pt.X > gx1 - 14 || pt.Y < mapTop || pt.Y > mapBottom || (pt.X > gx1 - 450 && pt.Y > mapBottom - 125)) continue; // the corner is kept free for the numbers
                 Color col = pl.Kind == 0 ? Theme.Yellow : pl.Kind == 1 ? Theme.EvCyan : Theme.Amber;
                 Subject p = NewHub(3, pl.Name, col, pt.X, pt.Y);
                 p.Id = d; p.Minor = !pl.Label; p.BX = pt.X; p.BY = pt.Y; p.Ph = (float)(rnd.NextDouble() * 6.28);
