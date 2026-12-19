@@ -1,13 +1,14 @@
 # Chooses the place Hacker Lock shows on its map. Without a choice it uses where Windows' location
-# service says the computer is, then the country of your Windows region, then Switzerland.
+# service says the computer is (asked at each start), then the country of your Windows region, then Switzerland.
 # Everything stays on this computer: the choice is a small file in %LOCALAPPDATA%\LockSavers.
 #
 #   pwsh -File set-place.ps1 -Name Zurich        a city from the built-in list (biggest match)
 #   pwsh -File set-place.ps1 -Lat 47.37 -Lon 8.54
-#   pwsh -File set-place.ps1 -Auto               follow Windows' location service: asks it now, and the saver asks again at each start
-#   pwsh -File set-place.ps1 -Clear              forget the choices again
+#   pwsh -File set-place.ps1 -Auto               follow Windows' location service again (the default): asks it now
+#   pwsh -File set-place.ps1 -Region             stop asking for the location; use the country of your Windows region
+#   pwsh -File set-place.ps1 -Clear              forget the choices (back to following the location)
 #   pwsh -File set-place.ps1 -Show               say what is set
-param([string]$Name, [double]$Lat = [double]::NaN, [double]$Lon = [double]::NaN, [switch]$Auto, [switch]$Clear, [switch]$Show)
+param([string]$Name, [double]$Lat = [double]::NaN, [double]$Lon = [double]::NaN, [switch]$Auto, [switch]$Region, [switch]$Clear, [switch]$Show)
 $ErrorActionPreference = 'Stop'
 $shared = Join-Path $env:LOCALAPPDATA 'LockSavers'
 $manualFile = Join-Path $shared 'place.txt'
@@ -19,6 +20,7 @@ if ($Show) {
     if (-not (Test-Path $manualFile) -and -not (Test-Path $autoFile)) { 'No place set: Windows region, then Switzerland.' }
     return
 }
+if ($Region) { Set-Content $manualFile 'region'; Remove-Item $autoFile -ErrorAction SilentlyContinue; 'Done: the location is no longer asked for; Hacker Lock uses the country of your Windows region.'; return }
 if ($Clear) { Remove-Item $manualFile, $autoFile -ErrorAction SilentlyContinue; 'Cleared.'; return }
 
 if ($Auto) {

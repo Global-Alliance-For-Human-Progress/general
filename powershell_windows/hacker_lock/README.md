@@ -30,16 +30,18 @@ Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver
 
 ## Where it shows
 
-In order: a place you set yourself, the place Windows' own location service reported (only if you chose
-`-Auto` below: then it asks again in the background each time it starts, so it follows you when you
-travel), the country of your Windows region, and Switzerland. The saver never reads your location unless
-you ask for it, and nothing is sent anywhere; the place is a small file in `%LOCALAPPDATA%\LockSavers`.
-Windows' location can be rough (it may put you just over a border), so `-Name` is the more predictable choice.
+In order: a place you set yourself, where Windows' own location service says you are, the country of
+your Windows region, and Switzerland. The location is asked for each time the saver starts (the very
+first time it waits a few seconds for the answer), so the map follows you when you travel; if Windows
+cannot answer, the last answer is used. Nothing is sent anywhere: the answer is a small file in
+`%LOCALAPPDATA%\LockSavers`. Setting a place yourself, or `-Region`, stops the location being asked for.
+Windows' location can be rough (it may put you just over a border), so `-Name` is the predictable choice.
 
     pwsh -File set-place.ps1 -Name Zurich              a city from the built-in list
     pwsh -File set-place.ps1 -Lat 47.37 -Lon 8.54
-    pwsh -File set-place.ps1 -Auto                     follow Windows' location service (asks it now and at each start)
-    pwsh -File set-place.ps1 -Clear                    forget the choices
+    pwsh -File set-place.ps1 -Auto                     follow Windows' location service again (the default)
+    pwsh -File set-place.ps1 -Region                   stop asking for the location; use your Windows region
+    pwsh -File set-place.ps1 -Clear                    forget the choices (back to following the location)
     pwsh -File set-place.ps1 -Show                     say what is set
 
 The engine (scenes, glitches, radar, scope, lock switch and so on) is shared with Charge Lock and

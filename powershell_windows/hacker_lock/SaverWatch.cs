@@ -61,7 +61,10 @@ namespace Lock
         readonly List<PointF[]> wLakes = new List<PointF[]>();
         readonly List<object[]> wCountryLabels = new List<object[]>();   // text, position, is it home
         int hubEnd;
-        Bitmap landBmp;   // the map, painted once
+        Bitmap landBmp;   // the map, painted once, with a margin all round for the camera's slow zoom
+        int landPadX, landPadY;
+        bool watchMain;
+        int seenLocation;
 
         // the watch
         readonly List<Spark> sparks = new List<Spark>();
@@ -87,6 +90,7 @@ namespace Lock
 
         partial void BuildWatch(bool main)
         {
+            watchMain = main; seenLocation = World.LocationVersion;
             sparks.Clear(); incidents.Clear(); agents.Clear(); busyAssets.Clear();
             DateTime now = DateTime.UtcNow;
             nextIncident = now.AddSeconds(2.5);
@@ -217,7 +221,7 @@ namespace Lock
         {
             wLand.Clear(); wHome.Clear(); wLakes.Clear(); wCountryLabels.Clear();
             double lon1 = vLon0 + lonSpan, lat0 = vLat1 - latSpan;
-            double mLon = lonSpan * 0.05, mLat = latSpan * 0.05;
+            double mLon = lonSpan * 0.12, mLat = latSpan * 0.12;
             foreach (Country c in World.Countries)
             {
                 bool home = spot.Home != null && c.Iso == spot.Home.Iso;
@@ -340,6 +344,7 @@ namespace Lock
 
         partial void StepWatch()
         {
+            if (World.LocationVersion != seenLocation) { subjects.Clear(); edges.Clear(); BuildWatch(watchMain); return; }   // Windows has told us where we are
             DateTime now = DateTime.UtcNow;
             double t = (now - started).TotalSeconds;
             analyzed += rnd.Next(300, 1800);
@@ -678,24 +683,27 @@ namespace Lock
 
         void DrawLand(Graphics g, float dim)
         {
-            if (landBmp != null) g.DrawImage(landBmp, 0, 0);
+            if (landBmp != null) g.DrawImage(landBmp, -landPadX, -landPadY);
         }
 
         // The map does not change while a scene runs, so it is painted once into a picture and drawn from that.
         void BakeLand(float dim)
         {
             if (landBmp != null) landBmp.Dispose();
-            landBmp = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+            landPadX = (int)(Width * 0.08f); landPadY = (int)(Height * 0.08f);
+            landBmp = new Bitmap(Width + 2 * landPadX, Height + 2 * landPadY, PixelFormat.Format32bppPArgb);
             using (Graphics bg = Graphics.FromImage(landBmp))
             {
                 bg.SmoothingMode = SmoothingMode.AntiAlias;
+                bg.TranslateTransform(landPadX, landPadY);
                 PaintLand(bg, dim);
             }
         }
 
         bool PieceInView(Piece p)
         {
-            return p.MaxLon >= vLon0 && p.MinLon <= vLon0 + lonSpan && p.MaxLat >= vLat1 - latSpan && p.MinLat <= vLat1;
+            double mLon = lonSpan * 0.12, mLat = latSpan * 0.12;
+            return p.MaxLon >= vLon0 - mLon && p.MinLon <= vLon0 + lonSpan + mLon && p.MaxLat >= vLat1 - latSpan - mLat && p.MinLat <= vLat1 + mLat;
         }
 
         PointF[] ProjPiece(Piece p)
