@@ -1,0 +1,286 @@
+// The parts the dashboards are made of: panels, plots with axes, line and stacked area charts that scroll
+// every second, bars, gauges, histograms, heat maps and timelines. The still parts of a screen (panel frames,
+// titles, fixed axes) are painted once into a picture and copied; only the live parts are drawn per frame.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Globalization;
+
+namespace ChargeLock
+{
+    // The drawing area of a chart and how values map onto it. Time runs to the right; the newest sample is at the
+    // right edge, and the picture slides left as the seconds go by.
+    class Plot
+    {
+        public RectangleF R;
+        public double Lo, Hi;
+        public int N;                     // samples across the width
+
+        public Plot(RectangleF r, double lo, double hi, int n) { R = r; Lo = lo; Hi = hi; N = Math.Max(2, n); }
+
+        public float Y(double v)
+        {
+            double span = Hi - Lo; if (span < 1e-9) span = 1e-9;
+            double t = (v - Lo) / span;
+            if (double.IsNaN(t)) t = 0;
+            t = Math.Max(-0.08, Math.Min(1.08, t));
+            return R.Bottom - (float)t * R.Height;
+        }
+        // x of the sample taken `back` samples ago (0 is the newest); frac is how far into the current second we are
+        public float X(int back, double frac) { return R.Right - (float)((back + frac) * R.Width / (N - 1)); }
+        public float XOfT(double t01) { return R.Left + (float)Math.Max(0.0, Math.Min(1.0, t01)) * R.Width; }
+    }
+
+    abstract class DashScene : Scene
+    {
+        protected readonly SaverForm f;
+        protected readonly Sim s;
+        protected readonly Look look;
+        protected readonly int W, H;
+        Bitmap chrome;
+        DateTime lastDraw = DateTime.MinValue;
+        protected double frac;            // how far into the current second (for smooth scrolling)
+        protected static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
+        protected const float Gap = 12f;
+        protected float Left, Right, Top, Bottom;
+        protected static readonly Color Bg = Color.FromArgb(3, 6, 10);
+
+        protected DashScene(SaverForm form)
+        {
+            f = form; s = form.Sim; look = form.Look; W = form.W; H = form.H;
+            Left = 28f; Right = W - 28f; Top = 84f; Bottom = H - 50f;
+        }
+
+        public override void Step() { }
+
+        protected abstract void PaintChrome(Graphics g);
+        protected abstract void PaintLive(Graphics g);
+        protected abstract string TitleText();
+
+        public override void Draw(Graphics g)
+        {
+            // the charts only change once a second, scrolling in between (a couple of pixels a second); ten pictures a second is plenty
+            DateTime now = DateTime.UtcNow;
+            if (chrome != null && (now - lastDraw).TotalMilliseconds < 100) return;
+            lastDraw = now;
+            frac = s.SecFrac();
+            g.ResetTransform(); g.ResetClip();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.CompositingMode = CompositingMode.SourceOver;
+            if (chrome == null)
+            {
+                chrome = new Bitmap(W, H, PixelFormat.Format32bppPArgb);
+                using (Graphics cg = Graphics.FromImage(chrome))
+                {
+                    cg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    cg.SmoothingMode = SmoothingMode.AntiAlias;
+                    cg.Clear(Bg);
+                    PaintBackdrop(cg);
+                    Ink.T(cg, TitleText(), look.Mid, Pal.Pale, 40f, 34f);
+                    PaintChrome(cg);
+                }
+            }
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImageUnscaled(chrome, 0, 0);
+            g.CompositingMode = CompositingMode.SourceOver;
+            PaintLive(g);
+            f.DrawHud(g);
+            f.DrawBanner(g);
+        }
+
+        void PaintBackdrop(Graphics g)
+        {
+            Pen fine = Ink.P(Color.FromArgb(16, 120, 200, 255), 1f), coarse = Ink.P(Color.FromArgb(30, 120, 200, 255), 1f);
+            for (int x = 0; x < W; x += 64) g.DrawLine((x % 256 == 0) ? coarse : fine, x, 0, x, H);
+            for (int y = 0; y < H; y += 64) g.DrawLine((y % 256 == 0) ? coarse : fine, 0, y, W, y);
+        }
+
+        // ------------------------------------------------------------------ layout
+
+        // columns 0..12 of the width
+        protected RectangleF Cols(int c0, int c1, float y, float h)
+        {
+            float cw = (Right - Left - 11f * Gap) / 12f;
+            float x0 = Left + c0 * (cw + Gap), x1 = Left + c1 * (cw + Gap) - Gap;
+            return new RectangleF(x0, y, x1 - x0, h);
+        }
+
+        // the area inside a panel for a plot: room on the left for the numbers on the axis, below for the time
+        protected static RectangleF Inner(RectangleF r, float left, float top, float right, float bottom)
+        {
+            return new RectangleF(r.X + left, r.Y + top, Math.Max(10f, r.Width - left - right), Math.Max(10f, r.Height - top - bottom));
+        }
+
+        protected void Panel(Graphics g, RectangleF r, string title)
+        {
+            g.FillRectangle(look.Panel, r);
+            g.DrawRectangle(look.Border, r.X, r.Y, r.Width, r.Height);
+            Ink.T(g, title, look.Tiny, Pal.Cyan, r.X + 12f, r.Y + 8f);
+        }
+
+        // ------------------------------------------------------------------ text
+
+        protected static string N0(double v) { return double.IsNaN(v) || double.IsInfinity(v) ? "0" : Math.Round(v).ToString("N0", Ci); }
+        protected static string F1(double v) { return double.IsNaN(v) || double.IsInfinity(v) ? "0.0" : v.ToString("0.0", Ci); }
+        protected static string F2(double v) { return double.IsNaN(v) || double.IsInfinity(v) ? "0.00" : v.ToString("0.00", Ci); }
+        protected static string Clip(string t, int n) { return t.Length <= n ? t : t.Substring(0, Math.Max(1, n - 1)) + "."; }
+
+        // a step for the lines on an axis: 1, 2 or 5 times a power of ten
+        protected static double NiceStep(double range, int lines)
+        {
+            if (range <= 0 || double.IsNaN(range)) return 1.0;
+            double raw = range / Math.Max(1, lines), mag = Math.Pow(10.0, Math.Floor(Math.Log10(raw)));
+            double n = raw / mag;
+            return (n < 1.5 ? 1.0 : n < 3.5 ? 2.0 : n < 7.5 ? 5.0 : 10.0) * mag;
+        }
+
+        // ------------------------------------------------------------------ axes
+
+        // horizontal lines with the values at the left; fmt turns a value into text
+        protected void AxisY(Graphics g, Plot p, int lines, Func<double, string> fmt)
+        {
+            double step = NiceStep(p.Hi - p.Lo, lines);
+            Pen grid = Ink.P(Color.FromArgb(34, 140, 190, 230), 1f);
+            for (double v = Math.Ceiling(p.Lo / step) * step; v <= p.Hi + step * 1e-6; v += step)
+            {
+                float y = p.Y(v);
+                if (y < p.R.Top - 1f || y > p.R.Bottom + 1f) continue;
+                g.DrawLine(grid, p.R.Left, y, p.R.Right, y);
+                Ink.R(g, fmt(v), look.Lab, Pal.Muted, p.R.Left - 5f, y - 7f);
+            }
+        }
+
+        // the clock time under a scrolling chart: the time that many samples ago
+        protected void AxisTime(Graphics g, Plot p, int labels)
+        {
+            Pen tick = Ink.P(Color.FromArgb(60, 140, 190, 230), 1f);
+            for (int i = 0; i < labels; i++)
+            {
+                float t = labels == 1 ? 0f : (float)i / (labels - 1);
+                int back = (int)Math.Round((1f - t) * (p.N - 1));
+                float x = p.X(back, frac);
+                if (x < p.R.Left - 1f || x > p.R.Right + 1f) continue;
+                g.DrawLine(tick, x, p.R.Top, x, p.R.Bottom);
+                double hour = s.Hour - (back + frac) * s.Speed / 3600.0;
+                Ink.C(g, Sim.ClockOf(hour), look.Lab, Pal.Muted, Math.Max(p.R.Left + 14f, Math.Min(p.R.Right - 14f, x)), p.R.Bottom + 4f);
+            }
+        }
+
+        // ------------------------------------------------------------------ lines and areas
+
+        PointF[] Points(Plot p, Series v, bool extend)
+        {
+            int n = Math.Min(v.Count, p.N + 1);
+            if (n < 2) return null;
+            PointF[] pts = new PointF[n + (extend ? 1 : 0)];
+            for (int i = 0; i < n; i++)
+            {
+                int back = n - 1 - i;
+                pts[i] = new PointF(p.X(back, frac), p.Y(v.Back(back)));
+            }
+            if (extend) pts[n] = new PointF(p.R.Right, pts[n - 1].Y);
+            return pts;
+        }
+
+        protected void Line(Graphics g, Plot p, Series v, Color c, float w, bool fill, bool dash)
+        {
+            PointF[] pts = Points(p, v, true);
+            if (pts == null) return;
+            GraphicsState st = g.Save();
+            g.SetClip(Rectangle.Round(new RectangleF(p.R.X - 1f, p.R.Y - 3f, p.R.Width + 2f, p.R.Height + 6f)));
+            if (fill)
+            {
+                PointF[] poly = new PointF[pts.Length + 2];
+                Array.Copy(pts, poly, pts.Length);
+                poly[pts.Length] = new PointF(pts[pts.Length - 1].X, p.R.Bottom);
+                poly[pts.Length + 1] = new PointF(pts[0].X, p.R.Bottom);
+                g.SmoothingMode = SmoothingMode.HighSpeed;
+                g.FillPolygon(Ink.B(Pal.A(46, c)), poly);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+            }
+            Pen pen = dash ? new Pen(c, w) : Ink.P(c, w);
+            if (dash) pen.DashPattern = new float[] { 4f, 3f };
+            g.DrawLines(pen, pts);
+            if (dash) pen.Dispose();
+            g.Restore(st);
+        }
+
+        // layers stacked on top of each other
+        protected void Stack(Graphics g, Plot p, Series[] layers, Color[] cols)
+        {
+            int n = int.MaxValue;
+            foreach (Series v in layers) n = Math.Min(n, Math.Min(v.Count, p.N + 1));
+            if (n < 2 || n == int.MaxValue) return;
+            GraphicsState st = g.Save();
+            g.SetClip(Rectangle.Round(new RectangleF(p.R.X, p.R.Y - 2f, p.R.Width, p.R.Height + 4f)));
+            double[] cum = new double[n];
+            g.SmoothingMode = SmoothingMode.HighSpeed;      // big filled areas: anti-aliasing them costs a lot and shows nothing
+            for (int li = 0; li < layers.Length; li++)
+            {
+                PointF[] poly = new PointF[n * 2 + 2];
+                double[] lower = new double[n];
+                for (int i = 0; i < n; i++)
+                {
+                    int back = n - 1 - i;
+                    lower[i] = cum[i];
+                    cum[i] += Math.Max(0f, layers[li].Back(back));
+                    poly[i] = new PointF(p.X(back, frac), p.Y(cum[i]));
+                }
+                poly[n] = new PointF(p.R.Right, poly[n - 1].Y);
+                poly[n + 1] = new PointF(p.R.Right, p.Y(lower[n - 1]));
+                for (int i = n - 1; i >= 0; i--) poly[n + 2 + (n - 1 - i)] = new PointF(p.X(n - 1 - i, frac), p.Y(lower[i]));
+                g.FillPolygon(Ink.B(Pal.A(215, cols[li])), poly);
+            }
+            g.Restore(st);
+        }
+
+        // ------------------------------------------------------------------ gauges and bars
+
+        protected void Gauge(Graphics g, float cx, float cy, float r, double value, double max, double[] zones, Color[] zcols, string text, string unit)
+        {
+            float w = Math.Max(8f, r * 0.16f);
+            RectangleF box = new RectangleF(cx - r, cy - r, r * 2f, r * 2f);
+            // the coloured zones
+            double a = 0;
+            for (int i = 0; i < zones.Length; i++)
+            {
+                double b = Math.Min(max, zones[i]);
+                if (b <= a) continue;
+                g.DrawArc(Ink.P(Pal.A(210, zcols[i]), w), box, 180f + (float)(a / max * 180.0), (float)((b - a) / max * 180.0));
+                a = b;
+            }
+            double frac2 = Math.Max(0.0, Math.Min(1.0, value / max));
+            double ang = Math.PI * (1.0 - frac2);
+            float nx2 = cx + (float)Math.Cos(ang) * (r - w * 1.4f), ny2 = cy - (float)Math.Sin(ang) * (r - w * 1.4f);
+            g.DrawLine(Ink.P(Pal.White, 3f), cx, cy, nx2, ny2);
+            g.FillEllipse(Ink.B(Pal.White), cx - 6f, cy - 6f, 12f, 12f);
+            Ink.C(g, text, look.Kpi, Pal.Pale, cx, cy - r * 0.55f);
+            Ink.C(g, unit, look.Small, Pal.Muted, cx, cy + 10f);
+        }
+
+        // a tile with one number, what it is, and a small line of how it has been going
+        protected void KpiTile(Graphics g, RectangleF r, string label, string value, string unit, Color c, Series spark, int sparkN)
+        {
+            g.FillRectangle(look.Panel, r);
+            g.DrawRectangle(look.Border, r.X, r.Y, r.Width, r.Height);
+            g.FillRectangle(Ink.B(c), r.X, r.Y, 3f, r.Height);
+            Ink.T(g, label, look.Tiny, Pal.Muted, r.X + 12f, r.Y + 7f);
+            Ink.T(g, value, look.Kpi, c, r.X + 12f, r.Y + 24f);
+            SizeF vs = g.MeasureString(value, look.Kpi);
+            Ink.T(g, unit, look.Small, Pal.Muted, r.X + 16f + vs.Width, r.Y + 42f);
+            if (spark != null && spark.Count > 3)
+            {
+                float sx = r.Right - Math.Min(120f, r.Width * 0.38f) - 10f, sw = Math.Min(120f, r.Width * 0.38f), sy = r.Y + 14f, sh = r.Height - 28f;
+                float lo, hi; spark.Range(sparkN, out lo, out hi);
+                if (hi - lo < 1e-6f) { hi = lo + 1f; }
+                int n = Math.Min(sparkN, spark.Count);
+                PointF[] pts = new PointF[n];
+                for (int i = 0; i < n; i++)
+                    pts[i] = new PointF(sx + sw * i / (n - 1), sy + sh - sh * (spark.Back(n - 1 - i) - lo) / (hi - lo));
+                g.DrawLines(Ink.P(Pal.A(200, c), 1.6f), pts);
+            }
+        }
+    }
+}

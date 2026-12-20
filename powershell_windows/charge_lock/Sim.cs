@@ -1,31 +1,69 @@
-// The grid: every electric car, train and tram in the city, every charge point, substation and power plant.
-// Cars drive along the real streets and, when their battery runs low, find a free charge point and
-// charge; trains and trams run on the real tracks; the plants feed the city. Now and then something fails;
-// a crew is sent across the street network to fix it. All of it is made up; the map is real.
+// The simulation every display reads from: a day that runs about 70 times faster than real time, the electric
+// cars on the real streets, the charging sites with their connectors, the trains and trams, and (in
+// Power.cs) the substations, feeders, generation, frequency and price. Cars drive to a charging site, wait
+// in the queue if it is full, plug in, charge along a real charging curve (constant power, then tapering off)
+// while the site shares out what its transformer can give, and drive on. Everything on the map and in the
+// graphs is made from these same numbers. The map is real; the numbers are made up.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 
 namespace ChargeLock
 {
-    // An electric car (or a service van) on its way along the streets.
+    // Switches for testing, read from environment variables; a normal run never sets them.
+    //   CHARGELOCK_HOUR  hour of the day to start at     CHARGELOCK_SPEED  day speed (default 72)
+    //   CHARGELOCK_VIEW  map views in order, e.g. 2,0,3  CHARGELOCK_EVENT seconds between events
+    //   CHARGELOCK_EVENTKIND  0 load peak, 1 plant trip, 2 feeder trip: only that kind;  CHARGELOCK_VIEWSECS  seconds per map view;  CHARGELOCK_SIZE  e.g. 1536x864, the size of a /render picture
+    static class Dbg
+    {
+        public static double Hour = -1, Speed = 72, EventGap = -1, ViewSecs = -1;
+        public static int EventKind = -1, SizeW = 0, SizeH = 0;
+        public static readonly List<int> Views = new List<int>();
+
+        static Dbg()
+        {
+            try
+            {
+                double d;
+                string s = Environment.GetEnvironmentVariable("CHARGELOCK_HOUR");
+                if (s != null && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) Hour = d;
+                s = Environment.GetEnvironmentVariable("CHARGELOCK_SPEED");
+                if (s != null && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0) Speed = d;
+                s = Environment.GetEnvironmentVariable("CHARGELOCK_EVENT");
+                if (s != null && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0) EventGap = d;
+                s = Environment.GetEnvironmentVariable("CHARGELOCK_EVENTKIND");
+                int ek; if (s != null && int.TryParse(s, out ek)) EventKind = ek;
+                s = Environment.GetEnvironmentVariable("CHARGELOCK_SIZE");
+                if (s != null && s.Contains("x")) { int.TryParse(s.Split('x')[0], out SizeW); int.TryParse(s.Split('x')[1], out SizeH); }
+                s = Environment.GetEnvironmentVariable("CHARGELOCK_VIEWSECS");
+                if (s != null && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && d > 0) ViewSecs = d;
+                s = Environment.GetEnvironmentVariable("CHARGELOCK_VIEW");
+                if (s != null) foreach (string p in s.Split(',')) { int v; if (int.TryParse(p.Trim(), out v)) Views.Add(v); }
+            }
+            catch (Exception) { }
+        }
+    }
+
+    // An electric car on its way along the streets, or at a charging site.
     class Car
     {
         public int Id;
-        public float Soc;                 // battery, percent
-        public int State;                 // 0 driving, 1 on its way to charge, 2 charging
-        public bool Van;                  // a service van sent to a fault
+        public int State;                 // 0 driving, 1 on its way to a site, 2 queued at a site, 3 pulling into a bay, 4 charging, 5 leaving
+        public float Soc;                 // battery, 0..1
+        public float CapKwh, VMax, AcMax, Taper, Target;   // battery size, fastest DC and AC it takes, where the curve tapers, where it stops
+        public bool WantDc;
         public int A, B;                  // the street segment it is on, from node A to node B
         public float T, Len, Spd, Fac;
-        public float Cur, Wait;   // the speed it is doing now, and how long it stands still
+        public float Cur, Wait;           // the speed it is doing now, and how long it stands still
         public float X, Y, Dx = 1f, Dy;
         public bool Frozen, Arrived;
-        public int Flash;
         public List<int> Path;
         public int PathI;
-        public int Station = -1;
-        public float Kw, Kwh, StartSoc;
-        public DateTime SessionStart;
+        public int Site = -1, Conn = -1;
+        public float Kw, SessKwh, StartSoc;
+        public double SessStart;          // sim seconds
+        public float Px, Py, Tx, Ty, Move;   // moving between two places at a site: from, to, how far (0..1)
+        public int Paint;
     }
 
     class Train
@@ -37,162 +75,238 @@ namespace ChargeLock
         public float Cur, Wait;
         public float X, Y, Dx = 1f, Dy;
         public bool Frozen;
+        public float Mw;                  // what it draws from the overhead line now
     }
 
-    class Station
+    // one connector (a plug) at a charging site
+    class Conn
     {
-        public Charger C;
-        public int Node;
-        public readonly List<Car> Active = new List<Car>();
-        public int Reserved;
-        public bool Fault;
-        public float Kw;
-        public string Id;
-        public int Free { get { return C.Cap - Active.Count - Reserved; } }
+        public float MaxKw;
+        public bool Dc;
+        public Car Car;
+        public int State;                 // 0 free, 1 taken (a car is pulling in or charging), 2 fault
+        public double FaultUntil;
+        public float Kw, Demand;          // what it gives now, and what the car would take if nothing held it back
+        public float Bx, By, Face;        // the bay: its middle (metres on the map) and which way the nose points
     }
 
-    class Incident
+    // a charging site: a group of connectors behind one grid connection
+    class Site
     {
-        public int Stage;                 // 0 fault detected, 1 dispatching a crew, 2 crew en route, 3 repairing, 4 restored
-        public DateTime StageStart;
-        public string Kind, Place, Label, Impact;
-        public float Pct;
-        public int SubjKind, SubjIdx;     // 0 charge point, 1 substation, 2 power plant, 3 train
+        public string Id, Name;
         public float X, Y;
-        public readonly List<Car> Crew = new List<Car>();
-        public readonly List<Attempt> Attempts = new List<Attempt>();
-        public int AttemptNo;
-        public bool Remote;
+        public int Cap, Node, Sub = -1;
+        public Conn[] Cn;
+        public readonly List<Car> Queue = new List<Car>();
+        public int Reserved;              // cars on their way here
+        public float LimitKw, TrafoKva;   // what the grid connection allows, and the transformer behind it
+        public float Fac = 1f, GridFac = 1f;   // how much of what the cars want they get: smart charging
+        public double LoadKw, DemandKw, EnergyKwh;
+        public float Hw, Hh;              // half size of the layout in metres
+        public int Busy, Faults, Charging;
+        public double LastLimitMsg;
+        public bool Throttling { get { return Fac < 0.97f; } }
+        public Series Hist = new Series(120);
     }
 
-    // something the system tries while the assets are still on their way; now and then it works
-    class Attempt
+    // something that happens to the grid: a load peak, a plant trip, a line trip
+    class Evt
     {
-        public string Text;
-        public double Secs;
-        public float Chance;
+        public int Seq, Kind;             // 0 load peak at a substation, 1 power plant trip, 2 line trip
         public DateTime Start;
-        public int State;        // 0 waiting, 1 running, 2 failed, 3 worked
+        public double Dur;
+        public int Sub = -1, Plant = -1, Feeder = -1;
+        public float Mw;
+        public string Title = "", Detail = "";
+        public double Age { get { return (DateTime.UtcNow - Start).TotalSeconds; } }
     }
 
-    class Flow { public int Line; public float D, Speed; }
+    class Alarm { public double SimSec; public int Sev; public string Text; }
 
-    class Grid
+    // a ring that spreads from a site when a session starts or stops
+    class Pulse { public int Site; public DateTime T0; public int Kind; }
+
+    partial class Sim
     {
-        public const float TS = 1.5f;     // the city runs a little faster than real time
-        public static readonly string[] StageText = { "FAULT DETECTED", "DISPATCHING CREW", "CREW EN ROUTE", "REPAIRING", "RESTORED" };
-        public static readonly double[] StageSecs = { 3.0, 2.6, 0, 6.0, 3.5 };
-        static readonly string[] StationFaults = { "GROUND FAILURE", "OVERCURRENT FAILURE", "CONNECTOR LOCK FAILURE", "EV COMMUNICATION ERROR", "POWER METER FAILURE", "HIGH TEMPERATURE" };
-        static readonly string[] SubFaults = { "TRANSFORMER OVERLOAD 118%", "TRANSFORMER HIGH TEMPERATURE", "BUSBAR PROTECTION TRIP", "TAP CHANGER FAULT" };
-        static readonly string[] PlantFaults = { "PLANT TRIP", "TURBINE VIBRATION ALARM", "GRID SYNCHRONISATION LOST", "COOLING WATER LOW" };
-        static readonly string[] TrainFaults = { "STOPPED: OVERHEAD LINE FAULT", "STOPPED: SIGNAL FAILURE", "STOPPED: DOOR FAULT", "STOPPED: POWER LOSS" };
-        static readonly string[][] AttemptTexts = {
-            new string[] { "SOFT RESET OF THE CHARGE POINT (OCPP RESET)", "HARD RESET THROUGH THE POWER RELAY", "FIRMWARE ROLLBACK TO THE LAST GOOD VERSION", "SWITCHING TO THE BACKUP CONNECTOR", "CALLING THE SITE HOST TO CHECK THE CONNECTOR", "RECALIBRATING THE POWER METER", "REBOOTING THE LOCAL CONTROL PANEL", "CLEARING THE ERROR STATE AND RESTARTING THE SESSION" },
-            new string[] { "REBOOTING THE CONTROL PANEL", "RESETTING THE PROTECTION RELAY", "SWITCHING THE LOAD TO THE NEIGHBOURING FEEDER", "SHEDDING NON-CRITICAL LOAD", "CALLING THE OPERATOR ON SITE", "RESTARTING THE TAP CHANGER CONTROLLER", "LOWERING THE LOAD SETPOINT BY 10%", "RESTARTING THE SCADA LINK" },
-            new string[] { "RESTARTING THE TURBINE CONTROLLER", "RESYNCHRONISING TO THE GRID", "CALLING THE PLANT OPERATOR", "SWITCHING TO THE BACKUP COOLING", "RAMPING DOWN AND UP AGAIN", "REBOOTING THE CONTROL PANEL", "RESETTING THE VIBRATION ALARM" },
-            new string[] { "RESETTING THE SIGNAL BLOCK", "RESTARTING THE TRAIN CONTROL SYSTEM", "CALLING THE TRAIN DRIVER", "FEEDING POWER FROM THE NEXT SECTION", "REBOOTING THE OVERHEAD LINE CONTROLLER", "ASKING THE DRIVER TO RESTART THE TRAIN", "RESETTING THE DOOR CONTROLLER" }
-        };
-        static readonly float[] CarSpeed = { 24f, 16f, 13f, 11f, 8f, 5f, 3f };
-        static readonly float[] TrainSpeed = { 22f, 8f, 18f, 15f };
-        static readonly string[] TrainNames = { "IC", "S", "TRAM", "U", "S" };
-
+        public const float TS = 1.5f;     // streets: cars and trains run a little faster than real time
         public readonly City City;
         public readonly RoadGraph G, R;   // streets and rails
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
 
         public Car[] Cars;
         public Train[] Trains;
-        public Station[] Stations;
-        public float[] PlantOut, PlantPhase, SubLoad;
-        public readonly List<Flow> Flows = new List<Flow>();
-        public readonly List<float[]> LineLen = new List<float[]>();
-        public readonly List<string> Feed = new List<string>(), Stream = new List<string>(), History = new List<string>(), Sessions = new List<string>();
-        public readonly List<float> LoadHist = new List<float>(), GenHist = new List<float>(), FreqHist = new List<float>();
-        public Incident Cur;
-        public int Resolved, SessionsToday;
-        public double EnergyToday, Frequency = 50.0;
-        public double GenMw, LoadMw;
-        public double[] Mix = new double[6];   // hydro, nuclear, solar, wind, waste and biomass, gas and other
-        public static readonly string[] MixNames = { "HYDRO", "NUCLEAR", "SOLAR", "WIND", "WASTE + BIO", "GAS + OTHER" };
-        public int ChargingNow, TrainsRunning, EvsOnRoad;
-        public double ChargeKw;
+        public Site[] Sites;
+        public readonly List<string> Feed = new List<string>(), Stream = new List<string>();
+        public readonly List<Alarm> Alarms = new List<Alarm>();
+        public readonly List<Pulse> Pulses = new List<Pulse>();
         public string Code;
 
-        DateTime last, nextIncident, nextLine, nextStream, nextSecond;
-        bool tickedOnce;
-        int planCursor;
+        // the day
+        public double Speed = Dbg.Speed;          // simulated seconds per real second
+        public double SimSec;
+        public double Hour { get { return ((SimSec / 3600.0) % 24.0 + 24.0) % 24.0; } }
+        public string Clock() { return ClockOf(Hour); }
+        // how far into the current second we are (the graphs slide smoothly between samples)
+        public double SecFrac() { double r = (nextSecond - DateTime.UtcNow).TotalSeconds; return Math.Max(0.0, Math.Min(0.999, 1.0 - r)); }
+        public static string ClockOf(double hour)
+        {
+            hour = ((hour % 24.0) + 24.0) % 24.0;
+            int m = (int)(hour * 60.0);
+            return (m / 60).ToString("00") + ":" + (m % 60).ToString("00");
+        }
 
-        public Grid(City city)
+        // charging, summed up each second
+        public int ChargingNow, QueuedNow, FaultsNow, EvsOnRoad, Enroute, TrainsRunning, ConnTotal, DcCharging, AcCharging;
+        public double ChargeKw, AcKw, DcKw, CurtailKw, DemandKw;
+        public double EnergyToday;                // kWh delivered today
+        public int SessionsToday;
+        readonly List<double> startTimes = new List<double>();   // when sessions started (sim seconds), for sessions per minute
+        public double SessionsPer15;              // sessions started in the last 15 simulated minutes
+        public double MsgRate;
+        double msgAcc;
+
+        const int WarmSteps = 3100;
+        bool warming;
+        DateTime last, nextSecond, nextArrival, nextFault, nextStream, nextFeed;
+        bool tickedOnce;
+
+        public Sim(City city)
         {
             City = city;
             G = new RoadGraph(city.Roads, false);
             R = new RoadGraph(city.Rails, true);
             Code = (city.Name.Length >= 2 ? city.Name.Substring(0, 2) : "EV").ToUpperInvariant();
-
-            List<Station> st = new List<Station>();
-            foreach (Charger c in city.Chargers)
-            {
-                int node = G.Nearest(c.X, c.Y, 1);
-                if (node < 0) continue;
-                Station s = new Station();
-                s.C = c; s.Node = node;
-                s.Kw = c.Cap >= 6 ? 150f : c.Cap >= 3 ? 50f : 22f;
-                s.Id = Code + "-" + (1000 + (st.Count * 7919 + 13) % 9000);
-                st.Add(s);
-            }
-            Stations = st.ToArray();
-
-            int nCars = Math.Max(300, Math.Min(900, Stations.Length * 12));
-            Cars = new Car[nCars];
-            for (int i = 0; i < nCars; i++) Cars[i] = NewCar();
-            // the service vans: on patrol all over the city
-            int nVans = Math.Max(10, nCars / 26);
-            for (int i = 0; i < nVans; i++) Cars[(int)((long)i * nCars / nVans)].Van = true;
-
-            float railKm = 0f;
-            foreach (Poly p in city.Rails) for (int i = 1; i < p.X.Length; i++) railKm += (float)Math.Sqrt((p.X[i] - p.X[i - 1]) * (p.X[i] - p.X[i - 1]) + (p.Y[i] - p.Y[i - 1]) * (p.Y[i] - p.Y[i - 1]));
-            railKm /= 1000f;
-            int nTrains = R.Count == 0 ? 0 : (int)Math.Max(8, Math.Min(70, railKm / 1.1f));
-            Trains = new Train[nTrains];
-            for (int i = 0; i < nTrains; i++) Trains[i] = NewTrain(i);
-
-            PlantOut = new float[city.Plants.Count]; PlantPhase = new float[city.Plants.Count];
-            for (int i = 0; i < PlantPhase.Length; i++) PlantPhase[i] = (float)(rnd.NextDouble() * 6.28);
-            SubLoad = new float[city.Substations.Count];
-            for (int i = 0; i < SubLoad.Length; i++) SubLoad[i] = 35f + (float)rnd.NextDouble() * 45f;
-            foreach (Poly p in city.PowerLines)
-            {
-                float[] cum = new float[p.X.Length];
-                for (int i = 1; i < p.X.Length; i++) cum[i] = cum[i - 1] + (float)Math.Sqrt((p.X[i] - p.X[i - 1]) * (p.X[i] - p.X[i - 1]) + (p.Y[i] - p.Y[i - 1]) * (p.Y[i] - p.Y[i - 1]));
-                LineLen.Add(cum);
-            }
-            for (int i = 0; i < 46 && LineLen.Count > 0; i++)
-            {
-                Flow f = new Flow();
-                f.Line = rnd.Next(LineLen.Count);
-                f.D = (float)rnd.NextDouble() * LineLen[f.Line][LineLen[f.Line].Length - 1];
-                f.Speed = (rnd.Next(2) == 0 ? 1 : -1) * (60f + (float)rnd.NextDouble() * 120f);
-                Flows.Add(f);
-            }
-
+            BuildSites();
+            BuildCars();
+            BuildTrains();
+            BuildNet();                           // Power.cs: substations, feeders, infeeds, plants
+            // The day starts at a random hour. Before it is shown, the simulation runs ahead for 310 seconds
+            // (about five hours of grid time) so every graph already has its history and the sessions are
+            // in their usual pattern; the clock is set back so that the run ends at the hour it starts at.
+            double h0 = Dbg.Hour >= 0 ? Dbg.Hour : rnd.NextDouble() * 24.0;
+            SimSec = 86400.0 + h0 * 3600.0 - WarmSteps * 0.1 * Speed;
+            PreWarm();
+            StepSites(DateTime.UtcNow, 0.001f, 0.0);   // what the cars already charging draw
+            InitPower();                          // Power.cs
+            warming = true;
+            DateTime v = DateTime.UtcNow;
+            last = v; nextSecond = v; nextArrival = v; nextFault = v.AddSeconds(8); nextStream = v; nextFeed = v.AddSeconds(2);
+            for (int i = 0; i < 8; i++) AddFeed(Ambient());
+            for (int i = 0; i < 30; i++) AddStream(Ambient(), false);
+            Sample();
+            for (int i = 0; i < WarmSteps; i++) { v = v.AddMilliseconds(100); Step(v, 0.1f); }
+            warming = false;
             DateTime now = DateTime.UtcNow;
-            last = now; nextIncident = now.AddSeconds(25); nextLine = now; nextStream = now; nextSecond = now;
-            Resolved = rnd.Next(30, 90); SessionsToday = rnd.Next(2000, 4000); EnergyToday = 30000 + rnd.Next(9000);
-            for (int i = 0; i < 12; i++) Feed.Add(Ambient());
-            UpdatePower(now);
-            for (int i = 0; i < 90; i++) { GenHist.Add((float)GenMw); LoadHist.Add((float)LoadMw); FreqHist.Add(50f); }
+            last = now; nextSecond = now; nextArrival = now; nextFault = now.AddSeconds(8); nextStream = now; nextFeed = now.AddSeconds(2);
+            Feed.Clear(); for (int i = 0; i < 8; i++) AddFeed(Ambient());
+            Calibrate();                          // Power.cs
+            SeedAlarms();                         // Power.cs
+            Sample();
+        }
+
+        // ------------------------------------------------------------------ the charging sites
+
+        static readonly string[] Brands = { "EWZ", "Migrol", "Electra", "Swisscharge", "Tesla", "Green Motion", "Plug'n Roll", "energie360" };
+
+        void BuildSites()
+        {
+            List<Site> list = new List<Site>();
+            foreach (Charger c in City.Chargers)
+            {
+                Site s = null;
+                foreach (Site o in list)
+                {
+                    float dx = o.X - c.X, dy = o.Y - c.Y;
+                    if (dx * dx + dy * dy < 40f * 40f) { s = o; break; }
+                }
+                if (s != null) { s.Cap += Math.Max(1, c.Cap); if (s.Name.Length == 0 && c.Name != null) s.Name = c.Name; continue; }
+                s = new Site();
+                s.X = c.X; s.Y = c.Y; s.Cap = Math.Max(1, Math.Min(60, c.Cap)); s.Name = c.Name ?? "";
+                list.Add(s);
+            }
+            // a city with few charging stations on the map gets some more, at random corners of the street grid
+            int extra = Math.Max(0, 24 - list.Count);
+            for (int i = 0; i < extra && G.CarNodes.Count > 0; i++)
+            {
+                int n = G.CarNodes[rnd.Next(G.CarNodes.Count)];
+                Site s = new Site();
+                s.X = G.NX[n]; s.Y = G.NY[n]; s.Cap = new[] { 2, 2, 2, 4, 6, 8, 12 }[rnd.Next(7)]; s.Name = Brands[rnd.Next(Brands.Length)] + " " + City.NearestPlace(s.X, s.Y);
+                list.Add(s);
+            }
+            List<Site> ok = new List<Site>();
+            foreach (Site s in list)
+            {
+                s.Node = G.Nearest(s.X, s.Y, 1);
+                if (s.Node < 0) continue;
+                if (s.Name.Length == 0) s.Name = City.NearestPlace(s.X, s.Y);
+                s.Id = Code + "-" + (1000 + (ok.Count * 7919 + 13) % 9000);
+                MakeConnectors(s);
+                ok.Add(s);
+            }
+            Sites = ok.ToArray();
+        }
+
+        void MakeConnectors(Site s)
+        {
+            int n = s.Cap;
+            s.Cn = new Conn[n];
+            float sum = 0f;
+            for (int j = 0; j < n; j++)
+            {
+                Conn c = new Conn();
+                if (n >= 13) { c.Dc = j % 4 == 0; c.MaxKw = c.Dc ? 150f : 22f; }
+                else if (n >= 6) { c.Dc = j < n / 2; c.MaxKw = c.Dc ? 150f : 22f; }
+                else if (n >= 3) { c.Dc = true; c.MaxKw = 50f; }
+                else { c.Dc = false; c.MaxKw = 22f; }
+                sum += c.MaxKw;
+                s.Cn[j] = c;
+            }
+            // the grid connection holds back what a full site could draw
+            s.LimitKw = Math.Max(44f, (float)Math.Round(sum * 0.45f / 10f) * 10f);
+            s.TrafoKva = (float)Math.Round(s.LimitKw / 0.9f / 50f) * 50f;
+            // the layout: rows of up to ten bays, facing each other in pairs with a lane between
+            const float pitch = 3.2f, bayL = 5.2f, lane = 6.5f, gap = 4f;
+            int per = n <= 12 ? n : Math.Min(24, (int)Math.Ceiling(Math.Sqrt(n) * 2.4)), rows = (n + per - 1) / per, pairs = (rows + 1) / 2;
+            float pairH = 2f * bayL + lane, totalH = pairs * pairH + (pairs - 1) * gap;
+            for (int j = 0; j < n; j++)
+            {
+                int r = j / per, i = j % per, rowN = Math.Min(per, n - r * per), pair = r / 2;
+                float yc = -totalH / 2f + pair * (pairH + gap) + pairH / 2f;
+                float off = lane / 2f + bayL / 2f;
+                bool top = r % 2 == 0;
+                s.Cn[j].Bx = s.X + (i - (rowN - 1) / 2f) * pitch;
+                s.Cn[j].By = s.Y + yc + (top ? -off : off);
+                s.Cn[j].Face = top ? 1f : -1f;
+            }
+            s.Hw = per * pitch / 2f + 2f; s.Hh = totalH / 2f + 2f;
+        }
+
+        // where the nth car in the queue waits: in a line out of the site's entrance (the west side)
+        public void QueuePos(Site s, int i, out float x, out float y)
+        {
+            x = s.X - s.Hw - 6f - i * 4.8f; y = s.Y;
         }
 
         // ------------------------------------------------------------------ cars and trains
+
+        static readonly float[] CarSpeed = { 24f, 16f, 13f, 11f, 8f, 5f, 3f };
+        static readonly float[] TrainSpeed = { 22f, 8f, 18f, 15f };
+
+        void BuildCars()
+        {
+            int nCars = Math.Max(300, Math.Min(900, Sites.Length * 14));
+            Cars = new Car[nCars];
+            for (int i = 0; i < nCars; i++) Cars[i] = NewCar();
+        }
 
         Car NewCar()
         {
             Car m = new Car();
             m.Id = rnd.Next(1000, 9999);
             m.Fac = 0.8f + (float)rnd.NextDouble() * 0.4f;
-            m.Soc = 22f + (float)rnd.NextDouble() * 70f;
+            m.Paint = rnd.Next(6);
             int start = G.CarNodes[rnd.Next(G.CarNodes.Count)];
-            if (rnd.Next(100) < 85)
+            if (rnd.Next(100) < 85 && City.Buildings.Count > 0)
             {
                 Poly bl = City.Buildings[rnd.Next(City.Buildings.Count)];
                 int near = G.Nearest(bl.Cx, bl.Cy, 1);
@@ -203,7 +317,19 @@ namespace ChargeLock
             SetSegment(m, start, m.B, true);
             m.T = (float)rnd.NextDouble() * m.Len;
             Place(m);
+            Profile(m);
             return m;
+        }
+
+        // what kind of electric car it is: battery size, how fast it can take DC and AC
+        void Profile(Car m)
+        {
+            int r = rnd.Next(100);
+            if (r < 20) { m.CapKwh = 38f; m.VMax = 50f; m.AcMax = 7.4f; }
+            else if (r < 65) { m.CapKwh = 60f; m.VMax = 120f; m.AcMax = 11f; }
+            else if (r < 90) { m.CapKwh = 82f; m.VMax = 170f; m.AcMax = 11f; }
+            else { m.CapKwh = 100f; m.VMax = 250f; m.AcMax = 22f; }
+            m.Taper = 0.45f + (float)rnd.NextDouble() * 0.35f;
         }
 
         int PickCar(int at, int from)
@@ -231,7 +357,7 @@ namespace ChargeLock
             if (!setSpeed) return;
             byte cls = 4;
             foreach (Edge e in G.Adj[a]) if (e.To == b) { cls = e.Cls; break; }
-            m.Spd = CarSpeed[cls] * m.Fac;
+            m.Spd = CarSpeed[Math.Min(6, (int)cls)] * m.Fac;
         }
 
         void Place(Car m)
@@ -241,9 +367,9 @@ namespace ChargeLock
             m.Y = G.NY[m.A] + (G.NY[m.B] - G.NY[m.A]) * f;
         }
 
-        void Move(Car m, float dt)
+        void MoveCar(Car m, float dt)
         {
-            if (m.Flash > 0) m.Flash--;
+            if (m.State >= 2) return;
             if (m.Frozen) return;
             float ds = dt * TS;
             if (m.Wait > 0f) { m.Wait -= ds; m.Cur = 0f; return; }
@@ -252,7 +378,6 @@ namespace ChargeLock
             if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + 2.2f * ds);
             else m.Cur = Math.Max(target, m.Cur - 4f * ds);
             float d = m.Cur * ds;
-            if (!m.Van) m.Soc = Math.Max(1f, m.Soc - d * 0.008f);
             for (int guard = 0; d > 0f && guard < 8; guard++)
             {
                 float rem = m.Len - m.T;
@@ -274,6 +399,16 @@ namespace ChargeLock
                 }
             }
             Place(m);
+        }
+
+        void BuildTrains()
+        {
+            float railKm = 0f;
+            foreach (Poly p in City.Rails) for (int i = 1; i < p.X.Length; i++) railKm += (float)Math.Sqrt((p.X[i] - p.X[i - 1]) * (p.X[i] - p.X[i - 1]) + (p.Y[i] - p.Y[i - 1]) * (p.Y[i] - p.Y[i - 1]));
+            railKm /= 1000f;
+            int nTrains = R.Count == 0 ? 0 : (int)Math.Max(8, Math.Min(70, railKm / 1.1f));
+            Trains = new Train[nTrains];
+            for (int i = 0; i < nTrains; i++) Trains[i] = NewTrain(i);
         }
 
         Train NewTrain(int i)
@@ -322,8 +457,12 @@ namespace ChargeLock
         {
             if (t.Frozen) return;
             float ds = dt * TS;
-            if (t.Wait > 0f) { t.Wait -= ds; t.Cur = 0f; return; }
+            if (t.Wait > 0f) { t.Wait -= ds; t.Cur = 0f; t.Mw = 0.15f; return; }
+            bool accel = t.Cur < t.Spd * 0.97f;
             if (t.Cur < t.Spd) t.Cur = Math.Min(t.Spd, t.Cur + 0.9f * ds); else t.Cur = Math.Max(t.Spd, t.Cur - 1.2f * ds);
+            // power from the overhead line: a lot while speeding up, less at a steady pace
+            float peak = t.Kind == 0 ? 3.6f : t.Kind == 1 ? 0.5f : t.Kind == 2 ? 2.2f : 1.4f;
+            t.Mw = peak * (accel ? 1f : 0.32f + 0.18f * t.Cur / Math.Max(1f, t.Spd)) + 0.15f;
             float d = t.Cur * ds;
             for (int guard = 0; d > 0f && guard < 8; guard++)
             {
@@ -345,49 +484,47 @@ namespace ChargeLock
             TrainPlace(t);
         }
 
-        // ------------------------------------------------------------------ the power
+        // ------------------------------------------------------------------ the day's demand for charging
 
-        void UpdatePower(DateTime now)
+        static readonly double[] RhoKeys = { 0.12, 0.10, 0.09, 0.09, 0.10, 0.14, 0.20, 0.26, 0.28, 0.27, 0.28, 0.30, 0.32, 0.31, 0.30, 0.32, 0.38, 0.52, 0.60, 0.58, 0.50, 0.38, 0.26, 0.17 };
+
+        // how much of all the connectors should be in use at this hour: a night valley, a morning bump,
+        // a busy afternoon and the evening peak
+        public static double Rho(double hour) { return Prof(RhoKeys, hour); }
+
+        // ------------------------------------------------------------------ cars already charging when it starts
+
+        void PreWarm()
         {
-            double t = now.Ticks * 1e-7;
-            double[] mix = new double[6];
-            for (int i = 0; i < PlantOut.Length; i++)
-            {
-                Plant p = City.Plants[i];
-                double nameplate = p.Mw > 0 ? p.Mw : DefaultMw(p.Source);
-                double f, ph = PlantPhase[i];
-                int cat;
-                switch (p.Source)
+            double rho = Rho(Hour);
+            int car = 0;
+            foreach (Site s in Sites)
+                for (int j = 0; j < s.Cn.Length; j++)
                 {
-                    case "nuclear": f = 0.9 + 0.03 * Math.Sin(t * 0.05 + ph); cat = 1; break;
-                    case "hydro": f = 0.5 + 0.3 * Math.Sin(t * 0.04 + ph); cat = 0; break;
-                    case "solar": f = 0.45 + 0.35 * Math.Sin(t * 0.03 + ph); cat = 2; break;
-                    case "wind": f = 0.35 + 0.3 * Math.Sin(t * 0.06 + ph); cat = 3; break;
-                    case "waste": case "biomass": case "biogas": f = 0.8 + 0.05 * Math.Sin(t * 0.07 + ph); cat = 4; break;
-                    default: f = 0.5 + 0.3 * Math.Sin(t * 0.045 + ph); cat = 5; break;
+                    // fast chargers are busy for a short time only, so fewer of them are in use at any moment
+                    if (rnd.NextDouble() > rho * (s.Cn[j].Dc ? 0.5 : 1.0) * (0.85 + 0.3 * rnd.NextDouble()) || car >= Cars.Length) continue;
+                    Car m = Cars[car++];
+                    SetupSession(m, s, j, true);
+                    float tg = m.Target;
+                    m.Soc = m.StartSoc + (tg - m.StartSoc) * (float)rnd.NextDouble() * 0.9f;
+                    m.SessKwh = (m.Soc - m.StartSoc) * m.CapKwh;
+                    m.SessStart = SimSec - m.SessKwh / Math.Max(5f, 0.6f * (m.WantDc ? 100f : 11f)) * 3600.0;
+                    m.State = 4; m.Move = 1f; m.Frozen = true;
+                    m.X = s.Cn[j].Bx; m.Y = s.Cn[j].By;
+                    s.Cn[j].State = 1; s.Cn[j].Car = m;
                 }
-                double mw = nameplate * Math.Max(0.02, f);
-                if (Cur != null && Cur.SubjKind == 2 && Cur.SubjIdx == i && Cur.Stage < 4) mw *= 0.3;
-                PlantOut[i] = (float)mw;
-                mix[cat] += mw;
-            }
-            // rooftop solar: many small ones
-            double sun = Math.Max(0.1, 0.5 + 0.4 * Math.Sin(t * 0.03));
-            mix[2] += City.Solar.Count * 0.012 * sun * 8.0;
-            GenMw = 0;
-            for (int i = 0; i < 6; i++) { Mix[i] = mix[i]; GenMw += mix[i]; }
-            LoadMw = GenMw * (0.9 + 0.05 * Math.Sin(t * 0.021) + 0.01 * Math.Sin(t * 0.7));
-            for (int i = 0; i < SubLoad.Length; i++) SubLoad[i] = Math.Max(15f, Math.Min(96f, SubLoad[i] + ((float)rnd.NextDouble() - 0.5f) * 3f));
-            Frequency = 50.0 + Math.Max(-0.07, Math.Min(0.07, (Frequency - 50.0) * 0.9 + (rnd.NextDouble() - 0.5) * 0.012));
         }
 
-        static double DefaultMw(string source)
+        // a car takes a connector: what it wants, from what charge to what charge
+        void SetupSession(Car m, Site s, int j, bool silent)
         {
-            switch (source)
-            {
-                case "nuclear": return 1000; case "hydro": return 60; case "waste": return 40; case "gas": return 150;
-                case "biomass": case "biogas": return 8; case "wind": return 20; case "solar": return 5; default: return 30;
-            }
+            Conn c = s.Cn[j];
+            m.Site = Array.IndexOf(Sites, s); m.Conn = j;
+            m.WantDc = c.Dc;
+            m.StartSoc = c.Dc ? 0.08f + (float)rnd.NextDouble() * 0.27f : 0.15f + (float)rnd.NextDouble() * 0.5f;
+            m.Target = c.Dc ? 0.8f : 0.9f + (float)rnd.NextDouble() * 0.1f;
+            m.Soc = m.StartSoc; m.SessKwh = 0f; m.Kw = 0f;
+            m.SessStart = SimSec;
         }
 
         // ------------------------------------------------------------------ one step
@@ -399,412 +536,429 @@ namespace ChargeLock
             if (tickedOnce && dt < 0.012f) return;
             tickedOnce = true;
             last = now;
+            Step(now, dt);
+        }
 
-            foreach (Car m in Cars) Move(m, dt);
+        // one step of the whole simulation (also used to run it ahead at the start)
+        void Step(DateTime now, float dt)
+        {
+            double dSim = dt * Speed;
+            SimSec += dSim;
+
+            foreach (Car m in Cars) MoveCar(m, dt);
             foreach (Train t in Trains) MoveTrain(t, dt);
-            StepCharging(now, dt);
-            foreach (Flow f in Flows)
-            {
-                float total = LineLen[f.Line][LineLen[f.Line].Length - 1];
-                f.D += f.Speed * dt;
-                if (f.D > total) f.D -= total; if (f.D < 0) f.D += total;
-            }
-            StepIncident(now);
-            if (now >= nextLine) { AddFeed(Ambient()); nextLine = NextFeedTime(now); }
-            if (now >= nextStream) { AddStream(); nextStream = NextStreamTime(now); }
+            StepSites(now, dt, dSim);
+            StepArrivals(now);
+            StepFaults(now);
+            StepNet(now, dt);                      // Power.cs: loads, flows, events
+            if (now >= nextFeed) { AddFeed(Ambient()); nextFeed = NextFeedTime(now); }
+            if (now >= nextStream) { StreamAmbient(); nextStream = NextStreamTime(now); }
             if (now >= nextSecond)
             {
                 nextSecond = now.AddSeconds(1);
-                UpdatePower(now);
-                GenHist.Add((float)GenMw); LoadHist.Add((float)LoadMw); FreqHist.Add((float)Frequency);
-                if (GenHist.Count > 120) { GenHist.RemoveAt(0); LoadHist.RemoveAt(0); FreqHist.RemoveAt(0); }
-                int c = 0; double kw = 0; int tr = 0;
-                foreach (Car m in Cars) if (m.State == 2) { c++; kw += m.Kw; }
-                foreach (Train t in Trains) if (!t.Frozen) tr++;
+                Sample();
                 // some cars park for a while and others set off again
                 for (int k = rnd.Next(0, 4); k > 0; k--)
                 {
                     Car pk = Cars[rnd.Next(Cars.Length)];
-                    if (pk.State == 0 && !pk.Van && !pk.Frozen && pk.Wait <= 0f && rnd.Next(100) < 70) { pk.Wait = 40f + (float)rnd.NextDouble() * 200f; pk.Cur = 0f; }
+                    if (pk.State == 0 && !pk.Frozen && pk.Wait <= 0f && rnd.Next(100) < 70) { pk.Wait = 40f + (float)rnd.NextDouble() * 200f; pk.Cur = 0f; }
                 }
-                int onRoad = 0;
-                foreach (Car m in Cars) if (m.State != 2 && !m.Frozen && m.Wait <= 8f) onRoad++;
-                ChargingNow = c; ChargeKw = kw; TrainsRunning = tr; EvsOnRoad = onRoad;
             }
+            for (int i = Pulses.Count - 1; i >= 0; i--) if ((now - Pulses[i].T0).TotalSeconds > 2.6) Pulses.RemoveAt(i);
         }
 
-        // Lines come in bursts with quiet spells between: sometimes a flurry, sometimes nothing for half a minute.
-        int feedBurst, streamBurst;
-
-        DateTime NextFeedTime(DateTime now)
+        // the numbers that go into the graphs, once a second
+        void Sample()
         {
-            if (feedBurst > 0) { feedBurst--; return now.AddMilliseconds(rnd.Next(50, 520)); }
-            double r = rnd.NextDouble(), l = rnd.NextDouble();
-            double gap = r < 0.5 ? 1.2 + rnd.NextDouble() * 3.5 : r < 0.85 ? 5 + rnd.NextDouble() * 10 : 15 + rnd.NextDouble() * 25;
-            feedBurst = l < 0.3 ? 0 : l < 0.65 ? rnd.Next(1, 5) : rnd.Next(5, 20);
-            return now.AddSeconds(gap);
-        }
-
-        DateTime NextStreamTime(DateTime now)
-        {
-            if (streamBurst > 0) { streamBurst--; return now.AddMilliseconds(rnd.Next(30, 260)); }
-            double r = rnd.NextDouble();
-            double gap = r < 0.6 ? 0.6 + rnd.NextDouble() * 2.5 : r < 0.9 ? 3 + rnd.NextDouble() * 8 : 12 + rnd.NextDouble() * 20;
-            streamBurst = rnd.Next(2, 30);
-            return now.AddSeconds(gap);
-        }
-
-        void AddFeed(string s) { Feed.Add(s); while (Feed.Count > 40) Feed.RemoveAt(0); }
-
-        void AddStream(string line = null)
-        {
-            Stream.Add(line ?? Ambient());
-            while (Stream.Count > 60) Stream.RemoveAt(0);
-        }
-
-        // ------------------------------------------------------------------ charging
-
-        void StepCharging(DateTime now, float dt)
-        {
-            // cars on a charge point
+            int ch = 0, dc = 0, q = 0, fl = 0, tr = 0, on = 0, en = 0, nconn = 0;
+            double kw = 0, akw = 0, dkw = 0, dem = 0;
+            foreach (Site s in Sites)
+            {
+                int busy = 0, chg = 0, f = 0; double load = 0, demand = 0;
+                foreach (Conn c in s.Cn)
+                {
+                    nconn++;
+                    if (c.State == 2) f++;
+                    if (c.Car != null) busy++;
+                    if (c.Car != null && c.Car.State == 4) { chg++; load += c.Kw; demand += c.Demand; if (c.Dc) { dc++; dkw += c.Kw; } else akw += c.Kw; }
+                }
+                s.Busy = busy; s.Charging = chg; s.Faults = f; s.LoadKw = load; s.DemandKw = demand;
+                s.Hist.Push(load);
+                ch += chg; q += s.Queue.Count; fl += f; kw += load; dem += demand;
+            }
+            foreach (Train t in Trains) if (!t.Frozen) tr++;
             foreach (Car m in Cars)
             {
-                if (m.State != 2) continue;
-                Station s = Stations[m.Station];
-                if (s.Fault) { LeaveStation(m, s, false, now); continue; }
-                m.Soc = Math.Min(100f, m.Soc + m.Kw * 0.04f * dt);
-                m.Kwh = (m.Soc - m.StartSoc) * 0.6f;
-                if (m.Soc >= 85f) LeaveStation(m, s, true, now);
+                if (m.State == 1) { en++; on++; }
+                else if (m.State == 0 && !m.Frozen && m.Wait <= 8f) on++;
             }
-            // a few cars at a time look for a charge point if they are low
-            int n = Cars.Length, step = Math.Max(1, n / 20);
-            for (int k = 0; k < step; k++)
+            ChargingNow = ch; DcCharging = dc; AcCharging = ch - dc; QueuedNow = q; FaultsNow = fl; TrainsRunning = tr; EvsOnRoad = on; Enroute = en; ConnTotal = nconn;
+            ChargeKw = kw; AcKw = akw; DcKw = dkw; DemandKw = dem; CurtailKw = Math.Max(0.0, dem - kw);
+            while (startTimes.Count > 0 && startTimes[0] < SimSec - 900.0) startTimes.RemoveAt(0);
+            SessionsPer15 = startTimes.Count;
+            MsgRate = msgAcc; msgAcc = 0;
+            SamplePower();                          // Power.cs: pushes every series
+        }
+
+        // ------------------------------------------------------------------ sites: connectors, queues, smart charging
+
+        // What a car would take from a connector now: the connector's limit, the car's limit and the charging curve.
+        // Constant power up to where the battery is partly full, then the power falls away to a trickle.
+        public static float CarDemand(Car m, Conn c)
+        {
+            float lim = c.Dc ? Math.Min(c.MaxKw, m.VMax) : Math.Min(c.MaxKw, m.AcMax);
+            float curve = 1f;
+            if (m.Soc > m.Taper)
             {
-                Car m = Cars[planCursor++ % n];
-                if (m.State != 0 || m.Van || m.Soc > 24f || Stations.Length == 0) continue;
-                int best = -1; float bd = float.MaxValue;
-                for (int i = 0; i < Stations.Length; i++)
+                float x = (m.Soc - m.Taper) / Math.Max(0.05f, 1f - m.Taper);
+                curve = Math.Max(0.07f, (float)Math.Pow(Math.Max(0f, 1f - x), c.Dc ? 0.9 : 1.6));
+            }
+            return lim * curve;
+        }
+
+        void StepSites(DateTime now, float dt, double dSim)
+        {
+            double dh = dSim / 3600.0;
+            float freqFac = FreqFactor();
+            for (int si = 0; si < Sites.Length; si++)
+            {
+                Site s = Sites[si];
+                // connectors that were out of service come back
+                foreach (Conn c in s.Cn)
+                    if (c.State == 2 && SimSec >= c.FaultUntil)
+                    {
+                        c.State = 0;
+                        int cj = Array.IndexOf(s.Cn, c);
+                        AddAlarm(0, "CONNECTOR " + s.Id + "*" + (cj + 1) + " BACK IN SERVICE");
+                        AddStream("[OCPP] <- StatusNotification " + s.Id + "*" + (cj + 1) + " Available");
+                    }
+                // cars arriving, moving into their bay, leaving
+                foreach (Conn c in s.Cn)
                 {
-                    Station s = Stations[i];
-                    if (s.Fault || s.Free <= 0) continue;
-                    float dx = s.C.X - m.X, dy = s.C.Y - m.Y, d = dx * dx + dy * dy;
-                    if (d < bd) { bd = d; best = i; }
+                    Car m = c.Car;
+                    if (m == null) continue;
+                    if (m.State == 3)
+                    {
+                        m.Move = Math.Min(1f, m.Move + dt / 2.4f);
+                        MoveAlong(m);
+                        if (m.Move >= 1f)
+                        {
+                            m.State = 4; m.SessStart = SimSec; m.Frozen = true;
+                            startTimes.Add(SimSec); if (!warming) SessionsToday++; msgAcc += 2;
+                            Pulses.Add(MakePulse(si, 0));
+                            AddStream("[OCPP] <- StartTransaction " + s.Id + "*" + (Array.IndexOf(s.Cn, c) + 1) + " idTag RFID-" + rnd.Next(0x100000, 0xFFFFFF).ToString("X6") + " meterStart " + rnd.Next(1000, 90000));
+                            if (rnd.Next(4) == 0) AddFeed("[OCPP] " + s.Id + " SESSION STARTED, CAR PLUGGED IN (" + (int)Math.Round(m.Soc * 100f) + "%)");
+                        }
+                    }
                 }
-                if (best < 0) continue;
-                List<int> path = G.Path(m.B, Stations[best].Node, 1);
-                if (path == null) continue;
-                m.Path = path; m.PathI = 0; m.State = 1; m.Station = best; m.Arrived = false;
-                Stations[best].Reserved++;
-            }
-            // arrivals
-            foreach (Car m in Cars)
-            {
-                if (m.State != 1) continue;
-                Station s = Stations[m.Station];
-                if (s.Fault) { s.Reserved = Math.Max(0, s.Reserved - 1); m.State = 0; m.Path = null; m.Station = -1; m.Frozen = false; SetSegment(m, m.A, m.B, true); continue; }
-                if (!m.Arrived) continue;
-                s.Reserved = Math.Max(0, s.Reserved - 1);
-                m.State = 2; m.Frozen = true; m.Path = null;
-                m.Kw = Math.Min(s.Kw, m.Fac > 1.05f ? 150f : 50f); m.StartSoc = m.Soc; m.SessionStart = now;
-                s.Active.Add(m);
-                m.X = s.C.X + ((float)rnd.NextDouble() - 0.5f) * 5f; m.Y = s.C.Y + ((float)rnd.NextDouble() - 0.5f) * 5f;
-                string line = "[OCPP] -> StartTransaction " + s.Id + " idTag RFID-" + rnd.Next(0x100000, 0xFFFFFF).ToString("X6") + " accepted";
-                AddStream(line);
-                if (rnd.Next(3) == 0) AddFeed(line);
-            }
-        }
-
-        void LeaveStation(Car m, Station s, bool done, DateTime now)
-        {
-            s.Active.Remove(m);
-            m.State = 0; m.Station = -1; m.Frozen = false; m.Arrived = false; m.Path = null; m.Flash = 12;
-            SetSegment(m, m.A, m.B, true);
-            m.T = m.Len * 0.99f; Place(m);
-            if (!done) return;
-            SessionsToday++; EnergyToday += m.Kwh;
-            double mins = (now - m.SessionStart).TotalSeconds / 60.0 * 12.0;
-            Sessions.Insert(0, now.ToLocalTime().ToString("HH:mm:ss") + "  " + s.Id + "  " + m.Kwh.ToString("0.0", CultureInfo.InvariantCulture) + " KWH  " + ((int)mins) + " MIN  CHF " + (m.Kwh * 0.4f).ToString("0.00", CultureInfo.InvariantCulture));
-            while (Sessions.Count > 14) Sessions.RemoveAt(Sessions.Count - 1);
-            AddStream("[OCPP] <- StopTransaction " + s.Id + " " + m.Kwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh");
-        }
-
-        // ------------------------------------------------------------------ faults and the crew
-
-        void StepIncident(DateTime now)
-        {
-            if (Cur == null)
-            {
-                if (now >= nextIncident && !NewIncident(now)) nextIncident = now.AddSeconds(2);
-                return;
-            }
-            Incident inc = Cur;
-            double el = (now - inc.StageStart).TotalSeconds;
-            if (inc.Stage == 0 && el >= StageSecs[0])
-            {
-                inc.Stage = 1; inc.StageStart = now;
-                AddFeed("[GRID] " + inc.Label + " FAULT LOCATED " + inc.Place + ". DISPATCHING CREW");
-            }
-            else if (inc.Stage == 1 && el >= StageSecs[1])
-            {
-                Dispatch(inc);
-                inc.Stage = 2; inc.StageStart = now;
-            }
-            else if (inc.Stage == 2)
-            {
-                StepAttempts(inc, now);
-                if (inc.Stage != 2) return;   // it was dealt with remotely
-                bool all = true;
-                foreach (Car a in inc.Crew) if (!a.Arrived) all = false;
-                if (all || el > 300)
+                for (int qi = 0; qi < s.Queue.Count; qi++)
                 {
-                    inc.Stage = 3; inc.StageStart = now;
-                    foreach (Car a in inc.Crew) { a.Arrived = true; a.Frozen = true; AddFeed("[CREW] VAN " + a.Id + " ON SITE. REPAIRING " + inc.Label); }
+                    Car m = s.Queue[qi];
+                    if (m.Move < 1f) m.Move = Math.Min(1f, m.Move + dt / 1.8f);
+                    // keep its place in the line
+                    float qx, qy; QueuePos(s, qi, out qx, out qy);
+                    if (Math.Abs(m.Tx - qx) > 0.2f || Math.Abs(m.Ty - qy) > 0.2f) { m.Px = m.X; m.Py = m.Y; m.Tx = qx; m.Ty = qy; m.Move = 0f; }
+                    MoveAlong(m);
                 }
-            }
-            else if (inc.Stage == 3)
-            {
-                inc.Pct = (float)Math.Min(1.0, el / StageSecs[3]);
-                if (el >= StageSecs[3]) Finish(inc, now, false);
-            }
-            else if (inc.Stage == 4 && el >= StageSecs[4])
-            {
-                Cur = null;
-                nextIncident = now.AddSeconds(rnd.Next(45, 100));   // a long quiet spell on the overview
-            }
-        }
-
-        // the fault is fixed, by the crew or remotely before it arrives
-        void Finish(Incident inc, DateTime now, bool remote)
-        {
-            inc.Stage = 4; inc.StageStart = now; inc.Pct = 1f; inc.Remote = remote;
-            Restore(inc);
-            foreach (Car a in inc.Crew) { a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
-            AddFeed(remote ? "[OK] " + inc.Label + " RESTORED REMOTELY. CREW RECALLED" : "[OK] " + inc.Label + " RESTORED. CREW RETURNING");
-            Resolved++;
-            History.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + inc.Label + (remote ? "  RESTORED REMOTELY" : "  RESTORED"));
-            while (History.Count > 14) History.RemoveAt(History.Count - 1);
-        }
-
-        // ------------------------------------------------------------------ trying other things while they are on their way
-
-        // seconds until the first one is on scene
-        public double FirstEtaSecs(Incident inc)
-        {
-            double best = double.MaxValue;
-            foreach (Car a in inc.Crew)
-            {
-                if (a.Arrived) return 0;
-                best = Math.Min(best, RemainingMetres(a) / (Math.Max(a.Spd, 1f) * TS));
-            }
-            return best;
-        }
-
-        public string FirstEta(Incident inc)
-        {
-            double s = FirstEtaSecs(inc);
-            if (s == double.MaxValue) return "--:--";
-            int n = (int)s;
-            return (n / 60).ToString("00") + ":" + (n % 60).ToString("00");
-        }
-
-        void StepAttempts(Incident inc, DateTime now)
-        {
-            if (inc.Attempts.Count == 0)
-            {
-                List<string> pool = new List<string>(AttemptTexts[inc.SubjKind]);
-                int n = Math.Min(pool.Count, 8);
-                for (int i = 0; i < n; i++)
+                // free connectors take the first car in the queue that wants that kind
+                for (int j = 0; j < s.Cn.Length && s.Queue.Count > 0; j++)
                 {
-                    int k = rnd.Next(pool.Count);
-                    Attempt a = new Attempt();
-                    a.Text = pool[k]; pool.RemoveAt(k);
-                    a.Secs = 7 + rnd.NextDouble() * 7;
-                    a.Chance = 0.07f + (float)rnd.NextDouble() * 0.06f;
-                    inc.Attempts.Add(a);
+                    Conn c = s.Cn[j];
+                    if (c.State != 0 || c.Car != null) continue;
+                    for (int qi = 0; qi < s.Queue.Count; qi++)
+                        if (s.Queue[qi].WantDc == c.Dc || !HasKind(s, s.Queue[qi].WantDc))
+                        {
+                            Car m = s.Queue[qi]; s.Queue.RemoveAt(qi);
+                            Plug(m, s, si, j);
+                            break;
+                        }
+                }
+
+                // smart charging: what the cars want, what the grid connection and the grid allow
+                double demand = 0;
+                foreach (Conn c in s.Cn)
+                {
+                    if (c.Car != null && c.Car.State == 4) { c.Demand = CarDemand(c.Car, c); demand += c.Demand; }
+                    else { c.Demand = 0f; c.Kw = 0f; }
+                }
+                float gridFac = Math.Min(SubFactor(s.Sub), freqFac);
+                s.GridFac += (gridFac - s.GridFac) * Math.Min(1f, dt * 2f);
+                float want = (float)(demand > 1.0 ? Math.Min(1.0, Math.Min(s.GridFac, s.LimitKw / demand)) : 1.0);
+                s.Fac += (want - s.Fac) * Math.Min(1f, dt * 3f);
+                if (s.Fac < 0.9f && demand > 1.0 && SimSec - s.LastLimitMsg > 600)
+                {
+                    s.LastLimitMsg = SimSec;
+                    AddStream("[SMART] -> SetChargingProfile " + s.Id + " site limit " + (int)(s.LimitKw * Math.Min(1f, s.GridFac)) + " kW (" + (int)(s.Fac * 100f) + "% of demand)");
+                    msgAcc += 1;
+                }
+                // charge
+                foreach (Conn c in s.Cn)
+                {
+                    Car m = c.Car;
+                    if (m == null || m.State != 4) continue;
+                    c.Kw = c.Demand * Math.Max(0f, Math.Min(1f, s.Fac));
+                    m.Kw = c.Kw;
+                    float de = (float)(c.Kw * dh);
+                    m.Soc = Math.Min(1f, m.Soc + de / m.CapKwh);
+                    m.SessKwh += de; s.EnergyKwh += de; if (!warming) EnergyToday += de;
+                    if (m.Soc >= m.Target - 0.0005f) EndSession(s, si, c, true);
                 }
             }
-            if (inc.AttemptNo >= inc.Attempts.Count) return;
-            Attempt cur = inc.Attempts[inc.AttemptNo];
-            if (cur.State == 0)
-            {
-                if (FirstEtaSecs(inc) < 14) return;   // nearly there: no point starting another
-                cur.State = 1; cur.Start = now;
-                AddFeed("[SYS] TRYING: " + cur.Text);
-            }
-            else if (cur.State == 1 && (now - cur.Start).TotalSeconds >= cur.Secs)
-            {
-                bool ok = rnd.NextDouble() < cur.Chance;
-                cur.State = ok ? 3 : 2;
-                inc.AttemptNo++;
-                if (ok) { AddFeed("[OK] WORKED: " + cur.Text); Finish(inc, now, true); }
-                else AddFeed("[WARN] NO EFFECT: " + cur.Text);
-            }
+            StepLeaving(dt);
+            // every charging connector reports its meter every few minutes
+            msgAcc += ChargingNow * dSim / 300.0;
         }
 
-        void Restore(Incident inc)
+        static bool HasKind(Site s, bool dc)
         {
-            if (inc.SubjKind == 0) Stations[inc.SubjIdx].Fault = false;
-            else if (inc.SubjKind == 3) Trains[inc.SubjIdx].Frozen = false;
-        }
-
-        bool NewIncident(DateTime now)
-        {
-            for (int tries = 0; tries < 40; tries++)
-            {
-                int roll = rnd.Next(100);
-                int kind = roll < 55 ? 0 : roll < 72 ? 1 : roll < 87 ? 3 : 2;
-                int idx; float x, y; string label, impact;
-                string[] kinds;
-                if (kind == 0)
-                {
-                    if (Stations.Length == 0) continue;
-                    idx = rnd.Next(Stations.Length);
-                    Station s = Stations[idx];
-                    if (s.Fault) continue;
-                    x = s.C.X; y = s.C.Y; label = "CHARGE POINT " + s.Id; kinds = StationFaults;
-                    impact = "OUT OF SERVICE, " + s.C.Cap + " CONNECTORS";
-                }
-                else if (kind == 1)
-                {
-                    if (City.Substations.Count == 0) continue;
-                    idx = rnd.Next(City.Substations.Count);
-                    x = City.Substations[idx].X; y = City.Substations[idx].Y;
-                    label = "SUBSTATION " + (City.Substations[idx].Name.Length > 0 ? City.Substations[idx].Name.ToUpperInvariant() : Code + "-" + (idx + 1).ToString("00"));
-                    kinds = SubFaults; impact = "LOAD SHED " + rnd.Next(8, 60) + " MW";
-                }
-                else if (kind == 3)
-                {
-                    if (Trains.Length == 0) continue;
-                    idx = rnd.Next(Trains.Length);
-                    Train t = Trains[idx];
-                    if (t.Frozen) continue;
-                    x = t.X; y = t.Y; label = (t.Kind == 1 ? "TRAM " : "TRAIN ") + t.Id; kinds = TrainFaults;
-                    impact = rnd.Next(120, 1400) + " PASSENGERS ON BOARD";
-                }
-                else
-                {
-                    idx = -1;
-                    for (int i = 0; i < City.Plants.Count; i++) if (!City.Plants[i].Outside && rnd.Next(2) == 0) { idx = i; break; }
-                    if (idx < 0) continue;
-                    x = City.Plants[idx].X; y = City.Plants[idx].Y;
-                    label = "PLANT " + (City.Plants[idx].Name.Length > 0 ? City.Plants[idx].Name.ToUpperInvariant() : City.Plants[idx].Source.ToUpperInvariant());
-                    kinds = PlantFaults; impact = "OUTPUT DOWN " + (int)(PlantOut[idx] * 0.7f) + " MW";
-                }
-                // well inside the view, so the zoomed picture has map all round it
-                if (Math.Abs(x) > City.HalfW * 0.7f || Math.Abs(y) > City.HalfH * 0.7f) continue;
-                Incident inc = new Incident();
-                inc.SubjKind = kind; inc.SubjIdx = idx; inc.X = x; inc.Y = y;
-                inc.Stage = 0; inc.StageStart = now;
-                inc.Kind = kinds[rnd.Next(kinds.Length)];
-                inc.Label = label; inc.Impact = impact;
-                int node = G.Nearest(x, y, 1);
-                string street = node >= 0 ? G.StreetAt(node) : "";
-                inc.Place = (street.Length > 0 ? "ON " + street + ", " : "NEAR ") + City.NearestPlace(x, y);
-                if (kind == 0) { Station s = Stations[idx]; s.Fault = true; }
-                else if (kind == 3) { Trains[idx].Frozen = true; }
-                Cur = inc;
-                ChooseCrew(inc);
-                AddFeed("[FAULT] " + inc.Label + ": " + inc.Kind);
-                AddFeed("[GRID] " + inc.Impact + " " + inc.Place);
-                return true;
-            }
+            foreach (Conn c in s.Cn) if (c.Dc == dc) return true;
             return false;
         }
 
-        // The service vans are on patrol all over the city. The nearest free ones are sent; they can be anywhere,
-        // so a far one has to cross the map to get there.
-        void ChooseCrew(Incident inc)
+        Pulse MakePulse(int site, int kind)
         {
-            List<Car> cand = new List<Car>();
-            foreach (Car m in Cars) if (m.Van && !m.Frozen && m.Path == null) cand.Add(m);
-            float tx = inc.X, ty = inc.Y;
-            cand.Sort(delegate (Car a, Car b)
-            {
-                return ((a.X - tx) * (a.X - tx) + (a.Y - ty) * (a.Y - ty)).CompareTo((b.X - tx) * (b.X - tx) + (b.Y - ty) * (b.Y - ty));
-            });
-            int roll = rnd.Next(100);
-            int want = roll < 65 ? 1 : 2;
-            for (int i = 0; i < cand.Count && inc.Crew.Count < want; i++)
-            {
-                cand[i].Flash = 30;
-                inc.Crew.Add(cand[i]);
-                float dx = cand[i].X - tx, dy = cand[i].Y - ty;
-                AddFeed("[CREW] VAN " + cand[i].Id + " IS " + ((float)Math.Sqrt(dx * dx + dy * dy) / 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " KM FROM " + inc.Label);
-            }
+            Pulse p = new Pulse(); p.Site = site; p.T0 = DateTime.UtcNow; p.Kind = kind;
+            return p;
         }
 
-        public float RemainingMetres(Car a)
+        void MoveAlong(Car m)
         {
-            float rem = Math.Max(0f, a.Len - a.T);
-            if (a.Path != null)
-                for (int i = a.PathI; i + 1 < a.Path.Count; i++)
+            float e = Pal.Smooth(m.Move);
+            m.X = m.Px + (m.Tx - m.Px) * e; m.Y = m.Py + (m.Ty - m.Py) * e;
+        }
+
+        // cars that have finished and drive out of the bay back to the street
+        readonly List<Car> leaving = new List<Car>();
+
+        void StepLeaving(float dt)
+        {
+            for (int i = leaving.Count - 1; i >= 0; i--)
+            {
+                Car m = leaving[i];
+                m.Move = Math.Min(1f, m.Move + dt / 2.2f);
+                MoveAlong(m);
+                if (m.Move >= 1f)
                 {
-                    float dx = G.NX[a.Path[i + 1]] - G.NX[a.Path[i]], dy = G.NY[a.Path[i + 1]] - G.NY[a.Path[i]];
-                    rem += (float)Math.Sqrt(dx * dx + dy * dy);
+                    leaving.RemoveAt(i);
+                    m.State = 0; m.Site = -1; m.Conn = -1; m.Frozen = false; m.Arrived = false; m.Path = null; m.Cur = 0f; m.Wait = 0f;
+                    int next = PickCar(m.A, -1);
+                    SetSegment(m, m.A, next < 0 ? m.A : next, true);
+                    m.T = 0f; Place(m);
                 }
-            return rem;
-        }
-
-        public string Eta(Car a)
-        {
-            float v = Math.Max(a.Spd, 1f) * TS;
-            double secs = RemainingMetres(a) / v;
-            int s = (int)Math.Max(0, secs);
-            return (s / 60).ToString("00") + ":" + (s % 60).ToString("00");
-        }
-
-        void Dispatch(Incident inc)
-        {
-            int target = G.Nearest(inc.X, inc.Y, 1);
-            foreach (Car a in inc.Crew.ToArray())
-            {
-                List<int> path = G.Path(a.B, target, 1);
-                if (path == null) { inc.Crew.Remove(a); continue; }
-                a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false; a.Wait = 0f;
-                a.Spd = 12f + (float)rnd.NextDouble() * 4f;   // a service van at a brisk pace
-                a.Spd = Math.Max(a.Spd, (Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / (130f * TS));   // from the far side of the map it is faster, but still takes a while
-                AddFeed("[CREW] VAN " + a.Id + " DISPATCHED TO " + inc.Label + " " + inc.Place + ". ETA " + Eta(a));
             }
-            if (inc.Crew.Count == 0) AddFeed("[WARN] NO CREW IN RANGE. " + inc.Label + " ESCALATED");
+        }
+
+        // a car takes a free connector: it pulls into the bay
+        void Plug(Car m, Site s, int si, int j)
+        {
+            Conn c = s.Cn[j];
+            c.State = 1; c.Car = m;
+            SetupSession(m, s, j, false);
+            m.State = 3; m.Frozen = true; m.Path = null;
+            m.Px = m.X; m.Py = m.Y; m.Tx = c.Bx; m.Ty = c.By; m.Move = 0f;
+        }
+
+        void EndSession(Site s, int si, Conn c, bool done)
+        {
+            Car m = c.Car;
+            if (m == null) return;
+            c.Car = null; c.Kw = 0f; c.Demand = 0f;
+            if (c.State == 1) c.State = 0;
+            AddStream("[OCPP] <- StopTransaction " + s.Id + "*" + (Array.IndexOf(s.Cn, c) + 1) + " " + m.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh meterStop " + rnd.Next(1000, 90000));
+            msgAcc += 2;
+            Pulses.Add(MakePulse(si, 1));
+            // it drives out of the bay to the nearest street corner
+            m.State = 5; m.Frozen = true;
+            m.Px = c.Bx; m.Py = c.By; m.A = s.Node; m.B = s.Node;
+            m.Tx = G.NX[s.Node]; m.Ty = G.NY[s.Node]; m.Move = 0f;
+            leaving.Add(m);
+        }
+
+        // ------------------------------------------------------------------ cars heading for a charger
+
+        void StepArrivals(DateTime now)
+        {
+            // cars that have reached their site: a free connector, or the queue
+            for (int i = 0; i < Cars.Length; i++)
+            {
+                Car m = Cars[i];
+                if (m.State != 1 || !m.Arrived) continue;
+                Site s = Sites[m.Site];
+                s.Reserved = Math.Max(0, s.Reserved - 1);
+                int free = -1;
+                for (int j = 0; j < s.Cn.Length; j++)
+                {
+                    Conn c = s.Cn[j];
+                    if (c.State == 0 && c.Car == null && (c.Dc == m.WantDc || !HasKind(s, m.WantDc))) { free = j; break; }
+                }
+                m.Path = null; m.Arrived = false;
+                if (free >= 0 && s.Queue.Count == 0) Plug(m, s, m.Site, free);
+                else
+                {
+                    m.State = 2; m.Frozen = true;
+                    float qx, qy; QueuePos(s, s.Queue.Count, out qx, out qy);
+                    m.Px = m.X; m.Py = m.Y; m.Tx = qx; m.Ty = qy; m.Move = 0f;
+                    s.Queue.Add(m);
+                    if (s.Queue.Count >= 3 && rnd.Next(3) == 0) AddFeed("[WARN] " + s.Id + " " + s.Name.ToUpperInvariant() + ": " + s.Queue.Count + " CARS WAITING FOR A CONNECTOR");
+                }
+            }
+            if (now < nextArrival) return;
+            // how many cars should be charging, queueing or on their way right now
+            int busy = 0, open = 0;
+            foreach (Site s in Sites)
+            {
+                foreach (Conn c in s.Cn) { if (c.State != 2) open++; if (c.Car != null) busy++; }
+                busy += s.Queue.Count + s.Reserved;
+            }
+            double want = Rho(Hour) * open * (0.94 + 0.12 * Math.Sin(SimSec * 0.0007));
+            if (busy >= want) { nextArrival = now.AddSeconds(0.25); return; }
+            nextArrival = now.AddSeconds(0.12 + rnd.NextDouble() * 0.5);
+            // a site, favouring big ones with room
+            double total = 0; double[] w = new double[Sites.Length];
+            for (int i = 0; i < Sites.Length; i++)
+            {
+                Site s = Sites[i];
+                int used = s.Busy + s.Queue.Count + s.Reserved;
+                if (used >= s.Cn.Length + 3) continue;
+                int dcN = 0; foreach (Conn c in s.Cn) if (c.Dc) dcN++;
+                w[i] = Math.Pow(s.Cn.Length, 0.8) * (1.0 + 1.2 * dcN / s.Cn.Length) * (0.15 + Math.Max(0.0, 1.0 - used / (double)s.Cn.Length));
+                total += w[i];
+            }
+            if (total <= 0) return;
+            double pickW = rnd.NextDouble() * total; int sel = 0;
+            for (int i = 0; i < w.Length; i++) { pickW -= w[i]; if (pickW <= 0) { sel = i; break; } }
+            Site site = Sites[sel];
+            // the nearest of a few driving cars
+            Car best = null; float bd = float.MaxValue;
+            for (int k = 0; k < 36; k++)
+            {
+                Car m = Cars[rnd.Next(Cars.Length)];
+                if (m.State != 0 || m.Frozen || m.Path != null) continue;
+                float dx = m.X - site.X, dy = m.Y - site.Y, d = dx * dx + dy * dy;
+                if (d < bd) { bd = d; best = m; }
+            }
+            if (best == null) return;
+            List<int> path = G.Path(best.B, site.Node, 1);
+            if (path == null) return;
+            best.Path = path; best.PathI = 0; best.State = 1; best.Site = sel; best.Arrived = false; best.Wait = 0f;
+            best.Spd = Math.Max(best.Spd, 11f + 4f * best.Fac);
+            bool hasAc = HasKind(site, false), hasDc = HasKind(site, true);
+            best.WantDc = !hasAc || (hasDc && rnd.NextDouble() < (best.VMax >= 100f ? 0.75 : 0.4));
+            site.Reserved++;
+        }
+
+        // ------------------------------------------------------------------ connector faults
+
+        void StepFaults(DateTime now)
+        {
+            if (now < nextFault) return;
+            nextFault = now.AddSeconds(14 + rnd.NextDouble() * 26);
+            if (Sites.Length == 0) return;
+            for (int tries = 0; tries < 10; tries++)
+            {
+                int si = rnd.Next(Sites.Length);
+                Site s = Sites[si];
+                int j = rnd.Next(s.Cn.Length);
+                Conn c = s.Cn[j];
+                if (c.State == 2) continue;
+                string[] kinds = { "GROUND FAILURE", "OVERCURRENT FAILURE", "CONNECTOR LOCK FAILURE", "EV COMMUNICATION ERROR", "POWER METER FAILURE", "HIGH TEMPERATURE" };
+                string kind = kinds[rnd.Next(kinds.Length)];
+                if (c.Car != null && c.Car.State == 4) EndSession(s, si, c, false);
+                else if (c.Car != null) continue;
+                c.State = 2; c.FaultUntil = SimSec + (25 + rnd.NextDouble() * 50) * Speed;
+                AddAlarm(1, "CONNECTOR " + s.Id + "*" + (j + 1) + ": " + kind);
+                AddFeed("[FAULT] " + s.Id + "*" + (j + 1) + " " + s.Name.ToUpperInvariant() + ": " + kind);
+                AddStream("[OCPP] <- StatusNotification " + s.Id + "*" + (j + 1) + " Faulted " + kind.Replace(' ', '_'));
+                AddStream("[OCPP] -> Reset " + s.Id + " Soft");
+                msgAcc += 2;
+                return;
+            }
+        }
+
+        public void AddAlarm(int sev, string text)
+        {
+            Alarm a = new Alarm(); a.SimSec = SimSec; a.Sev = sev; a.Text = text;
+            Alarms.Add(a);
+            while (Alarms.Count > 60) Alarms.RemoveAt(0);
         }
 
         // ------------------------------------------------------------------ what the system says
 
-        string Cp() { return Stations.Length > 0 ? Stations[rnd.Next(Stations.Length)].Id : Code + "-" + rnd.Next(1000, 9999); }
-        string PlantName()
+        int feedBurst, streamBurst;
+
+        DateTime NextFeedTime(DateTime now)
         {
-            if (City.Plants.Count == 0) return "PLANT " + rnd.Next(1, 9);
-            Plant p = City.Plants[rnd.Next(City.Plants.Count)];
-            return p.Name.Length > 0 ? p.Name.ToUpperInvariant() : p.Source.ToUpperInvariant() + " PLANT";
+            if (feedBurst > 0) { feedBurst--; return now.AddMilliseconds(rnd.Next(120, 900)); }
+            double r = rnd.NextDouble(), l = rnd.NextDouble();
+            double gap = r < 0.5 ? 1.5 + rnd.NextDouble() * 3.5 : r < 0.85 ? 5 + rnd.NextDouble() * 8 : 12 + rnd.NextDouble() * 15;
+            feedBurst = l < 0.4 ? 0 : l < 0.8 ? rnd.Next(1, 4) : rnd.Next(4, 9);
+            return now.AddSeconds(gap);
         }
-        static string Kwh(Random r) { return (r.Next(30, 780) / 10.0).ToString("0.0", CultureInfo.InvariantCulture); }
+
+        // quicker when more cars are charging
+        DateTime NextStreamTime(DateTime now)
+        {
+            double busy = Math.Max(0.15, Math.Min(2.5, ChargingNow / 60.0));
+            if (streamBurst > 0) { streamBurst--; return now.AddMilliseconds(rnd.Next(40, 260) / busy); }
+            double gap = (0.3 + rnd.NextDouble() * 1.8) / busy;
+            streamBurst = rnd.Next(1, 12);
+            return now.AddSeconds(gap);
+        }
+
+        public void AddFeed(string s) { Feed.Add(s); while (Feed.Count > 40) Feed.RemoveAt(0); }
+
+        public void AddStream(string line, bool count)
+        {
+            Stream.Add(line);
+            while (Stream.Count > 60) Stream.RemoveAt(0);
+            if (count) msgAcc += 1;
+        }
+        public void AddStream(string line) { AddStream(line, true); }
+
+        string CpOf(Site s, int j) { return s.Id + "*" + (j + 1); }
+
+        // a meter reading from a connector that is charging, else something else
+        void StreamAmbient()
+        {
+            List<Site> act = new List<Site>();
+            foreach (Site s in Sites) if (s.Charging > 0) act.Add(s);
+            if (act.Count > 0 && rnd.Next(100) < 70)
+            {
+                Site s = act[rnd.Next(act.Count)];
+                for (int tries = 0; tries < 6; tries++)
+                {
+                    int j = rnd.Next(s.Cn.Length);
+                    Conn c = s.Cn[j];
+                    if (c.Car == null || c.Car.State != 4) continue;
+                    AddStream("[OCPP] <- MeterValues " + CpOf(s, j) + " " + c.Kw.ToString("0.0", CultureInfo.InvariantCulture) + " kW  SoC " + (int)Math.Round(c.Car.Soc * 100f) + "%  " + c.Car.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh");
+                    return;
+                }
+            }
+            AddStream(Ambient());
+        }
+
+        string Cp() { return Sites.Length > 0 ? Sites[rnd.Next(Sites.Length)].Id : Code + "-" + rnd.Next(1000, 9999); }
 
         string Ambient()
         {
-            switch (rnd.Next(24))
+            switch (rnd.Next(18))
             {
                 case 0: return "[OCPP] <- BootNotification " + Cp();
-                case 1: case 2: return "[OCPP] <- Heartbeat " + Cp();
-                case 3: return "[OCPP] -> StartTransaction accepted idTag RFID-" + rnd.Next(0x100000, 0xFFFFFF).ToString("X6");
-                case 4: case 5: return "[OCPP] <- MeterValues " + Cp() + " " + rnd.Next(7, 150) + " kW";
-                case 6: return "[OCPP] <- StopTransaction " + Cp() + " " + Kwh(rnd) + " kWh";
-                case 7: return "[CPMS] SESSION " + rnd.Next(100000, 999999) + " STOPPED " + Kwh(rnd) + " KWH DELIVERED";
-                case 8: return "[CPMS] FIRMWARE 2." + rnd.Next(1, 9) + "." + rnd.Next(0, 9) + " INSTALLED ON " + Cp();
-                case 9: return "[CPMS] LOAD BALANCING: SITE " + City.NearestPlace((float)(rnd.NextDouble() - 0.5) * City.HalfW, (float)(rnd.NextDouble() - 0.5) * City.HalfH) + " LIMITED TO " + rnd.Next(2, 9) * 100 + "A";
-                case 10: return "[GRID] FREQUENCY " + Frequency.ToString("0.000", CultureInfo.InvariantCulture) + " HZ, WITHIN BAND";
-                case 11: return "[GRID] GENERATION " + (int)GenMw + " MW, LOAD " + (int)LoadMw + " MW";
-                case 12: return "[GRID] " + PlantName() + " OUTPUT " + rnd.Next(20, 400) + " MW";
-                case 13: return "[GRID] EV CHARGING LOAD " + ((int)(ChargeKw / 1000.0 * 10) / 10.0).ToString("0.0", CultureInfo.InvariantCulture) + " MW";
-                case 14: return "[GRID] IMPORT FROM " + new[] { "FR", "DE", "IT", "AT" }[rnd.Next(4)] + " " + rnd.Next(80, 900) + " MW";
-                case 15: return "[GRID] SUBSTATION LOAD " + rnd.Next(30, 92) + "%, WITHIN LIMITS";
-                case 16: return "[RAIL] " + (Trains.Length > 0 ? Trains[rnd.Next(Trains.Length)].Id : "S1") + " ON TIME, " + rnd.Next(120, 900) + " PASSENGERS";
-                case 17: return "[RAIL] " + (Trains.Length > 0 ? Trains[rnd.Next(Trains.Length)].Id : "S1") + " TRACTION POWER " + rnd.Next(1, 9) + "." + rnd.Next(0, 9) + " MW";
-                case 18: return "[RAIL] CATENARY VOLTAGE " + (15.0 + rnd.Next(-3, 4) / 10.0).ToString("0.0", CultureInfo.InvariantCulture) + " KV";
-                case 19: return "[OK] METER DATA: " + rnd.Next(1000, 9000) + " READINGS COLLECTED";
-                case 20: return "[OK] SMART CHARGING SCHEDULES UPDATED: " + rnd.Next(100, 900);
-                case 21: return "[WARN] " + new[] { "REACTIVE POWER HIGH", "CHARGE POINT OFFLINE, RETRYING", "FORECAST DEVIATION 4%", "PEAK LOAD APPROACHING" }[rnd.Next(4)];
-                case 22: return "[OCPP] <- StatusNotification " + Cp() + " Available";
-                default: return "[OK] FIRMWARE FLEET AC-22KW: " + rnd.Next(80, 400) + " CHARGE POINTS UPDATED";
+                case 1: case 2: case 3: return "[OCPP] <- Heartbeat " + Cp();
+                case 4: return "[OCPP] -> Authorize.conf accepted idTag RFID-" + rnd.Next(0x100000, 0xFFFFFF).ToString("X6");
+                case 5: return "[OCPP] <- StatusNotification " + Cp() + " Available";
+                case 6: return "[OCPP] <- StatusNotification " + Cp() + " Preparing";
+                case 7: return "[OK] METER DATA: " + rnd.Next(1000, 9000) + " READINGS COLLECTED";
+                case 8: return "[OK] SMART CHARGING SCHEDULES UPDATED: " + rnd.Next(100, 900);
+                case 9: return "[GRID] FREQUENCY " + Frequency.ToString("0.000", CultureInfo.InvariantCulture) + " HZ, WITHIN BAND";
+                case 10: return "[GRID] SYSTEM LOAD " + (int)LoadMw + " MW, GENERATION " + (int)GenMw + " MW";
+                case 11: return "[GRID] SPOT PRICE " + (int)Price + " EUR/MWH, CO2 " + (int)Co2 + " G/KWH";
+                case 12: return "[GRID] EV CHARGING LOAD " + (ChargeKw / 1000.0).ToString("0.00", CultureInfo.InvariantCulture) + " MW";
+                case 13: return "[SMART] PRICE SIGNAL SENT TO " + rnd.Next(20, Math.Max(21, Math.Max(Sites.Length, 21))) + " SITES";
+                case 14: return "[RAIL] TRACTION POWER " + (int)RailMw + " MW, " + TrainsRunning + " TRAINS RUNNING";
+                case 15: return "[CPMS] FIRMWARE 2." + rnd.Next(1, 9) + "." + rnd.Next(0, 9) + " INSTALLED ON " + Cp();
+                case 16: return "[GRID] IMPORT " + (int)Math.Max(0, Mix[6]) + " MW, EXPORT " + (int)Export + " MW";
+                default: return "[OCPP] <- Heartbeat " + Cp();
             }
         }
     }
