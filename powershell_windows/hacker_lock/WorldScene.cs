@@ -143,10 +143,10 @@ namespace HackerLock
             if (focusOn)
             {
                 double diff = Wrap(focLon * Math.PI / 180.0 - spin);
-                spin += diff * Math.Min(1.0, dt * (phase == 1 ? 3.5 : 1.5));
+                spin += diff * Math.Min(1.0, dt * (phase == 1 ? 2.2 : 1.5));
             }
             else spin += dt * 0.04;
-            gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * (phase == 1 ? 2.8 : phase == 2 ? 1.1 : 1.2)));
+            gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * (phase == 1 ? 1.7 : phase == 2 ? 1.1 : 1.2)));
         }
 
         void MakeSat(DateTime now)
@@ -200,8 +200,8 @@ namespace HackerLock
             phase = 1; phaseStart = now;
             g.Board.Clear();
             candPos.Clear(); candName.Clear(); candZoom.Clear();
-            int looks = 3 + rnd.Next(5);
-            PerCity = 0.7 + rnd.NextDouble() * 1.1;
+            int looks = 3 + rnd.Next(4);
+            PerCity = 1.7 + rnd.NextDouble() * 1.3;
             for (int i = 0; i < looks; i++)
             {
                 int ci = g.PickCity();

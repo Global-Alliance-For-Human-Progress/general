@@ -107,7 +107,6 @@ namespace HackerLock
             descendSecs = Math.Max(5.5, (lpTrack - lp0) / 1.0);
             ascendSecs = Math.Max(4.5, (lpTrack - lp0) / 1.2);
             Prefetch();
-            if (!cityMode) gl.Overlay.AddNear(lat0, lon0, 12);
         }
 
         // let go of the pictures when the scene is left
@@ -878,17 +877,68 @@ namespace HackerLock
                 pts[pts.Length - 1] = q;
                 using (Pen tp = new Pen(Color.FromArgb(170, 255, 255, 255), 2f)) g.DrawLines(tp, pts);
             }
-            float s = Math.Max(9f, Math.Min(46f, kk * 3600f));
-            PointF[] unit = { new PointF(1.0f, 0f), new PointF(0.25f, 0.09f), new PointF(0.1f, 1.0f), new PointF(-0.05f, 1.0f), new PointF(-0.12f, 0.12f), new PointF(-0.8f, 0.45f), new PointF(-0.9f, 0.4f), new PointF(-0.8f, 0f), new PointF(-0.9f, -0.4f), new PointF(-0.8f, -0.45f), new PointF(-0.12f, -0.12f), new PointF(-0.05f, -1.0f), new PointF(0.1f, -1.0f), new PointF(0.25f, -0.09f) };
-            PointF[] body = new PointF[unit.Length], shad = new PointF[unit.Length];
-            for (int i = 0; i < unit.Length; i++)
+            // an airliner from above: tapered fuselage, swept wings with engines, tail plane and fin, a soft shadow, lights
+            float s = Math.Max(11f, Math.Min(54f, kk * 3600f));
+            double secs = (now - DateTime.UtcNow.Date).TotalSeconds;
+            Func<PointF[], float, float, PointF[]> xf = delegate (PointF[] u, float ox, float oy)
             {
-                body[i] = new PointF(q.X + fx * unit[i].X * s + rx * unit[i].Y * s, q.Y + fy * unit[i].X * s + ry * unit[i].Y * s);
-                shad[i] = new PointF(body[i].X + s * 0.18f, body[i].Y + s * 0.25f);
+                PointF[] r = new PointF[u.Length];
+                for (int i = 0; i < u.Length; i++)
+                    r[i] = new PointF(q.X + ox + fx * u[i].X * s + rx * u[i].Y * s, q.Y + oy + fy * u[i].X * s + ry * u[i].Y * s);
+                return r;
+            };
+            PointF[] fus = Mirror(new[] { new PointF(1.0f, 0f), new PointF(0.96f, 0.03f), new PointF(0.88f, 0.055f), new PointF(0.7f, 0.07f), new PointF(-0.55f, 0.07f), new PointF(-0.8f, 0.05f), new PointF(-0.95f, 0.028f), new PointF(-1.0f, 0.012f) });
+            PointF[] wing = { new PointF(0.16f, 0.06f), new PointF(-0.34f, 0.84f), new PointF(-0.46f, 0.84f), new PointF(-0.46f, 0.74f), new PointF(-0.30f, 0.06f), new PointF(-0.30f, -0.06f), new PointF(-0.46f, -0.74f), new PointF(-0.46f, -0.84f), new PointF(-0.34f, -0.84f), new PointF(0.16f, -0.06f) };
+            PointF[] tail = { new PointF(-0.80f, 0.04f), new PointF(-0.99f, 0.34f), new PointF(-1.06f, 0.34f), new PointF(-1.06f, 0.30f), new PointF(-0.97f, 0.04f), new PointF(-0.97f, -0.04f), new PointF(-1.06f, -0.30f), new PointF(-1.06f, -0.34f), new PointF(-0.99f, -0.34f), new PointF(-0.80f, -0.04f) };
+            float sdx = s * 0.12f, sdy = s * 0.17f;
+            using (SolidBrush sh = new SolidBrush(Color.FromArgb(44, 0, 0, 0)))
+            {
+                g.FillPolygon(sh, xf(wing, sdx, sdy)); g.FillPolygon(sh, xf(tail, sdx, sdy)); g.FillPolygon(sh, xf(fus, sdx, sdy));
             }
-            g.FillPolygon(shadowBrush, shad);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(240, 238, 240, 244))) g.FillPolygon(b, body);
-            using (Pen e = new Pen(Color.FromArgb(160, 60, 70, 90), 1f)) g.DrawPolygon(e, body);
+            using (SolidBrush wb = new SolidBrush(Color.FromArgb(244, 196, 205, 218)))
+            using (SolidBrush fb2 = new SolidBrush(Color.FromArgb(250, 238, 242, 248)))
+            using (SolidBrush eb = new SolidBrush(Color.FromArgb(245, 120, 132, 150)))
+            using (Pen edge = new Pen(Color.FromArgb(140, 50, 62, 82), 1f))
+            {
+                PointF[] w = xf(wing, 0f, 0f), t2 = xf(tail, 0f, 0f), f2 = xf(fus, 0f, 0f);
+                g.FillPolygon(wb, w); g.DrawPolygon(edge, w);
+                g.FillPolygon(wb, t2); g.DrawPolygon(edge, t2);
+                // engines under the wings
+                foreach (float side in new float[] { -1f, 1f })
+                {
+                    PointF[] en = xf(new[] { new PointF(0.12f, side * 0.30f - 0.035f), new PointF(0.12f, side * 0.30f + 0.035f), new PointF(-0.10f, side * 0.30f + 0.035f), new PointF(-0.10f, side * 0.30f - 0.035f) }, 0f, 0f);
+                    g.FillPolygon(eb, en);
+                }
+                g.FillPolygon(fb2, f2); g.DrawPolygon(edge, f2);
+                // the cockpit windows and the line of cabin windows
+                using (SolidBrush ck = new SolidBrush(Color.FromArgb(200, 40, 52, 70)))
+                    g.FillPolygon(ck, xf(new[] { new PointF(0.88f, 0.0f), new PointF(0.82f, 0.034f), new PointF(0.78f, 0.0f), new PointF(0.82f, -0.034f) }, 0f, 0f));
+                using (Pen win = new Pen(Color.FromArgb(110, 70, 85, 110), Math.Max(1f, s * 0.018f)))
+                {
+                    PointF[] a1 = xf(new[] { new PointF(0.70f, 0.045f), new PointF(-0.55f, 0.045f) }, 0f, 0f), a2 = xf(new[] { new PointF(0.70f, -0.045f), new PointF(-0.55f, -0.045f) }, 0f, 0f);
+                    g.DrawLine(win, a1[0], a1[1]); g.DrawLine(win, a2[0], a2[1]);
+                }
+                // a stripe down the middle of the fuselage in the colour of the saver
+                using (Pen st = new Pen(Color.FromArgb(150, 90, 200, 225), Math.Max(1f, s * 0.03f)))
+                {
+                    PointF[] sp = xf(new[] { new PointF(0.62f, 0f), new PointF(-0.70f, 0f) }, 0f, 0f);
+                    g.DrawLine(st, sp[0], sp[1]);
+                }
+            }
+            // navigation lights: red left, green right, a white strobe on the tail
+            float lr = Math.Max(1.6f, s * 0.045f);
+            PointF[] lp = xf(new[] { new PointF(-0.40f, -0.84f), new PointF(-0.40f, 0.84f), new PointF(-1.04f, 0f) }, 0f, 0f);
+            using (SolidBrush rb = new SolidBrush(Color.FromArgb(240, 255, 60, 50))) g.FillEllipse(rb, lp[0].X - lr, lp[0].Y - lr, lr * 2f, lr * 2f);
+            using (SolidBrush gb = new SolidBrush(Color.FromArgb(240, 70, 255, 110))) g.FillEllipse(gb, lp[1].X - lr, lp[1].Y - lr, lr * 2f, lr * 2f);
+            if (secs % 1.3 < 0.12) using (SolidBrush wbr = new SolidBrush(Color.FromArgb(255, 255, 255, 255))) g.FillEllipse(wbr, lp[2].X - lr * 1.4f, lp[2].Y - lr * 1.4f, lr * 2.8f, lr * 2.8f);
+        }
+
+        // a half outline (one side, nose to tail) as a whole outline
+        static PointF[] Mirror(PointF[] half)
+        {
+            PointF[] r = new PointF[half.Length * 2];
+            for (int i = 0; i < half.Length; i++) { r[i] = half[i]; r[r.Length - 1 - i] = new PointF(half[i].X, -half[i].Y); }
+            return r;
         }
 
         static void Brackets(Graphics g, Color col, float x, float y, float h, float width)
