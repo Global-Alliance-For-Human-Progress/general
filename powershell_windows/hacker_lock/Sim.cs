@@ -105,6 +105,18 @@ namespace HackerLock
         public readonly List<string> History = new List<string>();
         public readonly List<float> PingHist = new List<float>();
         public Incident Cur;
+        public Follow Sub;                                        // the person being followed now
+        public readonly List<string> SubHistory = new List<string>();
+        public int Followed;
+
+        // start following a made up person through their day; false if no good day could be found
+        public bool StartFollow()
+        {
+            if (Sub != null) return true;
+            Sub = Follow.Create(this, rnd);
+            if (Sub != null) Followed++;
+            return Sub != null;
+        }
         public bool Manual;   // the world watch decides when a threat comes up here
 
         // a threat in the home town, started by the world watch
@@ -157,7 +169,6 @@ namespace HackerLock
             for (int i = 0; i < nCars; i++) Cars[i] = NewMover(1);
             // the Machine's assets: cars on patrol all over the city
             int nAssets = Math.Max(12, nCars / 28);
-            for (int i = 0; i < nAssets; i++) Cars[(int)((long)i * nCars / nAssets)].Cat = 3;
             for (int i = 0; i < nPeds; i++) Peds[i] = NewMover(2);
 
             int camId = 1;
@@ -357,6 +368,16 @@ namespace HackerLock
             StepMarks(now);
             StepCameras(now);
             StepIncident(now);
+            if (Sub != null)
+            {
+                Sub.Step(now, dt);
+                if (Sub.Done && (now - Sub.DoneAt).TotalSeconds > 3.0)
+                {
+                    SubHistory.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + Sub.Label + "  " + Sub.Job + ", " + Sub.Age + "   HOME > VEHICLE > " + Sub.DestName + "   " + (int)(now - Sub.Started).TotalSeconds + " S, " + Sub.Seen + " CAMERAS");
+                    while (SubHistory.Count > 12) SubHistory.RemoveAt(SubHistory.Count - 1);
+                    Sub = null;
+                }
+            }
             if (now >= nextRing && Rings.Count < 8) { AddRing(now); nextRing = now.AddMilliseconds(500 + rnd.Next(1100)); }
             if (now >= nextLine) { AddFeed(Ambient()); nextLine = NextFeedTime(now); }
             if (now >= nextStream) { AddStream(); nextStream = NextStreamTime(now); }
@@ -457,6 +478,7 @@ namespace HackerLock
 
         void StepMarks(DateTime now)
         {
+            if (Manual) return;
             for (int i = Marks.Count - 1; i >= 0; i--)
             {
                 Mark mk = Marks[i];

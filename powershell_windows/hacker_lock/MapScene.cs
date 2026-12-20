@@ -39,7 +39,9 @@ namespace HackerLock
         float tilesFx, tilesFy;
         bool haveTiles;
         readonly float[] LevelZooms;   // the pictures painted round a threat; the camera ends on the last
-        readonly float CloseZoom;
+        readonly float CloseZoom, FollowZoom;
+        readonly float[] FollowZooms;
+        float bakePad = 0.15f;
         static readonly Color Bg = Color.FromArgb(3, 8, 13);
 
         public MapScene(SaverForm form)
@@ -49,6 +51,8 @@ namespace HackerLock
             // close in until the ground is about a metre a pixel, however big the overview is
             CloseZoom = Math.Max(1.8f, Math.Min(4.5f, 0.9f / k0));
             LevelZooms = new float[] { 1f + (CloseZoom - 1f) * 0.45f, CloseZoom };
+            FollowZoom = CloseZoom * 1.45f;   // closer in on a person than on a place
+            FollowZooms = new float[] { 1f + (FollowZoom - 1f) * 0.45f, FollowZoom };
             baseLevel = Bake(0f, 0f, 1f, W / 2f, H / 2f, 0.2f);
             camAx = W / 2f; camAy = H / 2f;
         }
@@ -262,7 +266,7 @@ namespace HackerLock
             {
                 camLogZ = 0f; camVz = 0f; camZ = 1f; camFx = 0f; camFy = 0f; camVx = 0f; camVy = 0f; camFocusAmt = 0f;
                 camAx = W / 2f; camAy = H / 2f;
-                if (w.Cur == null && haveTiles) DisposeTiles();
+                if (w.Cur == null && w.Sub == null && haveTiles) DisposeTiles();
             }
         }
 
@@ -276,6 +280,7 @@ namespace HackerLock
             {
                 if (haveTiles && camZ > 1.35f) { AimWide(); return; }
                 DisposeTiles();
+                bakePad = 0.15f;
                 tilesFx = fx; tilesFy = fy; haveTiles = true;
                 foreach (float z in LevelZooms) bakeQueue.Add(z);
             }
@@ -288,6 +293,7 @@ namespace HackerLock
         // stays on the threat until it is dealt with, then pulls back out
         void Direct()
         {
+            if (w.Sub != null) { AimFollow(w.Sub); return; }
             Incident inc = w.Cur;
             if (inc == null) { AimWide(); return; }
             double el = (DateTime.UtcNow - inc.StageStart).TotalSeconds;
@@ -305,6 +311,24 @@ namespace HackerLock
             else AimWide();
         }
 
+        // follow one person: the satellite pictures cover the whole walk and drive, then the camera goes in on them and stays on them
+        void AimFollow(Follow s)
+        {
+            if (!haveTiles || Math.Abs(tilesFx - s.MidX) > 1f || Math.Abs(tilesFy - s.MidY) > 1f)
+            {
+                if (haveTiles && camZ > 1.35f) { AimWide(); return; }
+                DisposeTiles();
+                bakePad = 0.6f;
+                tilesFx = s.MidX; tilesFy = s.MidY; haveTiles = true;
+                foreach (float z in FollowZooms) bakeQueue.Add(z);
+            }
+            if (bakeQueue.Count > 0) { AimWide(); return; }
+            camTz = FollowZoom; camTx = s.X; camTy = s.Y; focusWant = 1f;
+        }
+
+        // true when the camera is back on the still overview
+        public bool IsWide { get { return camFocusAmt < 0.03f && camZ < 1.02f; } }
+
         void DisposeTiles()
         {
             foreach (Level l in tiles) l.Bmp.Dispose();
@@ -317,7 +341,7 @@ namespace HackerLock
             float z = bakeQueue[0];
             bakeQueue.RemoveAt(0);
             PointF p = FramePoint();
-            tiles.Add(Bake(tilesFx, tilesFy, z, p.X, p.Y, 0.15f));
+            tiles.Add(Bake(tilesFx, tilesFy, z, p.X, p.Y, bakePad));
         }
 
         // how far inside the picture's edge the screen is (negative: the picture's edge would show)
@@ -417,6 +441,7 @@ namespace HackerLock
             }
 
             DrawEye(g, now, ms);
+            if (w.Sub != null) DrawFollow(g, w.Sub, ms, now);
 
             // the assets on patrol, all over the city
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -443,6 +468,7 @@ namespace HackerLock
 
             DrawLens(g);
             if (inc != null) DrawIncidentCard(g, inc);
+            if (w.Sub != null) DrawDossier(g, w.Sub);
             DrawScale(g, kk);
             f.DrawLockBox(g);
             f.DrawFeed(g, w.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, H - 36 - (10 * 19 + 50), 760, 10);
@@ -723,6 +749,78 @@ namespace HackerLock
             using (Pen track = new Pen(Color.FromArgb(120, sc), 1f)) g.DrawRectangle(track, r.X + 10f, r.Bottom - 14f, r.Width - 20f, 5f);
         }
 
+        // the person being followed: their trail, the way they are going, and a lock on them
+        void DrawFollow(Graphics g, Follow s, float ms, double now)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            double el = (DateTime.UtcNow - s.Started).TotalSeconds;
+            // where they are going next
+            List<float[]> ahead = s.Ahead();
+            if (ahead.Count > 1)
+            {
+                PointF[] pts = new PointF[ahead.Count];
+                for (int i = 0; i < pts.Length; i++) pts[i] = S(ahead[i][0], ahead[i][1]);
+                using (Pen pen = new Pen(Color.FromArgb(150, 120, 230, 255), 1.6f)) { pen.DashStyle = DashStyle.Dash; g.DrawLines(pen, pts); }
+            }
+            DrawTrail(g, s.Trail, Color.FromArgb(230, Pal.Yellow), 2.4f);
+            if (s.Stage >= 1)
+            {
+                PointF d = S(s.DestX, s.DestY);
+                float dd = 6f * ms;
+                using (Pen pen = new Pen(Color.FromArgb(220, 120, 230, 255), 1.6f)) g.DrawRectangle(pen, d.X - dd, d.Y - dd, dd * 2f, dd * 2f);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(230, 150, 235, 255))) g.DrawString("DESTINATION  " + s.DestName, look.Tiny, b, d.X + dd + 4f, d.Y - 7f);
+            }
+            PointF p = S(s.X, s.Y);
+            float lockR = el < 2.5 ? (float)(90.0 - 76.0 * Smooth((float)(el / 2.5))) : 14f;
+            float pulse = 1f + 0.12f * (float)Math.Sin(now * 6.0);
+            float h = lockR * ms * pulse;
+            Color col = Color.White;
+            Brackets(g, s.Hidden ? Color.FromArgb(160, Pal.Yellow) : col, p.X, p.Y, h);
+            if (!s.Hidden)
+            {
+                using (SolidBrush b = new SolidBrush(col))
+                {
+                    if (s.InCar || s.Stage == 3)
+                    {
+                        float hl = Math.Max(5f, 3.6f * camZ * k0);
+                        using (Pen cp = new Pen(col, Math.Max(4.5f, 2.8f * camZ * k0))) g.DrawLine(cp, p.X - s.Dx * hl, p.Y + s.Dy * hl, p.X + s.Dx * hl, p.Y - s.Dy * hl);
+                    }
+                    else g.FillEllipse(b, p.X - 4.5f * ms, p.Y - 4.5f * ms, 9f * ms, 9f * ms);
+                }
+            }
+            using (SolidBrush b = new SolidBrush(col))
+            {
+                g.DrawString(s.Label + "   " + (s.Hidden ? "INSIDE" : s.InCar || s.Stage == 3 ? "IN VEHICLE" : "ON FOOT"), look.Tiny, b, p.X + h + 6f, p.Y - 8f);
+                g.DrawString(s.Status, look.Tiny, b, p.X + h + 6f, p.Y + 8f);
+            }
+        }
+
+        // what the Machine knows about them, and what they have just done
+        void DrawDossier(Graphics g, Follow s)
+        {
+            float x = 36f, y = 270f, bw = 560f;
+            int rows = Math.Min(s.Log.Count, 10);
+            float bh = 150f + rows * 17f;
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(205, 0, 0, 0))) g.FillRectangle(bg, x, y, bw, bh);
+            using (Pen edge = new Pen(Color.FromArgb(220, Pal.Yellow), 1.5f)) g.DrawRectangle(edge, x, y, bw, bh);
+            using (SolidBrush hb = new SolidBrush(Pal.Yellow)) g.DrawString("TRACKING  " + s.Label, look.Small, hb, x + 12f, y + 8f);
+            using (SolidBrush b = new SolidBrush(Pal.Pale))
+            {
+                g.DrawString("ID " + s.Number + "     AGE " + s.Age + "     " + s.Job, look.Tiny, b, x + 12f, y + 36f);
+                g.DrawString("HOME  " + (s.HomeStreet.Length > 0 ? s.HomeStreet + ", " : "") + c.Name.ToUpperInvariant(), look.Tiny, b, x + 12f, y + 54f);
+                g.DrawString("VEHICLE " + s.Plate + "     CAMERAS " + s.Seen + "     TIME " + (int)(DateTime.UtcNow - s.Started).TotalSeconds + " S", look.Tiny, b, x + 12f, y + 72f);
+            }
+            using (SolidBrush st = new SolidBrush(s.Stage == 3 ? Pal.Amber : Pal.Green)) g.DrawString("NOW  " + s.Status, look.Tiny, st, x + 12f, y + 94f);
+            using (SolidBrush mb = new SolidBrush(Pal.Muted)) g.DrawString("ACTIVITY", look.Tiny, mb, x + 12f, y + 118f);
+            g.SetClip(new RectangleF(x, y, bw, bh));
+            for (int i = 0; i < rows; i++)
+            {
+                string line = s.Log[s.Log.Count - rows + i];
+                using (SolidBrush lb = new SolidBrush(i == rows - 1 ? Pal.Yellow : Pal.Pale)) g.DrawString(line, look.Tiny, lb, x + 12f, y + 136f + i * 17f);
+            }
+            g.ResetClip();
+        }
+
         // viewfinder corners and a readout of where the satellite is looking
         void DrawLens(Graphics g)
         {
@@ -781,8 +879,8 @@ namespace HackerLock
                 "THE MACHINE  //  ACTIVE  //  " + c.Name.ToUpperInvariant(),
                 "SUBJECTS ANALYZED " + w.Analyzed.ToString("N0", ci),
                 "HOMES " + w.HouseB.Length.ToString("N0", ci) + "   VEHICLES " + w.Cars.Length + "   PHONES " + w.Peds.Length,
-                "THREATS ACTIVE " + active + "    ASSETS DEPLOYED " + deployed,
-                "NUMBERS TODAY " + w.NumbersToday + "    RESOLVED " + w.Resolved
+                "FOLLOWING " + (w.Sub != null ? w.Sub.Label : "NO ONE") + "    CAMERAS " + w.Cams.Count,
+                "PEOPLE FOLLOWED TODAY " + w.Followed
             };
             float bw = 0f;
             foreach (string s in l) bw = Math.Max(bw, g.MeasureString(s, look.Tiny).Width);

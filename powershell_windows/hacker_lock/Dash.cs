@@ -119,16 +119,16 @@ namespace HackerLock
             {
                 float ang = Hash(m.Id, 1, 7) * 6.2832f, d = 0.2f + 0.78f * Hash(m.Id, 2, 7);
                 if (m.Moving) { ang += (float)(t * 0.05); }
-                float since = (sweep - ang + 6.2832f * 2f) % 6.2832f;
-                int al = (int)(255 * Math.Max(0.15f, 1f - since / 5f));
+                float since = ((sweep - ang) % 6.2832f + 6.2832f) % 6.2832f;
+                int al = Math.Max(0, Math.Min(255, (int)(255 * Math.Max(0.15f, 1f - since / 5f))));
                 Color c = m.Cat == 2 ? Pal.Red : utc < m.TrackUntil ? Color.White : Pal.Yellow;
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(al, c))) g.FillEllipse(b, cx + (float)Math.Cos(ang) * rad * d - 3f, cy + (float)Math.Sin(ang) * rad * d - 3f, 6f, 6f);
             }
             foreach (Unit u in gl.Units)
             {
                 float ang = Hash(u.Id, 3, 9) * 6.2832f, d = 0.15f + 0.8f * Hash(u.Id, 4, 9);
-                float since = (sweep - ang + 6.2832f * 2f) % 6.2832f;
-                int al = (int)(255 * Math.Max(0.15f, 1f - since / 5f));
+                float since = ((sweep - ang) % 6.2832f + 6.2832f) % 6.2832f;
+                int al = Math.Max(0, Math.Min(255, (int)(255 * Math.Max(0.15f, 1f - since / 5f))));
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(al, Pal.Blue))) g.FillRectangle(b, cx + (float)Math.Cos(ang) * rad * d - 2.5f, cy + (float)Math.Sin(ang) * rad * d - 2.5f, 5f, 5f);
             }
         }
@@ -172,9 +172,9 @@ namespace HackerLock
             DateTime utc = DateTime.UtcNow;
 
             RectangleF a = new RectangleF(40f, 100f, 620f, 340f);
-            Panel(g, a, "DEVICES TRACKED");
+            Panel(g, a, "POPULATION");
             using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(gl.Devices.ToString("N0", ci), look.Big, b, a.X + 24f, a.Y + 36f);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("EVERY PHONE, CAR, LAPTOP AND HOUSE ON EARTH", look.Tiny, b, a.X + 28f, a.Y + 118f);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("EVERY PERSON ON EARTH, THEIR PHONE, CAR AND HOME", look.Tiny, b, a.X + 28f, a.Y + 118f);
             Color[] cols = { Color.FromArgb(255, 210, 90), Color.FromArgb(110, 230, 255), Color.FromArgb(120, 255, 190), Color.FromArgb(255, 140, 90), Color.FromArgb(230, 140, 255), Color.FromArgb(150, 180, 255) };
             double maxShare = 0;
             foreach (double v in gl.RegionShare) maxShare = Math.Max(maxShare, v);
@@ -264,7 +264,7 @@ namespace HackerLock
             Heat(g, new RectangleF(700f + 2f * (gw + 16f), 488f, gw, 270f), utc);
 
             RectangleF s = new RectangleF(700f, 776f, 640f, H - 776f - 120f);
-            Panel(g, s, "LIVE DEVICE STREAM");
+            Panel(g, s, "LIVE STREAM");
             int srows = (int)((s.Height - 50f) / 20f);
             int n = Math.Min(srows, gl.Stream.Count);
             g.SetClip(s);
@@ -284,156 +284,92 @@ namespace HackerLock
         }
     }
 
-    // The current threat and the ones dealt with.
+    // The person being followed now, and the ones before.
     class CaseScene : DashScene
     {
+        static readonly string[] StageNames = { "HOME", "WALK", "CAR", "DRIVE", "PARK", "WALK", "INSIDE" };
+        readonly List<float> speed = new List<float>();
+        DateTime nextSample = DateTime.MinValue;
+        int lastId = -1;
+
         public CaseScene(SaverForm form) : base(form) { }
 
         public override void Draw(Graphics g)
         {
-            if (gl.LocalActive) DrawLocal(g); else DrawWorld(g);
-        }
-
-        // a threat anywhere in the world
-        void DrawWorld(Graphics g)
-        {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Backdrop(g);
-            Title(g, "THE MACHINE  //  CASE FILE  //  WORLDWIDE");
+            Title(g, "THE MACHINE  //  SUBJECT FILE  //  " + w.City.Name.ToUpperInvariant());
             CultureInfo ci = CultureInfo.InvariantCulture;
-            WIncident inc = gl.Cur;
-            RectangleF a = new RectangleF(40f, 100f, 900f, 520f);
-            Panel(g, a, inc == null ? "NO ACTIVE THREAT" : "ACTIVE THREAT");
-            if (inc == null)
+            DateTime now = DateTime.UtcNow;
+            Follow s = w.Sub;
+            if (s != null && s.Id != lastId) { speed.Clear(); lastId = s.Id; }
+            if (now >= nextSample)
             {
-                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("MONITORING " + gl.Devices.ToString("N0", ci) + " DEVICES", look.Mid, b, a.X + 30f, a.Y + 60f);
-                using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString("NO THREAT. THE MACHINE IS WATCHING THE WORLD.", look.Small, b, a.X + 30f, a.Y + 100f);
+                nextSample = now.AddSeconds(1);
+                if (s != null) { speed.Add(s.Speed * 3.6f); while (speed.Count > 120) speed.RemoveAt(0); }
+            }
+
+            RectangleF a = new RectangleF(40f, 100f, 900f, 520f);
+            Panel(g, a, s == null ? "NO SUBJECT SELECTED" : "SUBJECT UNDER SURVEILLANCE");
+            if (s == null)
+            {
+                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("CHOOSING THE NEXT SUBJECT", look.Mid, b, a.X + 30f, a.Y + 60f);
+                using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString("THE MACHINE IS GOING THROUGH " + gl.Devices.ToString("N0", ci) + " PEOPLE.", look.Small, b, a.X + 30f, a.Y + 100f);
             }
             else
             {
-                Color sc = inc.Stage == 0 ? Pal.Red : inc.Stage == 1 ? Pal.Amber : inc.Stage < 4 ? Pal.Blue : Pal.Green;
-                using (SolidBrush red = new SolidBrush(Pal.Red)) g.DrawString("THREAT " + inc.Label, look.Big, red, a.X + 30f, a.Y + 40f);
+                using (SolidBrush y = new SolidBrush(Pal.Yellow)) g.DrawString(s.Label, look.Big, y, a.X + 30f, a.Y + 36f);
                 using (SolidBrush b = new SolidBrush(Pal.Pale))
                 {
-                    g.DrawString(inc.Kind, look.Mid, b, a.X + 34f, a.Y + 120f);
-                    g.DrawString(inc.Place, look.Mid, b, a.X + 34f, a.Y + 152f);
-                    g.DrawString("CONFIDENCE " + inc.Conf.ToString("0.0", ci) + "%   PRIORITY HIGH", look.Mid, b, a.X + 34f, a.Y + 184f);
+                    g.DrawString("ID " + s.Number + "      AGE " + s.Age + "      " + s.Job, look.Mid, b, a.X + 34f, a.Y + 112f);
+                    g.DrawString("HOME  " + (s.HomeStreet.Length > 0 ? s.HomeStreet + ", " : "") + w.City.Name.ToUpperInvariant(), look.Small, b, a.X + 34f, a.Y + 150f);
+                    g.DrawString("VEHICLE  " + s.Plate + "      DESTINATION  " + s.DestName, look.Small, b, a.X + 34f, a.Y + 176f);
                 }
-                string status = inc.Stage == 2 ? "ASSETS EN ROUTE   FIRST ON SCENE IN " + gl.FirstEta() : Globe.StageText[inc.Stage] + (inc.Stage == 3 ? " " + (int)(inc.Pct * 100) + "%" : "") + (inc.Stage == 4 && inc.Remote ? " REMOTELY" : "");
-                using (SolidBrush b = new SolidBrush(sc)) g.DrawString(status, look.Mid, b, a.X + 34f, a.Y + 232f);
-                float frac = inc.Stage == 3 ? inc.Pct : inc.Stage == 4 ? 1f : (float)inc.Stage / 4f * 0.8f;
-                using (SolidBrush b = new SolidBrush(sc)) g.FillRectangle(b, a.X + 34f, a.Y + 268f, (a.Width - 68f) * Math.Max(0.02f, frac), 12f);
-                using (Pen p = new Pen(Color.FromArgb(120, sc), 1f)) g.DrawRectangle(p, a.X + 34f, a.Y + 268f, a.Width - 68f, 12f);
-                g.DrawString("ASSETS", look.Tiny, Brushes.LightGray, a.X + 34f, a.Y + 308f);
-                int row = 0;
-                foreach (Unit u in inc.Agents)
+                Color sc = s.Stage == 3 ? Pal.Amber : Pal.Green;
+                using (SolidBrush b = new SolidBrush(sc)) g.DrawString(s.Status, look.Mid, b, a.X + 34f, a.Y + 212f);
+                // where in the day they are
+                float sx = a.X + 34f, sw = (a.Width - 68f) / StageNames.Length;
+                for (int i = 0; i < StageNames.Length; i++)
                 {
-                    string line = "ASSET " + u.Id + "   " + (u.Arrived ? "ON SITE" : u.Flying ? "ON SCENE IN " + gl.EtaOf(u) + "   FROM " + gl.Name(u.From) : "STANDING BY");
-                    using (SolidBrush b = new SolidBrush(Pal.Blue)) g.DrawString(line.Length > 62 ? line.Substring(0, 62) : line, look.Mid, b, a.X + 34f, a.Y + 334f + row * 30f);
-                    row++;
+                    Color col = i < s.Stage ? Pal.Muted : i == s.Stage ? Pal.Yellow : Color.FromArgb(70, 120, 120, 120);
+                    using (SolidBrush b = new SolidBrush(col))
+                    {
+                        g.FillRectangle(b, sx + i * sw, a.Y + 258f, sw - 6f, 8f);
+                        g.DrawString(StageNames[i], look.Tiny, b, sx + i * sw, a.Y + 272f);
+                    }
                 }
-                g.DrawString("TRIED WHILE THE ASSETS ARE ON THEIR WAY", look.Tiny, Brushes.LightGray, a.X + 34f, a.Y + 430f);
-                int ar = 0;
-                for (int i = Math.Max(0, inc.AttemptNo - 3); i < inc.Attempts.Count && ar < 5; i++)
-                {
-                    Attempt at = inc.Attempts[i];
-                    if (at.State == 0) continue;
-                    string res = at.State == 1 ? ((int)Math.Min(99.0, (DateTime.UtcNow - at.Start).TotalSeconds / at.Secs * 100.0)) + "%" : at.State == 3 ? "WORKED" : "NO EFFECT";
-                    Color col = at.State == 3 ? Pal.Green : at.State == 1 ? Pal.Amber : Pal.Muted;
-                    using (SolidBrush b = new SolidBrush(col)) g.DrawString((at.Text.Length > 52 ? at.Text.Substring(0, 51) + "." : at.Text) + "   " + res, look.Small, b, a.X + 34f, a.Y + 452f + ar * 24f);
-                    ar++;
-                }
-            }
-            RectangleF h = new RectangleF(980f, 100f, W - 1020f, 250f);
-            Panel(g, h, "RESOLVED  //  " + gl.Resolved + " THIS SHIFT");
-            for (int i = 0; i < gl.History.Count && i < 7; i++)
-            {
-                string line = gl.History[i];
-                using (SolidBrush b = new SolidBrush(line.EndsWith("RECRUITED") ? Pal.Blue : Pal.Green)) g.DrawString(line.Length > 92 ? line.Substring(0, 92) : line, look.Small, b, h.X + 14f, h.Y + 36f + i * 26f);
-            }
-            RectangleF sg = new RectangleF(980f, 370f, W - 1020f, 250f);
-            Panel(g, sg, "CAMERA SIGHTINGS");
-            for (int i = 0; i < gl.Sightings.Count && i < 8; i++)
-            {
-                Sighting s0 = gl.Sightings[i];
-                string line = s0.At.ToString("HH:mm:ss") + "  CAM " + s0.CamId + "  " + s0.Subject + "  " + s0.Match.ToString("0.0", ci) + "%  " + s0.Where;
-                using (SolidBrush b = new SolidBrush(Pal.Yellow)) g.DrawString(line.Length > 96 ? line.Substring(0, 96) : line, look.Small, b, sg.X + 14f, sg.Y + 36f + i * 26f);
-            }
-            f.DrawFeed(g, gl.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 40, 660, W - 80, 16);
-            f.DrawHud(g);
-            f.DrawBanner(g);
-        }
-
-        // a threat in the home town, played out at street level
-        void DrawLocal(Graphics g)
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            Backdrop(g);
-            Title(g, "THE MACHINE  //  CASE FILE  //  " + w.City.Name.ToUpperInvariant());
-            CultureInfo ci = CultureInfo.InvariantCulture;
-            Incident inc = w.Cur;
-
-            RectangleF a = new RectangleF(40f, 100f, 900f, 520f);
-            Panel(g, a, inc == null ? "NO ACTIVE THREAT" : "ACTIVE THREAT");
-            if (inc == null)
-            {
-                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("MONITORING " + w.DevicesTracked.ToString("N0", ci) + " DEVICES", look.Mid, b, a.X + 30f, a.Y + 60f);
-                using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString("NO THREAT. THE MACHINE IS WATCHING.", look.Small, b, a.X + 30f, a.Y + 100f);
-            }
-            else
-            {
-                Color sc = inc.Stage == 0 ? Pal.Red : inc.Stage == 1 ? Pal.Amber : inc.Stage < 4 ? Pal.Blue : Pal.Green;
-                using (SolidBrush red = new SolidBrush(Pal.Red)) g.DrawString("THREAT " + inc.Label, look.Big, red, a.X + 30f, a.Y + 40f);
                 using (SolidBrush b = new SolidBrush(Pal.Pale))
+                    g.DrawString("CAMERAS " + s.Seen + "      FOLLOWED FOR " + (int)(now - s.Started).TotalSeconds + " S", look.Small, b, a.X + 34f, a.Y + 308f);
+                using (SolidBrush mb = new SolidBrush(Pal.Muted)) g.DrawString("ACTIVITY", look.Tiny, mb, a.X + 34f, a.Y + 346f);
+                int rows = Math.Min(s.Log.Count, 8);
+                for (int i = 0; i < rows; i++)
                 {
-                    g.DrawString(inc.Kind, look.Mid, b, a.X + 34f, a.Y + 120f);
-                    g.DrawString(inc.Place, look.Mid, b, a.X + 34f, a.Y + 152f);
-                    g.DrawString("CONFIDENCE " + inc.Conf.ToString("0.0", ci) + "%   PRIORITY HIGH", look.Mid, b, a.X + 34f, a.Y + 184f);
-                }
-                string status = Watch.StageText[inc.Stage] + (inc.Stage == 3 ? " " + (int)(inc.Pct * 100) + "%" : "");
-                using (SolidBrush b = new SolidBrush(sc)) g.DrawString(status, look.Mid, b, a.X + 34f, a.Y + 232f);
-                float frac = inc.Stage == 3 ? inc.Pct : inc.Stage == 4 ? 1f : (float)inc.Stage / 4f * 0.8f;
-                using (SolidBrush b = new SolidBrush(sc)) g.FillRectangle(b, a.X + 34f, a.Y + 268f, (a.Width - 68f) * Math.Max(0.02f, frac), 12f);
-                using (Pen p = new Pen(Color.FromArgb(120, sc), 1f)) g.DrawRectangle(p, a.X + 34f, a.Y + 268f, a.Width - 68f, 12f);
-                g.DrawString("ASSETS", look.Tiny, Brushes.LightGray, a.X + 34f, a.Y + 308f);
-                int row = 0;
-                foreach (Mover m in inc.Agents)
-                {
-                    string line = "ASSET " + m.Id + "   " + (m.Arrived ? "ON SITE" : inc.Stage >= 2 ? "ON SCENE IN " + w.Eta(m) : "STANDING BY");
-                    using (SolidBrush b = new SolidBrush(Pal.Blue)) g.DrawString(line, look.Mid, b, a.X + 34f, a.Y + 334f + row * 30f);
-                    row++;
-                }
-                // what is tried while they are on their way
-                g.DrawString("TRIED WHILE THE ASSETS ARE ON THEIR WAY", look.Tiny, Brushes.LightGray, a.X + 34f, a.Y + 430f);
-                int ar = 0;
-                for (int i = Math.Max(0, inc.AttemptNo - 3); i < inc.Attempts.Count && ar < 5; i++)
-                {
-                    Attempt at = inc.Attempts[i];
-                    if (at.State == 0) continue;
-                    string res = at.State == 1 ? ((int)Math.Min(99.0, (DateTime.UtcNow - at.Start).TotalSeconds / at.Secs * 100.0)) + "%" : at.State == 3 ? "WORKED" : "NO EFFECT";
-                    Color col = at.State == 3 ? Pal.Green : at.State == 1 ? Pal.Amber : Pal.Muted;
-                    using (SolidBrush b = new SolidBrush(col)) g.DrawString((at.Text.Length > 52 ? at.Text.Substring(0, 51) + "." : at.Text) + "   " + res, look.Small, b, a.X + 34f, a.Y + 452f + ar * 24f);
-                    ar++;
+                    string line = s.Log[s.Log.Count - rows + i];
+                    using (SolidBrush lb = new SolidBrush(i == rows - 1 ? Pal.Yellow : Pal.Pale)) g.DrawString(line.Length > 84 ? line.Substring(0, 84) : line, look.Small, lb, a.X + 34f, a.Y + 368f + i * 18f);
                 }
             }
+
+            float[] sp = new float[Globe.SerLen];
+            for (int i = 0; i < sp.Length; i++) { int k = speed.Count - sp.Length + i; sp[i] = k >= 0 ? speed[k] : 0f; }
+            Chart(g, new RectangleF(40f, 640f, 900f, 130f), "SPEED KM/H", sp, Pal.Amber, "");
 
             RectangleF h = new RectangleF(980f, 100f, W - 1020f, 250f);
-            Panel(g, h, "RESOLVED  //  " + w.Resolved + " THIS SHIFT");
-            for (int i = 0; i < w.History.Count && i < 7; i++)
+            Panel(g, h, "FOLLOWED TODAY  //  " + w.Followed);
+            for (int i = 0; i < w.SubHistory.Count && i < 7; i++)
             {
-                string line = w.History[i];
-                using (SolidBrush b = new SolidBrush(line.EndsWith("RECRUITED") ? Pal.Blue : Pal.Green)) g.DrawString(line, look.Small, b, h.X + 14f, h.Y + 36f + i * 26f);
+                string line = w.SubHistory[i];
+                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString(line.Length > 92 ? line.Substring(0, 92) : line, look.Small, b, h.X + 14f, h.Y + 36f + i * 26f);
             }
-
             RectangleF sg = new RectangleF(980f, 370f, W - 1020f, 250f);
-            Panel(g, sg, "CAMERA SIGHTINGS  //  " + w.Cams.Count + " CAMERAS ONLINE");
+            Panel(g, sg, "CAMERA MATCHES  //  " + w.Cams.Count + " CAMERAS ONLINE");
             for (int i = 0; i < w.Sightings.Count && i < 8; i++)
             {
                 Sighting s0 = w.Sightings[i];
                 string line = s0.At.ToString("HH:mm:ss") + "  CAM " + s0.CamId.ToString("00") + "  " + s0.Subject + "  " + s0.Match.ToString("0.0", ci) + "%  " + s0.Where;
                 using (SolidBrush b = new SolidBrush(Pal.Yellow)) g.DrawString(line.Length > 96 ? line.Substring(0, 96) : line, look.Small, b, sg.X + 14f, sg.Y + 36f + i * 26f);
             }
-            f.DrawFeed(g, w.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 40, 660, W - 80, 16);
+            Chart(g, new RectangleF(980f, 640f, W - 1020f, 130f), Globe.SerNames[1], gl.Ser[1], Color.FromArgb(110, 230, 255), "");
+            f.DrawFeed(g, w.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 40, 790, W - 80, 11);
             f.DrawHud(g);
             f.DrawBanner(g);
         }
