@@ -97,6 +97,7 @@ namespace HackerLock
         public readonly List<Sighting> Sightings = new List<Sighting>();
         public readonly List<float[]> Pulses = new List<float[]>();   // x, y, start seconds, tone
         public WIncident Cur;
+        public readonly TargetBoard Board = new TargetBoard();   // the people the Machine has picked out, wherever the map is
         public WSearch Search;
         public WMark FoundMark;
         public DateTime FoundAt = DateTime.MinValue;
@@ -267,7 +268,7 @@ namespace HackerLock
         public bool Commit()
         {
             bool ok = pendingW != null;
-            if (ok) { Local = pendingW; HomeIdx = CatalogIdx[pendingCat]; CurrentCat = pendingCat; }
+            if (ok) { Local = pendingW; HomeIdx = CatalogIdx[pendingCat]; CurrentCat = pendingCat; Board.Clear(); }
             pendingW = null; loader = null; loadFailed = false;
             return ok;
         }
@@ -283,6 +284,7 @@ namespace HackerLock
             float dt = (float)Math.Min(0.1, (now - last).TotalSeconds);
             last = now;
             Analyzed += rnd.Next(30000, 180000);
+            Board.Step(Local, now);
             StepMarks(now);
             StepUnits(now);
             StepSearch(now);

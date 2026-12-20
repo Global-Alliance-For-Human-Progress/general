@@ -110,7 +110,7 @@ namespace HackerLock
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             sceneNo = forced >= 0 ? forced : (Index == 0 ? 0 : 1 + (Index - 1) % 2);
-            scene = sceneNo == 0 ? (Scene)new WorldScene(this) : sceneNo == 1 ? (Scene)new RegistryScene(this) : sceneNo == 2 ? (Scene)new CaseScene(this) : new MapScene(this, Watch);
+            scene = sceneNo == 0 ? (Scene)new WorldScene(this) : sceneNo == 1 ? (Scene)new RegistryScene(this) : sceneNo == 2 ? (Scene)new CaseScene(this) : new SatScene(this, Watch);
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;
@@ -156,7 +156,7 @@ namespace HackerLock
             dog.IsBackground = true;
             dog.Start();
             Init(false);
-            if (Environment.GetEnvironmentVariable("HL_FOLLOW") != null) System.IO.File.WriteAllText(path + ".follow.txt", Watch.StartFollow() ? "ok" : "failed");   // test only: start with someone followed
+            if (Environment.GetEnvironmentVariable("HL_BOARD") != null) { Globe.Board.Watching = true; Globe.Board.ViewR = 500f; }   // test only: pick people out even when no map is on screen
             DateTime end = DateTime.UtcNow.AddSeconds(seconds);
             double lastShot = 0; int n = 0; long ovN = 0, ovSum = 0; int ovMax = 0; string ovSeries = "";
             bool timing = folder == "time";
