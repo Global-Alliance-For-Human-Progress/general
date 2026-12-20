@@ -10,6 +10,13 @@ you watch the response live.
 - **Every device.** Every house is a device (a dot on the building), every moving car (yellow) and every
   phone on a walking person (green) is tracked and moves along the real streets. Devices ping, some are
   flagged relevant (yellow brackets and their number), the Machine analyses them continuously.
+- **God's eye, with a Person of Interest focus.** About 180 cameras (the ones OpenStreetMap knows of and many
+  more the Machine has tapped into) cover the town. The Machine sweeps them looking for one number ("LOCATING
+  VEHICLE 3282, scanning cameras 6 / 15", each camera lighting up as it is scanned) until a face or a plate matches,
+  then tracks it: a trail of where it has been, a line from the camera that sees it, and every sighting (camera,
+  street, match percentage) in the feed and on the case file display. The registry display lists the numbers that
+  matter right now with where they were last seen, and forecasts violent events by area. The total of devices
+  moves as devices join and drop off, and the feed comes in bursts with quiet spells between.
 - **A still overview, then a satellite zoom.** The map sits still while the Machine watches. When a threat
   comes up (a hostage situation in a house, a kidnapping in a car, an assassination attempt on a phone) the
   camera zooms in on it like a satellite, so you only see that part of the map: the buildings, the real

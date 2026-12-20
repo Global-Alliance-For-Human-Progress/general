@@ -188,7 +188,7 @@ namespace ChargeLock
             RectangleF e = new RectangleF(40f, 460f, 620f, 250f);
             Panel(g, e, "ENERGY");
             string[] k = { "DELIVERED TODAY", "CHARGING POWER NOW", "SESSIONS TODAY", "ELECTRIC CARS ON THE ROAD", "TRAINS AND TRAMS RUNNING" };
-            string[] v = { ((int)w.EnergyToday).ToString("N0", ci) + " KWH", ((int)w.ChargeKw).ToString("N0", ci) + " KW", w.SessionsToday.ToString("N0", ci), w.Cars.Length.ToString("N0", ci), w.TrainsRunning + " OF " + w.Trains.Length };
+            string[] v = { ((int)w.EnergyToday).ToString("N0", ci) + " KWH", ((int)w.ChargeKw).ToString("N0", ci) + " KW", w.SessionsToday.ToString("N0", ci), w.EvsOnRoad.ToString("N0", ci) + " OF " + w.Cars.Length.ToString("N0", ci), w.TrainsRunning + " OF " + w.Trains.Length };
             for (int i = 0; i < 5; i++)
             {
                 float y = e.Y + 34f + i * 40f;

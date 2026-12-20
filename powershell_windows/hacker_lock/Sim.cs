@@ -18,6 +18,9 @@ namespace HackerLock
         public float Cur, Wait;    // the speed it is doing now (it speeds up and slows down), and how long it stands still (junctions, pauses)
         public float X, Y, Dx = 1f, Dy;
         public bool Frozen, Arrived;
+        public readonly float[] Tx = new float[60], Ty = new float[60];   // where it has been (a point every second or so)
+        public int Tn, Th;
+        public float TrailT;
         public int Flash;
         public List<int> Path;    // an asset's route: the nodes after the one it is heading for now
         public int PathI;
@@ -51,7 +54,22 @@ namespace HackerLock
 
     class Ring { public float X, Y; public DateTime Start; public int Tone; }
 
-    class Mark { public int Kind, Idx; public DateTime Until; }
+    class Mark { public int Kind, Idx, Score; public DateTime Until, Since, LastSight, TrackUntil; public string Where = ""; }
+
+    // a camera: the ones OpenStreetMap knows of and the many more the Machine has tapped into (shops, junctions, cash machines)
+    class Cam { public float X, Y, TX, TY; public int Id; public DateTime Flash; public int FlashKind; }   // flash: 0 scanning, 1 sighting
+
+    class Sighting { public DateTime At; public int CamId; public string Subject, Where; public double Match; }
+
+    // a search for one number: the Machine sweeps the cameras until a face or a phone matches
+    class SearchOp
+    {
+        public int Kind, Idx;
+        public readonly List<int> Order = new List<int>();
+        public int Step;
+        public DateTime Next;
+        public string Label;
+    }
 
     class Watch
     {
@@ -76,6 +94,11 @@ namespace HackerLock
         public int[] HouseB;          // the buildings that carry a device
         public byte[] HCat;           // their status
         public readonly List<Mark> Marks = new List<Mark>();
+        public readonly List<Cam> Cams = new List<Cam>();
+        public readonly List<Sighting> Sightings = new List<Sighting>();
+        public SearchOp Search;
+        DateTime nextSearch, nextSight;
+        DateTime incLastSight;
         public readonly List<Ring> Rings = new List<Ring>();
         public readonly List<string> Feed = new List<string>();
         public readonly List<string> Stream = new List<string>();
@@ -133,16 +156,44 @@ namespace HackerLock
             for (int i = 0; i < nAssets; i++) Cars[(int)((long)i * nCars / nAssets)].Cat = 3;
             for (int i = 0; i < nPeds; i++) Peds[i] = NewMover(2);
 
+            int camId = 1;
+            foreach (float[] cm in city.Cams) { Cam c0 = new Cam(); c0.X = cm[0]; c0.Y = cm[1]; c0.Id = camId++; Cams.Add(c0); }
+            int camTarget = Math.Max(40, Math.Min(400, HouseB.Length / 40));
+            for (int tries = 0; tries < 30000 && Cams.Count < camTarget; tries++)
+            {
+                int nd = G.CarNodes[rnd.Next(G.CarNodes.Count)];
+                if (G.Adj[nd].Count < 3) continue;
+                float cx = G.NX[nd], cy = G.NY[nd];
+                if (Density(cx, cy) < 30) continue;
+                bool near = false;
+                foreach (Cam o in Cams) if ((o.X - cx) * (o.X - cx) + (o.Y - cy) * (o.Y - cy) < 110f * 110f) { near = true; break; }
+                if (near) continue;
+                Cam c1 = new Cam(); c1.X = cx; c1.Y = cy; c1.Id = camId++; Cams.Add(c1);
+            }
+
             DateTime now = DateTime.UtcNow;
-            last = now;
+            last = now; nextSearch = now.AddSeconds(14);
             nextMark = now.AddSeconds(1.5); nextIncident = now.AddSeconds(25); nextLine = now; nextRing = now; nextStream = now; nextSecond = now.AddSeconds(1);
             Analyzed = 4800000 + rnd.Next(0, 90000);
             Resolved = rnd.Next(30, 90); NumbersToday = rnd.Next(8, 40);
+            List<Place> towns = new List<Place>();
+            foreach (Place pl in city.Places) if (pl.Kind <= 2) towns.Add(pl);
+            towns.Sort(delegate (Place a, Place b) { return (a.X * a.X + a.Y * a.Y).CompareTo(b.X * b.X + b.Y * b.Y); });
+            int na = Math.Min(7, towns.Count);
+            AreaName = new string[Math.Max(na, 1)]; AreaRisk = new float[Math.Max(na, 1)];
+            for (int i = 0; i < AreaName.Length; i++) { AreaName[i] = i < na ? towns[i].Name.ToUpperInvariant() : city.Name.ToUpperInvariant(); AreaRisk[i] = 8f + (float)rnd.NextDouble() * 40f; }
             for (int i = 0; i < 12; i++) Feed.Add(Ambient());
             for (int i = 0; i < 60; i++) PingHist.Add((float)(DevicesTracked * 0.61 + rnd.NextDouble() * 400));
         }
 
-        public int DevicesTracked { get { return HouseB.Length + Cars.Length + Peds.Length; } }
+        // every device the Machine knows: the houses, cars and phones, the cameras, and the others (wearables, tablets, TVs) that join and drop off all the time
+        public int Others = 400;
+        public int DevicesTracked { get { return HouseB.Length + Cars.Length + Peds.Length + City.Cams.Count + Others; } }
+
+        // the Machine's forecast of violent events in the next hour, by area
+        public string[] AreaName;
+        public float[] AreaRisk;
+        public int PredictedEvents { get { float t = 0f; foreach (float r in AreaRisk) t += r; return (int)(t / 45f); } }
 
         // ------------------------------------------------------------------ movers
 
@@ -241,6 +292,12 @@ namespace HackerLock
                 }
             }
             Place(m);
+            m.TrailT += ds;
+            if (m.TrailT >= 1.5f)
+            {
+                m.TrailT = 0f;
+                m.Tx[m.Th] = m.X; m.Ty[m.Th] = m.Y; m.Th = (m.Th + 1) % 60; if (m.Tn < 60) m.Tn++;
+            }
         }
 
         // ------------------------------------------------------------------ subjects (house 0, car 1, person 2)
@@ -249,6 +306,17 @@ namespace HackerLock
         {
             if (kind == 0) { Poly b = City.Buildings[HouseB[idx]]; x = b.Cx; y = b.Cy; }
             else { Mover m = kind == 1 ? Cars[idx] : Peds[idx]; x = m.X; y = m.Y; }
+        }
+
+        // where a car or person has been lately, oldest first
+        public List<float[]> TrailOf(int kind, int idx)
+        {
+            List<float[]> pts = new List<float[]>();
+            Mover m = kind == 1 ? Cars[idx] : Peds[idx];
+            int start = m.Tn < 60 ? 0 : m.Th;
+            for (int i = 0; i < m.Tn; i++) { int k = (start + i) % 60; pts.Add(new float[] { m.Tx[k], m.Ty[k] }); }
+            pts.Add(new float[] { m.X, m.Y });
+            return pts;
         }
 
         public int CatOf(int kind, int idx) { return kind == 0 ? HCat[idx] : (kind == 1 ? Cars[idx] : Peds[idx]).Cat; }
@@ -283,17 +351,46 @@ namespace HackerLock
 
             for (int i = Rings.Count - 1; i >= 0; i--) if ((now - Rings[i].Start).TotalSeconds > 1.5) Rings.RemoveAt(i);
             StepMarks(now);
+            StepCameras(now);
             StepIncident(now);
             if (now >= nextRing && Rings.Count < 26) { AddRing(now); nextRing = now.AddMilliseconds(70 + rnd.Next(90)); }
-            if (now >= nextLine) { AddFeed(Ambient()); nextLine = now.AddMilliseconds(rnd.Next(900, 2200)); }
-            if (now >= nextStream) { AddStream(); nextStream = now.AddMilliseconds(rnd.Next(80, 220)); }
+            if (now >= nextLine) { AddFeed(Ambient()); nextLine = NextFeedTime(now); }
+            if (now >= nextStream) { AddStream(); nextStream = NextStreamTime(now); }
             if (now >= nextSecond)
             {
                 nextSecond = now.AddSeconds(1);
                 PingsPerSec = DevicesTracked * (0.55 + rnd.NextDouble() * 0.12) + Math.Sin(now.Ticks * 1e-8) * 300;
                 PingHist.Add((float)PingsPerSec);
+                Others = Math.Max(0, Math.Min(2500, Others + rnd.Next(-22, 24)));
+                if (rnd.Next(100) < 2) Others = Math.Max(0, Others - rnd.Next(40, 260));   // a stretch of devices going offline
+                for (int i = 0; i < AreaRisk.Length; i++)
+                {
+                    AreaRisk[i] += ((float)rnd.NextDouble() - 0.5f) * 5f + (rnd.Next(100) < 3 ? (float)rnd.NextDouble() * 22f - 8f : 0f);
+                    AreaRisk[i] = Math.Max(3f, Math.Min(96f, AreaRisk[i] * 0.995f));
+                }
                 if (PingHist.Count > 120) PingHist.RemoveAt(0);
             }
+        }
+
+        // Lines come in bursts with quiet spells between: sometimes a flurry, sometimes nothing for half a minute.
+        int feedBurst, streamBurst;
+
+        DateTime NextFeedTime(DateTime now)
+        {
+            if (feedBurst > 0) { feedBurst--; return now.AddMilliseconds(rnd.Next(50, 520)); }
+            double r = rnd.NextDouble(), l = rnd.NextDouble();
+            double gap = r < 0.5 ? 1.2 + rnd.NextDouble() * 3.5 : r < 0.85 ? 5 + rnd.NextDouble() * 10 : 15 + rnd.NextDouble() * 25;
+            feedBurst = l < 0.3 ? 0 : l < 0.65 ? rnd.Next(1, 5) : rnd.Next(5, 20);
+            return now.AddSeconds(gap);
+        }
+
+        DateTime NextStreamTime(DateTime now)
+        {
+            if (streamBurst > 0) { streamBurst--; return now.AddMilliseconds(rnd.Next(30, 260)); }
+            double r = rnd.NextDouble();
+            double gap = r < 0.6 ? 0.6 + rnd.NextDouble() * 2.5 : r < 0.9 ? 3 + rnd.NextDouble() * 8 : 12 + rnd.NextDouble() * 20;
+            streamBurst = rnd.Next(2, 30);
+            return now.AddSeconds(gap);
         }
 
         void AddFeed(string s)
@@ -359,7 +456,7 @@ namespace HackerLock
             for (int i = Marks.Count - 1; i >= 0; i--)
             {
                 Mark mk = Marks[i];
-                if (now < mk.Until) continue;
+                if (now < mk.Until || now < mk.TrackUntil) continue;
                 if (CatOf(mk.Kind, mk.Idx) == 1) SetCat(mk.Kind, mk.Idx, 0);
                 Marks.RemoveAt(i);
             }
@@ -370,9 +467,104 @@ namespace HackerLock
             int idx = kind == 0 ? rnd.Next(HouseB.Length) : kind == 1 ? rnd.Next(Cars.Length) : rnd.Next(Peds.Length);
             if (CatOf(kind, idx) != 0 || InIncident(kind, idx)) return;
             SetCat(kind, idx, 1);
-            Mark mk2 = new Mark(); mk2.Kind = kind; mk2.Idx = idx; mk2.Until = now.AddSeconds(9 + rnd.Next(16));
+            Mark mk2 = new Mark(); mk2.Kind = kind; mk2.Idx = idx; mk2.Until = now.AddSeconds(9 + rnd.Next(16)); mk2.Since = now; mk2.Score = 52 + rnd.Next(46);
+            { float mx, my; PosOf(kind, idx, out mx, out my); int nd = G.Nearest(mx, my, 2); string st = nd >= 0 ? G.StreetAt(nd) : ""; mk2.Where = (st.Length > 0 ? st + ", " : "") + City.NearestPlace(mx, my); }
             Marks.Add(mk2);
             if (rnd.Next(4) == 0) AddFeed("[REL] " + LabelOf(kind, idx) + " FLAGGED RELEVANT");
+        }
+
+        // ------------------------------------------------------------------ the cameras: sightings and searches
+
+        Mover MoverOf(int kind, int idx) { return kind == 1 ? Cars[idx] : kind == 2 ? Peds[idx] : null; }
+
+        void Sight(Cam cam, int kind, int idx, DateTime now, ref DateTime lastSight, Mark mk)
+        {
+            Mover m = MoverOf(kind, idx);
+            double match = 88 + rnd.NextDouble() * 11;
+            cam.Flash = now; cam.FlashKind = 1; cam.TX = m.X; cam.TY = m.Y;
+            lastSight = now;
+            int nd = G.Nearest(m.X, m.Y, 2); string st = nd >= 0 ? G.StreetAt(nd) : "";
+            string where = (st.Length > 0 ? st + ", " : "") + City.NearestPlace(m.X, m.Y);
+            if (mk != null) mk.Where = "CAM " + cam.Id + "  " + where;
+            Sighting sg = new Sighting(); sg.At = DateTime.Now; sg.CamId = cam.Id; sg.Subject = LabelOf(kind, idx); sg.Where = where; sg.Match = match;
+            Sightings.Insert(0, sg);
+            while (Sightings.Count > 14) Sightings.RemoveAt(Sightings.Count - 1);
+            AddFeed("[CAM " + cam.Id.ToString("00") + "] " + LabelOf(kind, idx) + " SIGHTED. MATCH " + match.ToString("0.0", CultureInfo.InvariantCulture) + "%");
+        }
+
+        void StepCameras(DateTime now)
+        {
+            // a number that matters walks or drives past a camera: it is seen
+            if (now >= nextSight)
+            {
+                nextSight = now.AddMilliseconds(250);
+                foreach (Mark mk in Marks)
+                {
+                    if (mk.Kind == 0 || (now - mk.LastSight).TotalSeconds < 9) continue;
+                    Mover m = MoverOf(mk.Kind, mk.Idx);
+                    foreach (Cam c in Cams)
+                    {
+                        float dx = c.X - m.X, dy = c.Y - m.Y;
+                        if (dx * dx + dy * dy < 45f * 45f) { Sight(c, mk.Kind, mk.Idx, now, ref mk.LastSight, mk); break; }
+                    }
+                }
+                if (Cur != null && Cur.SubjKind != 0 && (now - incLastSight).TotalSeconds > 9)
+                {
+                    Mover m = MoverOf(Cur.SubjKind, Cur.SubjIdx);
+                    foreach (Cam c in Cams)
+                    {
+                        float dx = c.X - m.X, dy = c.Y - m.Y;
+                        if (dx * dx + dy * dy < 60f * 60f) { Sight(c, Cur.SubjKind, Cur.SubjIdx, now, ref incLastSight, null); break; }
+                    }
+                }
+            }
+            // a search: the Machine sweeps the cameras for one number until it finds it
+            if (Search == null)
+            {
+                if (now >= nextSearch && Cur == null && Marks.Count > 0)
+                {
+                    List<Mark> cand = new List<Mark>();
+                    foreach (Mark mk in Marks) if (mk.Kind != 0) cand.Add(mk);
+                    if (cand.Count == 0 || Cams.Count < 20) { nextSearch = now.AddSeconds(10); return; }
+                    Mark t = cand[rnd.Next(cand.Count)];
+                    Mover m = MoverOf(t.Kind, t.Idx);
+                    SearchOp op = new SearchOp(); op.Kind = t.Kind; op.Idx = t.Idx; op.Label = LabelOf(t.Kind, t.Idx);
+                    List<int> pool = new List<int>();
+                    for (int i = 0; i < Cams.Count; i++) pool.Add(i);
+                    int steps = 10 + rnd.Next(10);
+                    for (int i = 0; i < steps && pool.Count > 1; i++) { int k = rnd.Next(pool.Count); op.Order.Add(pool[k]); pool.RemoveAt(k); }
+                    op.Next = now.AddMilliseconds(600);
+                    t.Until = now.AddSeconds(45);   // it stays flagged while it is being found
+                    Search = op;
+                    AddFeed("[SYS] LOCATE REQUEST: " + op.Label + ". SCANNING " + Cams.Count + " CAMERAS");
+                }
+            }
+            else if (now >= Search.Next)
+            {
+                SearchOp op = Search;
+                Mover m = MoverOf(op.Kind, op.Idx);
+                if (op.Step < op.Order.Count)
+                {
+                    Cam c = Cams[op.Order[op.Step]];
+                    c.Flash = now; c.FlashKind = 0; c.TX = c.X; c.TY = c.Y;
+                    op.Step++;
+                    op.Next = now.AddMilliseconds(260 + rnd.Next(300));
+                }
+                else
+                {
+                    // found: the camera nearest to where it is now
+                    Cam best = Cams[0]; float bd = float.MaxValue;
+                    foreach (Cam c in Cams) { float d = (c.X - m.X) * (c.X - m.X) + (c.Y - m.Y) * (c.Y - m.Y); if (d < bd) { bd = d; best = c; } }
+                    Mark mk = null;
+                    foreach (Mark k in Marks) if (k.Kind == op.Kind && k.Idx == op.Idx) mk = k;
+                    DateTime dummy = DateTime.MinValue;
+                    Sight(best, op.Kind, op.Idx, now, ref dummy, mk);
+                    if (mk != null) { mk.TrackUntil = now.AddSeconds(30); mk.Score = Math.Min(99, mk.Score + 12); }
+                    AddFeed("[SYS] " + op.Label + " LOCATED. TRACKING");
+                    Search = null;
+                    nextSearch = now.AddSeconds(35 + rnd.Next(60));
+                }
+            }
         }
 
         bool InIncident(int kind, int idx) { return Cur != null && Cur.SubjKind == kind && Cur.SubjIdx == idx; }
@@ -529,6 +721,7 @@ namespace HackerLock
                 if (kind != 0) { Mover m = kind == 1 ? Cars[idx] : Peds[idx]; m.Frozen = true; m.Flash = 40; }
                 Cur = inc;
                 ChooseAssets(inc);
+                { int bi = 0; float bd = float.MaxValue; for (int ai = 0; ai < AreaName.Length; ai++) { foreach (Place pl in City.Places) if (pl.Name.ToUpperInvariant() == AreaName[ai]) { float d = (pl.X - x) * (pl.X - x) + (pl.Y - y) * (pl.Y - y); if (d < bd) { bd = d; bi = ai; } } } AreaRisk[bi] = Math.Min(96f, AreaRisk[bi] + 25f); }
                 AddFeed("[THR] " + inc.Label + " ASSESSED THREAT. PRIORITY HIGH");
                 AddFeed("[THR] " + inc.Kind + " " + inc.Place + ". CONFIDENCE " + inc.Conf.ToString("0.0", CultureInfo.InvariantCulture) + "%");
                 return true;
@@ -623,7 +816,7 @@ namespace HackerLock
                 case 15: return "[AST] ASSET " + rnd.Next(1000, 9999) + " STANDING BY";
                 case 16: return "[SYS] ANALYZING " + rnd.Next(300, 900) + " SUBJECTS IN VIEW";
                 case 17: return "[NET] CELL TOWER " + rnd.Next(1, 60).ToString("00") + " HANDOVER, " + rnd.Next(80, 900) + " DEVICES";
-                case 18: return "[NET] " + rnd.Next(40, 400) + " NEW DEVICES JOINED THE REGISTRY";
+                case 18: { int n = rnd.Next(40, 400); Others += n; return "[NET] " + n + " NEW DEVICES JOINED THE REGISTRY"; }
                 case 19: return "[CAM " + rnd.Next(1, 99).ToString("00") + "] PLATE READ " + new[] { "01", "74", "73", "38", "69" }[rnd.Next(5)] + "-" + rnd.Next(100, 999) + "-" + (char)('A' + rnd.Next(26)) + (char)('A' + rnd.Next(26));
                 case 20: return "[SYS] LINK " + rnd.Next(1000, 9999) + " TO " + rnd.Next(1000, 9999) + " ESTABLISHED";
                 case 21: return "[ID ] VOICE MATCH " + (86 + rnd.NextDouble() * 13).ToString("0.0", CultureInfo.InvariantCulture) + "%  SPEAKER LINKED";

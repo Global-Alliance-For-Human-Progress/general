@@ -114,7 +114,7 @@ namespace ChargeLock
         public double GenMw, LoadMw;
         public double[] Mix = new double[6];   // hydro, nuclear, solar, wind, waste and biomass, gas and other
         public static readonly string[] MixNames = { "HYDRO", "NUCLEAR", "SOLAR", "WIND", "WASTE + BIO", "GAS + OTHER" };
-        public int ChargingNow, TrainsRunning;
+        public int ChargingNow, TrainsRunning, EvsOnRoad;
         public double ChargeKw;
         public string Code;
 
@@ -410,8 +410,8 @@ namespace ChargeLock
                 if (f.D > total) f.D -= total; if (f.D < 0) f.D += total;
             }
             StepIncident(now);
-            if (now >= nextLine) { AddFeed(Ambient()); nextLine = now.AddMilliseconds(rnd.Next(900, 2200)); }
-            if (now >= nextStream) { AddStream(); nextStream = now.AddMilliseconds(rnd.Next(80, 220)); }
+            if (now >= nextLine) { AddFeed(Ambient()); nextLine = NextFeedTime(now); }
+            if (now >= nextStream) { AddStream(); nextStream = NextStreamTime(now); }
             if (now >= nextSecond)
             {
                 nextSecond = now.AddSeconds(1);
@@ -421,8 +421,37 @@ namespace ChargeLock
                 int c = 0; double kw = 0; int tr = 0;
                 foreach (Car m in Cars) if (m.State == 2) { c++; kw += m.Kw; }
                 foreach (Train t in Trains) if (!t.Frozen) tr++;
-                ChargingNow = c; ChargeKw = kw; TrainsRunning = tr;
+                // some cars park for a while and others set off again
+                for (int k = rnd.Next(0, 4); k > 0; k--)
+                {
+                    Car pk = Cars[rnd.Next(Cars.Length)];
+                    if (pk.State == 0 && !pk.Van && !pk.Frozen && pk.Wait <= 0f && rnd.Next(100) < 70) { pk.Wait = 40f + (float)rnd.NextDouble() * 200f; pk.Cur = 0f; }
+                }
+                int onRoad = 0;
+                foreach (Car m in Cars) if (m.State != 2 && !m.Frozen && m.Wait <= 8f) onRoad++;
+                ChargingNow = c; ChargeKw = kw; TrainsRunning = tr; EvsOnRoad = onRoad;
             }
+        }
+
+        // Lines come in bursts with quiet spells between: sometimes a flurry, sometimes nothing for half a minute.
+        int feedBurst, streamBurst;
+
+        DateTime NextFeedTime(DateTime now)
+        {
+            if (feedBurst > 0) { feedBurst--; return now.AddMilliseconds(rnd.Next(50, 520)); }
+            double r = rnd.NextDouble(), l = rnd.NextDouble();
+            double gap = r < 0.5 ? 1.2 + rnd.NextDouble() * 3.5 : r < 0.85 ? 5 + rnd.NextDouble() * 10 : 15 + rnd.NextDouble() * 25;
+            feedBurst = l < 0.3 ? 0 : l < 0.65 ? rnd.Next(1, 5) : rnd.Next(5, 20);
+            return now.AddSeconds(gap);
+        }
+
+        DateTime NextStreamTime(DateTime now)
+        {
+            if (streamBurst > 0) { streamBurst--; return now.AddMilliseconds(rnd.Next(30, 260)); }
+            double r = rnd.NextDouble();
+            double gap = r < 0.6 ? 0.6 + rnd.NextDouble() * 2.5 : r < 0.9 ? 3 + rnd.NextDouble() * 8 : 12 + rnd.NextDouble() * 20;
+            streamBurst = rnd.Next(2, 30);
+            return now.AddSeconds(gap);
         }
 
         void AddFeed(string s) { Feed.Add(s); while (Feed.Count > 40) Feed.RemoveAt(0); }
