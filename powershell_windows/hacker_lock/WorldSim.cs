@@ -12,7 +12,7 @@ namespace HackerLock
     class WMark
     {
         public int City, Id, Score, Cat = 1;   // 1 relevant, 2 threat
-        public string Kind, Where = "";
+        public string Kind = "SUBJECT", Where = "", Number = "", Role = "ROLE UNKNOWN";
         public DateTime Since, Until, TrackUntil;
         public bool Moving;
         public int To;
@@ -20,7 +20,7 @@ namespace HackerLock
         public double TripSecs;
         public float X, Y;
         public readonly List<float[]> Trail = new List<float[]>();
-        public string Label { get { return Kind + " " + Id; } }
+        public string Label { get { return "SUBJECT " + Id; } }
     }
 
     // an asset: an agent stationed in a city, who can be flown to wherever he is needed
@@ -34,8 +34,8 @@ namespace HackerLock
         public float Bulge = 0.18f;
     }
 
-    // traffic between two cities, the pulses on the map
-    class WArc { public int A, B, Tone; public DateTime Start; public double Dur; }
+    // two numbers that are connected: associates, family, colleagues
+    class WLink { public WMark A, B; }
 
     class WIncident
     {
@@ -64,16 +64,16 @@ namespace HackerLock
     {
         public static readonly DateTime T0 = DateTime.UtcNow;
         public static readonly string[] StageText = { "LOCKING ON", "CALCULATING RESPONSE", "ASSETS EN ROUTE", "NEUTRALIZING", "NEUTRALIZED" };
-        public static readonly double[] StageSecs = { 3.0, 2.6, 0, 6.0, 3.5 };
-        static readonly string[] Kinds = { "PHONE", "LAPTOP", "VEHICLE", "PASSPORT" };
+        public static readonly double[] StageSecs = { 6.0, 6.0, 0, 14.0, 6.0 };
+        static readonly string[] Kinds = { "PHONE", "CAR", "CARD", "PASSPORT" };
         static readonly string[] Threats = {
-            "TERRORIST CELL ACTIVE", "HOSTAGE SITUATION", "ARMS DEAL", "ASSASSINATION ATTEMPT", "KIDNAPPING IN PROGRESS", "BOMB THREAT",
-            "CONTRACT KILLING PLOT", "CYBER INTRUSION", "VIOLENT CRIME IN PROGRESS", "ARMED ROBBERY PLANNED"
+            "POSSIBLE VICTIM: THREATENED BY A KNOWN GANG MEMBER", "HOSTAGE SITUATION", "ARMS DEAL", "ASSASSINATION ATTEMPT", "KIDNAPPING IN PROGRESS", "BOMB THREAT",
+            "CONTRACT KILLING PLOT", "DOMESTIC VIOLENCE", "VIOLENT CRIME IN PROGRESS", "ARMED ROBBERY PLANNED", "STALKER CLOSING IN ON A VICTIM"
         };
         static readonly string[] AttemptTexts = {
-            "CALLING THE SUBJECT'S PHONE", "ALERTING LOCAL POLICE", "ASKING A LOCAL CONTACT TO INTERVENE", "LOCKING THE SUBJECT'S PHONE AND ACCOUNTS",
-            "SENDING A WARNING TO THE SUBJECT'S DEVICES", "TRIGGERING THE NEAREST CCTV ALARM", "CUTTING POWER AND INTERNET AT THE ADDRESS",
-            "SETTING TRAFFIC LIGHTS TO STOP THE VEHICLE", "CALLING A NEIGHBOUR TO CHECK", "FREEZING THE SUBJECT'S BANK CARDS", "ALERTING THE LOCAL SECURITY SERVICE"
+            "CALLING THE SUBJECT'S PHONE", "ALERTING LOCAL POLICE", "ASKING A LOCAL CONTACT TO INTERVENE", "SENDING A WARNING TO THE SUBJECT'S PHONE",
+            "ASKING THE NEAREST SECURITY GUARD TO CHECK", "CALLING A NEIGHBOUR TO CHECK", "CALLING THE SUBJECT'S FAMILY", "ALERTING THE LOCAL SECURITY SERVICE",
+            "CALLING THE SUBJECT'S EMPLOYER", "SENDING A PATROL CAR TO THE ADDRESS", "ASKING A PASSER-BY TO CHECK ON THE SUBJECT"
         };
         static readonly string[] Sources = {
             "DMV RECORDS", "PHONE RECORDS", "TRANSIT CARDS", "CCTV ARCHIVE", "FINANCIAL RECORDS", "SATELLITE IMAGERY",
@@ -87,7 +87,7 @@ namespace HackerLock
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
         public readonly List<WMark> Marks = new List<WMark>();
         public readonly List<Unit> Units = new List<Unit>();
-        public readonly List<WArc> Arcs = new List<WArc>();
+        public readonly List<WLink> Links = new List<WLink>();
         public readonly List<string> Feed = new List<string>(), Stream = new List<string>(), History = new List<string>();
         public readonly List<Sighting> Sightings = new List<Sighting>();
         public readonly List<float[]> Pulses = new List<float[]>();   // x, y, start seconds, tone
@@ -103,8 +103,8 @@ namespace HackerLock
 
         readonly double[] cum;
         readonly int pickable;
-        DateTime last, nextMark, nextIncident, nextLine, nextStream, nextSecond, nextSearch, nextArc, nextPulse;
-        int feedBurst, streamBurst, arcBurst;
+        DateTime last, nextMark, nextIncident, nextLine, nextStream, nextSecond, nextSearch, nextPulse;
+        int feedBurst, streamBurst;
 
         public Globe(WorldData world, Watch local)
         {
@@ -125,7 +125,7 @@ namespace HackerLock
             DeviceBase = allPop * 3.1;
 
             // the assets: stationed in big cities all over the world
-            for (int i = 0; i < 42; i++)
+            for (int i = 0; i < 12; i++)
             {
                 Unit u = new Unit();
                 u.Id = rnd.Next(1000, 9999);
@@ -136,11 +136,11 @@ namespace HackerLock
             for (int i = 0; i < RiskCity.Length; i++) { RiskCity[i] = PickDistinctRisk(); RiskVal[i] = 10f + (float)rnd.NextDouble() * 50f; }
 
             DateTime now = DateTime.UtcNow;
-            last = now; nextMark = now; nextIncident = now.AddSeconds(18); nextLine = now; nextStream = now; nextSecond = now; nextSearch = now.AddSeconds(12); nextArc = now; nextPulse = now;
+            last = now; nextMark = now; nextIncident = now.AddSeconds(40); nextLine = now; nextStream = now; nextSecond = now; nextSearch = now.AddSeconds(25); nextPulse = now;
             Analyzed = 4800000000L + rnd.Next(0, 900000);
             Resolved = rnd.Next(300, 900); NumbersToday = rnd.Next(800, 4000);
             for (int i = 0; i < 8; i++) Feed.Add(Ambient());
-            for (int i = 0; i < 26; i++) AddMark(now, true);
+            for (int i = 0; i < 9; i++) AddMark(now, true);
             UpdateRegions();
         }
 
@@ -216,7 +216,6 @@ namespace HackerLock
             float dt = (float)Math.Min(0.1, (now - last).TotalSeconds);
             last = now;
             Analyzed += rnd.Next(30000, 180000);
-            StepArcs(now);
             StepMarks(now);
             StepUnits(now);
             StepSearch(now);
@@ -225,15 +224,15 @@ namespace HackerLock
             if (now >= nextStream) { AddStream(); nextStream = NextStreamTime(now); }
             if (now >= nextPulse)
             {
-                nextPulse = now.AddMilliseconds(40 + rnd.Next(120));
+                nextPulse = now.AddMilliseconds(500 + rnd.Next(1100));
                 WCity c = W.Cities[PickCity()];
                 Pulses.Add(new float[] { c.X, c.Y, (float)(now - T0).TotalSeconds, rnd.Next(3) });
-                while (Pulses.Count > 36) Pulses.RemoveAt(0);
+                while (Pulses.Count > 14) Pulses.RemoveAt(0);
             }
             if (now >= nextSecond)
             {
                 nextSecond = now.AddSeconds(1);
-                DeviceDrift += rnd.Next(-30000, 90000);
+                DeviceDrift += rnd.Next(-6000, 14000);
                 for (int i = 0; i < RiskVal.Length; i++)
                 {
                     RiskVal[i] += ((float)rnd.NextDouble() - 0.5f) * 5f + (rnd.Next(100) < 3 ? (float)rnd.NextDouble() * 22f - 8f : 0f);
@@ -246,19 +245,19 @@ namespace HackerLock
         // lines come in bursts with quiet spells between
         DateTime NextFeedTime(DateTime now)
         {
-            if (feedBurst > 0) { feedBurst--; return now.AddMilliseconds(rnd.Next(50, 520)); }
+            if (feedBurst > 0) { feedBurst--; return now.AddMilliseconds(rnd.Next(400, 1800)); }
             double r = rnd.NextDouble(), l = rnd.NextDouble();
-            double gap = r < 0.5 ? 1.2 + rnd.NextDouble() * 3.5 : r < 0.85 ? 5 + rnd.NextDouble() * 10 : 15 + rnd.NextDouble() * 25;
-            feedBurst = l < 0.3 ? 0 : l < 0.65 ? rnd.Next(1, 5) : rnd.Next(5, 20);
+            double gap = r < 0.4 ? 4 + rnd.NextDouble() * 6 : r < 0.8 ? 10 + rnd.NextDouble() * 15 : 25 + rnd.NextDouble() * 45;
+            feedBurst = l < 0.55 ? 0 : l < 0.85 ? rnd.Next(1, 4) : rnd.Next(4, 9);
             return now.AddSeconds(gap);
         }
 
         DateTime NextStreamTime(DateTime now)
         {
-            if (streamBurst > 0) { streamBurst--; return now.AddMilliseconds(rnd.Next(30, 260)); }
+            if (streamBurst > 0) { streamBurst--; return now.AddMilliseconds(rnd.Next(200, 900)); }
             double r = rnd.NextDouble();
-            double gap = r < 0.6 ? 0.6 + rnd.NextDouble() * 2.5 : r < 0.9 ? 3 + rnd.NextDouble() * 8 : 12 + rnd.NextDouble() * 20;
-            streamBurst = rnd.Next(2, 30);
+            double gap = r < 0.5 ? 3 + rnd.NextDouble() * 5 : 8 + rnd.NextDouble() * 14;
+            streamBurst = rnd.Next(1, 8);
             return now.AddSeconds(gap);
         }
 
@@ -278,44 +277,29 @@ namespace HackerLock
             return Math.Abs(lat).ToString("00.0000", CultureInfo.InvariantCulture) + (lat < 0 ? "S " : "N ") + Math.Abs(lon).ToString("000.0000", CultureInfo.InvariantCulture) + (lon < 0 ? "W" : "E");
         }
 
-        // ------------------------------------------------------------------ traffic between cities
-
-        void StepArcs(DateTime now)
-        {
-            for (int i = Arcs.Count - 1; i >= 0; i--) if ((now - Arcs[i].Start).TotalSeconds > Arcs[i].Dur) Arcs.RemoveAt(i);
-            if (now < nextArc) return;
-            // waves of traffic with lulls in between
-            if (arcBurst > 0) { arcBurst--; nextArc = now.AddMilliseconds(rnd.Next(30, 160)); }
-            else
-            {
-                double r = rnd.NextDouble();
-                arcBurst = r < 0.4 ? rnd.Next(3, 10) : r < 0.8 ? rnd.Next(10, 30) : rnd.Next(30, 70);
-                nextArc = now.AddSeconds(0.15 + rnd.NextDouble() * (rnd.Next(5) == 0 ? 7 : 1.6));
-            }
-            if (Arcs.Count >= 110) return;
-            WArc a = new WArc();
-            a.A = PickCity(); a.B = PickCity();
-            if (a.A == a.B) return;
-            a.Start = now; a.Dur = 1.6 + rnd.NextDouble() * 2.2;
-            int tone = rnd.Next(100);
-            a.Tone = tone < 66 ? 0 : tone < 88 ? 1 : 2;   // white, yellow (relevant), red (threat traffic)
-            Arcs.Add(a);
-        }
-
         // ------------------------------------------------------------------ the numbers that matter
 
         void AddMark(DateTime now, bool backdate)
         {
             WMark m = new WMark();
             m.City = PickCity();
-            m.Id = rnd.Next(1000, 9999); m.Kind = Kinds[rnd.Next(Kinds.Length)];
-            m.Since = backdate ? now.AddSeconds(-rnd.Next(2, 30)) : now;
-            m.Until = now.AddSeconds(20 + rnd.Next(50));
+            m.Id = rnd.Next(1000, 9999); m.Number = Ssn();
+            int rr = rnd.Next(100);
+            m.Role = rr < 45 ? "POSSIBLE VICTIM" : rr < 80 ? "POSSIBLE PERPETRATOR" : "ROLE UNKNOWN";
+            m.Since = backdate ? now.AddSeconds(-rnd.Next(5, 120)) : now;
+            m.Until = now.AddSeconds(90 + rnd.Next(150));
             m.Score = 52 + rnd.Next(46);
             m.X = W.Cities[m.City].X; m.Y = W.Cities[m.City].Y;
             m.Where = Name(m.City);
             Marks.Add(m);
-            if (!backdate && rnd.Next(4) == 0) AddFeed("[REL] " + m.Label + " FLAGGED RELEVANT IN " + m.Where);
+            if (Marks.Count > 1 && rnd.Next(100) < 40)
+            {
+                WMark other = Marks[rnd.Next(Marks.Count - 1)];
+                WLink lk = new WLink(); lk.A = m; lk.B = other;
+                Links.Add(lk);
+                if (!backdate) AddFeed("[SYS] " + m.Label + " IS CONNECTED TO " + other.Label + " (" + (rnd.Next(2) == 0 ? "ASSOCIATE" : "FAMILY") + ")");
+            }
+            if (!backdate) AddFeed("[REL] NUMBER " + m.Number + " RECEIVED. " + m.Label + " RELEVANT: " + m.Role + ". LAST SEEN IN " + m.Where);
         }
 
         void StepMarks(DateTime now)
@@ -336,23 +320,23 @@ namespace HackerLock
                     }
                     continue;
                 }
-                if (now > m.Until && now > m.TrackUntil && (Cur == null || Cur.City != m.City)) { Marks.RemoveAt(i); continue; }
+                if (now > m.Until && now > m.TrackUntil && (Cur == null || Cur.City != m.City)) { Marks.RemoveAt(i); Links.RemoveAll(delegate (WLink k) { return k.A == m || k.B == m; }); continue; }
                 // now and then a number travels to another city and is picked up there
-                if (rnd.Next(4000) == 0 && Search == null)
+                if (rnd.Next(6000) == 0 && Search == null)
                 {
                     m.To = PickCity();
                     if (m.To != m.City)
                     {
-                        m.Moving = true; m.TripStart = now; m.TripSecs = 9 + rnd.NextDouble() * 14;
+                        m.Moving = true; m.TripStart = now; m.TripSecs = 40 + rnd.NextDouble() * 50;
                         m.Until = now.AddSeconds(m.TripSecs + 30);
                         m.Trail.Clear();
                         if (rnd.Next(2) == 0) AddFeed("[SYS] " + m.Label + " LEFT " + Name(m.City) + " FOR " + Name(m.To));
                     }
                 }
             }
-            if (now >= nextMark && Marks.Count < 40)
+            if (now >= nextMark && Marks.Count < 16)
             {
-                nextMark = now.AddMilliseconds(rnd.Next(400, 1600));
+                nextMark = now.AddMilliseconds(rnd.Next(6000, 20000));
                 AddMark(now, false);
             }
         }
@@ -380,10 +364,10 @@ namespace HackerLock
                     if (cand.Count == 0) { nextSearch = now.AddSeconds(8); return; }
                     WSearch s = new WSearch();
                     s.Mark = cand[rnd.Next(cand.Count)];
-                    int steps = 12 + rnd.Next(12);
+                    int steps = 10 + rnd.Next(7);
                     for (int i = 0; i < steps; i++) s.Order.Add(PickCity());
-                    s.Next = now.AddMilliseconds(700);
-                    s.Mark.Until = now.AddSeconds(60);
+                    s.Next = now.AddMilliseconds(1500);
+                    s.Mark.Until = now.AddSeconds(120);
                     Search = s;
                     AddFeed("[SYS] LOCATE REQUEST: " + s.Mark.Label + ". SCANNING CAMERAS WORLDWIDE");
                 }
@@ -391,13 +375,13 @@ namespace HackerLock
             else if (now >= Search.Next)
             {
                 WSearch s = Search;
-                if (s.Mark.Moving) { Search = null; nextSearch = now.AddSeconds(20); return; }
+                if (s.Mark.Moving) { Search = null; nextSearch = now.AddSeconds(40); return; }
                 if (s.Step < s.Order.Count)
                 {
                     int c = s.Order[s.Step++];
                     Pulses.Add(new float[] { W.Cities[c].X, W.Cities[c].Y, (float)(now - T0).TotalSeconds, 3 });
                     if (s.Step % 4 == 0) AddFeed("[CAM] SCANNING FACES IN " + Name(c));
-                    s.Next = now.AddMilliseconds(240 + rnd.Next(300));
+                    s.Next = now.AddMilliseconds(700 + rnd.Next(600));
                 }
                 else
                 {
@@ -406,7 +390,7 @@ namespace HackerLock
                     s.Mark.TrackUntil = now.AddSeconds(30); s.Mark.Score = Math.Min(99, s.Mark.Score + 12);
                     AddFeed("[SYS] " + s.Mark.Label + " LOCATED IN " + Name(s.Mark.City) + ". TRACKING");
                     Search = null;
-                    nextSearch = now.AddSeconds(30 + rnd.Next(50));
+                    nextSearch = now.AddSeconds(60 + rnd.Next(90));
                 }
             }
         }
@@ -429,10 +413,10 @@ namespace HackerLock
                 Bez(a.X, a.Y, b.X, b.Y, u.Bulge, (float)t, out u.X, out u.Y);
             }
             // an idle asset is sometimes moved to another city
-            if (rnd.Next(2500) == 0)
+            if (rnd.Next(12000) == 0)
             {
                 Unit u = Units[rnd.Next(Units.Count)];
-                if (!u.Busy && !u.Flying) Fly(u, rnd.Next(Math.Min(450, W.Cities.Count - 1)), 25 + rnd.NextDouble() * 30, now);
+                if (!u.Busy && !u.Flying) Fly(u, rnd.Next(Math.Min(450, W.Cities.Count - 1)), 60 + rnd.NextDouble() * 60, now);
             }
         }
 
@@ -502,7 +486,7 @@ namespace HackerLock
                     Resolved++;
                     FinishMark(inc);
                     Cur = null;
-                    nextIncident = now.AddSeconds(rnd.Next(45, 100));
+                    nextIncident = now.AddSeconds(rnd.Next(180, 360));
                 }
                 return;
             }
@@ -539,7 +523,7 @@ namespace HackerLock
                 foreach (Unit u in inc.Agents) u.Busy = false;
                 FinishMark(inc);
                 Cur = null;
-                nextIncident = now.AddSeconds(rnd.Next(45, 100));
+                nextIncident = now.AddSeconds(rnd.Next(180, 360));
             }
         }
 
@@ -552,7 +536,7 @@ namespace HackerLock
         bool NewIncident(DateTime now)
         {
             WMark target = null;
-            bool home = rnd.Next(100) < 28;
+            bool home = rnd.Next(100) < 30;
             if (!home)
             {
                 List<WMark> cand = new List<WMark>();
@@ -585,14 +569,14 @@ namespace HackerLock
             foreach (Unit u in Units) if (!u.Busy && !u.Flying) free.Add(u);
             free.Sort(delegate (Unit a, Unit b) { return Km(W.Cities[a.City], target).CompareTo(Km(W.Cities[b.City], target)); });
             int roll = rnd.Next(100);
-            int want = roll < 55 ? 1 : roll < 90 ? 2 : 3;
+            int want = roll < 70 ? 1 : 2;
             for (int i = 0; i < free.Count && inc.Agents.Count < want; i++)
             {
                 Unit u = free[i];
                 double km = Km(W.Cities[u.City], target);
                 u.Busy = true; inc.Agents.Add(u);
                 if (km < 5) { u.Arrived = true; continue; }
-                Fly(u, inc.City, Math.Min(135.0, 18 + km / 85.0), now);
+                Fly(u, inc.City, Math.Min(240.0, 40 + km / 45.0), now);
                 AddFeed("[AST] ASSET " + u.Id + " DISPATCHED FROM " + Name(u.From) + " (" + ((int)km).ToString("N0", CultureInfo.InvariantCulture) + " KM). ETA " + EtaOf(u));
             }
             if (inc.Agents.Count == 0) AddFeed("[AST] NO ASSET FREE. THREAT " + inc.Label + " ESCALATED");
@@ -608,8 +592,8 @@ namespace HackerLock
                     int k = rnd.Next(pool.Count);
                     Attempt a = new Attempt();
                     a.Text = pool[k]; pool.RemoveAt(k);
-                    a.Secs = 7 + rnd.NextDouble() * 7;
-                    a.Chance = 0.07f + (float)rnd.NextDouble() * 0.06f;
+                    a.Secs = 12 + rnd.NextDouble() * 14;
+                    a.Chance = 0.06f + (float)rnd.NextDouble() * 0.05f;
                     inc.Attempts.Add(a);
                 }
             }
@@ -617,7 +601,7 @@ namespace HackerLock
             Attempt cur = inc.Attempts[inc.AttemptNo];
             if (cur.State == 0)
             {
-                if (FirstEtaSecs() < 14) return;
+                if (FirstEtaSecs() < 20) return;
                 cur.State = 1; cur.Start = now;
                 AddFeed("[SYS] TRYING: " + cur.Text);
             }
@@ -674,9 +658,9 @@ namespace HackerLock
                 case 18: return "[CAM " + rnd.Next(100, 9999) + "] PLATE READ " + (char)('A' + rnd.Next(26)) + (char)('A' + rnd.Next(26)) + "-" + rnd.Next(100, 999) + " IN " + cn;
                 case 19: return "[SYS] LINK " + rnd.Next(1000, 9999) + " TO " + rnd.Next(1000, 9999) + " ESTABLISHED";
                 case 20: return "[ID ] VOICE MATCH " + (86 + rnd.NextDouble() * 13).ToString("0.0", CultureInfo.InvariantCulture) + "% IN " + cn;
-                case 21: return "root@node-" + rnd.Next(1, 99).ToString("00") + ":~# " + new[] { "tcpdump -i eth0 -w cap.pcap", "nmap -sS -p- 10.0.0.0/24", "ssh -D 9050 relay-03", "traceroute -T 203.0.113.9" }[rnd.Next(4)];
-                case 22: return "[ OK ] " + new[] { "tunnel established via relay", "session token captured", "packet filter bypassed", "proxy chain ready (5 hops)", "logs wiped" }[rnd.Next(5)];
-                case 23: return "[WARN] " + new[] { "IDS signature match, rerouting", "latency spike on hop 3", "rate limit hit, rotating address" }[rnd.Next(3)];
+                case 21: return "[SYS] SUBJECT " + rnd.Next(1000, 9999) + ": " + rnd.Next(2, 9) + " ASSOCIATES FOUND IN " + cn;
+                case 22: return "[SYS] NUMBER " + Ssn() + " RECEIVED: IRRELEVANT";
+                case 23: return "[SYS] SUBJECT " + rnd.Next(1000, 9999) + " ROLE ASSESSED: " + (rnd.Next(2) == 0 ? "POSSIBLE VICTIM" : "POSSIBLE PERPETRATOR");
                 case 24: return "[SYS] SUBJECT " + rnd.Next(1000, 9999) + " DOWNGRADED. IRRELEVANT";
                 default: return "[NET] " + cn + ": " + rnd.Next(10, 9000) + " CAMERAS ONLINE";
             }
