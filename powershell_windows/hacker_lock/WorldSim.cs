@@ -97,7 +97,8 @@ namespace HackerLock
         public readonly List<Sighting> Sightings = new List<Sighting>();
         public readonly List<float[]> Pulses = new List<float[]>();   // x, y, start seconds, tone
         public WIncident Cur;
-        public readonly TargetBoard Board = new TargetBoard();   // the people the Machine has picked out, wherever the map is
+        public readonly TargetBoard Board = new TargetBoard();
+        public readonly WorldOverlay Overlay;                  // satellites, aircraft, bases, ships and tunnels over the world   // the people the Machine has picked out, wherever the map is
         public WSearch Search;
         public WMark FoundMark;
         public DateTime FoundAt = DateTime.MinValue;
@@ -123,6 +124,7 @@ namespace HackerLock
         public Globe(WorldData world, Watch local)
         {
             W = world; Local = local;
+            Overlay = new WorldOverlay(world);
             // every city that has a street map is a place on the globe that can be picked
             Catalog.AddRange(City.Catalog());
             foreach (CityInfo ci in Catalog)
@@ -273,7 +275,11 @@ namespace HackerLock
             return ok;
         }
 
-        public long Devices { get { return (long)(DeviceBase + DeviceDrift); } }
+        // everyone on Earth: a count that runs on with the clock, so it is never the same twice (about 2.2 more people a second)
+        static readonly DateTime Epoch = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        public long Devices { get { return 8250000000L + (long)((DateTime.UtcNow - Epoch).TotalSeconds * 2.2); } }
+        // what the Machine has looked at so far: also from the clock
+        public long AnalyzedNow { get { return 3100000000L + (long)((DateTime.UtcNow - Epoch).TotalSeconds * 4100.0); } }
 
         // ------------------------------------------------------------------ one step
 
@@ -285,6 +291,7 @@ namespace HackerLock
             last = now;
             Analyzed += rnd.Next(30000, 180000);
             Board.Step(Local, now);
+            Overlay.Step();
             StepMarks(now);
             StepUnits(now);
             StepSearch(now);

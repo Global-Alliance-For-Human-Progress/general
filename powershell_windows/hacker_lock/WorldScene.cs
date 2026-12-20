@@ -319,9 +319,12 @@ namespace HackerLock
                 using (Pen pen = new Pen(Color.FromArgb((int)(170 * fade), 110, 240, 215), 1.1f)) gx.DrawEllipse(pen, p.X - r, p.Y - r, r * 2f, r * 2f);
             }
 
+            g.Overlay.Ppm = gz * R / 6371000f;
+            g.Overlay.Draw(gx, Pt, gz * R / 6371000f, look, true);
             if (phase == 1 && mode == 0) DrawChoosing(gx, ms);
             else if (phase == 2 || mode != 0) DrawLock(gx, ms);
 
+            g.Overlay.DrawLog(gx, Wd - 510f, 190f, 474f, look);
             f.DrawLockBox(gx);
             f.DrawFeed(gx, g.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, Ht - 36 - (10 * 19 + 50), 760, 10);
             DrawPopulation(gx);
@@ -411,7 +414,8 @@ namespace HackerLock
             CultureInfo ci = CultureInfo.InvariantCulture;
             string[] l = {
                 "THE MACHINE  //  ACTIVE  //  WORLDWIDE",
-                "PEOPLE ANALYZED " + g.Analyzed.ToString("N0", ci),
+                "PEOPLE ANALYZED " + g.AnalyzedNow.ToString("N0", ci),
+                "AIRCRAFT TRACKED " + WorldOverlay.AircraftTracked.ToString("N0", ci) + "   SATELLITES " + g.Overlay.Sats.Count,
                 "PEOPLE CLASSIFIED " + g.Board.Total,
                 "RELEVANT " + g.Board.Counts[1] + "   VICTIMS " + g.Board.Counts[2] + "   PERPETRATORS " + g.Board.Counts[3]
             };
@@ -422,7 +426,7 @@ namespace HackerLock
             float x = Wd - bw - 36f, y = Ht - bh - 36f;
             using (SolidBrush strip = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) gx.FillRectangle(strip, x, y, bw, bh);
             using (Pen edge = new Pen(Color.FromArgb(150, Pal.Pale), 1f)) gx.DrawRectangle(edge, x, y, bw, bh);
-            Color[] cols = { Pal.Pale, Pal.Pale, Pal.Yellow, Pal.Red };
+            Color[] cols = { Pal.Pale, Pal.Pale, Pal.Blue, Pal.Yellow, Pal.Red };
             for (int i = 0; i < l.Length; i++)
                 using (SolidBrush b = new SolidBrush(cols[i])) gx.DrawString(l[i], look.Tiny, b, x + 12f, y + 8f + i * 17f);
         }
