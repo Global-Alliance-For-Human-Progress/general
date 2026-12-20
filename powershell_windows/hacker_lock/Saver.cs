@@ -68,7 +68,7 @@ namespace HackerLock
     {
         public readonly Look Look = new Look();
         public readonly int Index;
-        public readonly Watch Watch;
+        public Watch Watch { get { return Globe.Local; } }   // the city being watched now
         public readonly Globe Globe;
         public Bitmap Frame;
         public int W, H;
@@ -94,7 +94,6 @@ namespace HackerLock
             BackColor = Color.Black;
             DoubleBuffered = true;
             Globe = Program.GetGlobe();
-            Watch = Globe.Local;
         }
 
         protected override void OnShown(EventArgs e)
@@ -110,7 +109,7 @@ namespace HackerLock
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             sceneNo = forced >= 0 ? forced : (Index == 0 ? 0 : 1 + (Index - 1) % 2);
-            scene = sceneNo == 0 ? (Scene)new WorldScene(this) : sceneNo == 1 ? (Scene)new RegistryScene(this) : sceneNo == 2 ? (Scene)new CaseScene(this) : new MapScene(this);
+            scene = sceneNo == 0 ? (Scene)new WorldScene(this) : sceneNo == 1 ? (Scene)new RegistryScene(this) : sceneNo == 2 ? (Scene)new CaseScene(this) : new MapScene(this, Watch);
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;

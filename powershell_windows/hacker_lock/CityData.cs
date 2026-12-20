@@ -37,6 +37,13 @@ namespace HackerLock
         public float X, Y;
     }
 
+    // a city that is available (a folder in city\): where it is and what it is called
+    class CityInfo
+    {
+        public string Slug, Name, Iso, Dir;
+        public double Lat, Lon;
+    }
+
     class City
     {
         public string Name = "", Source = "";
@@ -50,6 +57,39 @@ namespace HackerLock
 
         public double Lat(float y) { return Lat0 + y / 110574.0; }
         public double Lon(float x) { return Lon0 + x / (Math.Cos(Lat0 * Math.PI / 180.0) * 111320.0); }
+
+        static readonly string[] IsoTable = {
+            "cessy=FR", "zurich=CH", "new-york=US", "london=GB", "paris=FR", "tokyo=JP", "hong-kong=HK", "rio-de-janeiro=BR", "dubai=AE", "sydney=AU",
+            "singapore=SG", "berlin=DE", "mexico-city=MX", "mumbai=IN", "cape-town=ZA", "chicago=US", "istanbul=TR", "seoul=KR", "buenos-aires=AR" };
+
+        // every city that has map data, with where it is (only the small meta file of each is read)
+        public static List<CityInfo> Catalog()
+        {
+            List<CityInfo> list = new List<CityInfo>();
+            string root = FindRoot();
+            if (root == null) return list;
+            foreach (string dir in Directory.GetDirectories(root))
+            {
+                string meta = Path.Combine(dir, "meta.txt");
+                if (!File.Exists(meta) || !File.Exists(Path.Combine(dir, "roads.txt.gz")) || !File.Exists(Path.Combine(dir, "buildings.txt.gz"))) continue;
+                CityInfo ci = new CityInfo();
+                ci.Dir = dir; ci.Slug = Path.GetFileName(dir).ToLowerInvariant();
+                foreach (string l in File.ReadAllLines(meta))
+                {
+                    int i = l.IndexOf('=');
+                    if (i < 0) continue;
+                    string k = l.Substring(0, i), v = l.Substring(i + 1);
+                    if (k == "name") ci.Name = v;
+                    else if (k == "lat0") ci.Lat = double.Parse(v, Ci);
+                    else if (k == "lon0") ci.Lon = double.Parse(v, Ci);
+                }
+                if (ci.Name == null) continue;
+                ci.Iso = "";
+                foreach (string t in IsoTable) if (t.StartsWith(ci.Slug + "=")) ci.Iso = t.Substring(ci.Slug.Length + 1);
+                list.Add(ci);
+            }
+            return list;
+        }
 
         // The city to show: the one named in city.txt next to the settings, else cessy, else the first one found.
         public static City LoadChosen(string settingsDir)

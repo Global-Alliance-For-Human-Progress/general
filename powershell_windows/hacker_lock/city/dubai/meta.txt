@@ -1,0 +1,7 @@
+name=Dubai
+lat0=25.197200
+lon0=55.274400
+halfw=2000
+halfh=1250
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-20

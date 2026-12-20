@@ -14,10 +14,11 @@ namespace HackerLock
     {
         readonly SaverForm f;
         readonly Globe g;
-        readonly Watch w;
+        Watch w { get { return g.Local; } }
         readonly WorldData W;
         readonly Look look;
-        readonly MapScene home;
+        MapScene home;
+        int targetIdx = -1, nextCat = -1;          // the place on the globe that has been picked, and its entry in the list of cities
         readonly int Wd, Ht;
         readonly GlobeRender gr;
         readonly float cx, cy, R;
@@ -31,12 +32,14 @@ namespace HackerLock
         DateTime phaseStart = DateTime.UtcNow, flashStart = DateTime.MinValue, last = DateTime.UtcNow, endedAt = DateTime.MinValue;
         readonly List<int> cand = new List<int>();
         PointF pivot;
+        DateTime nextEngage = DateTime.MinValue;
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
 
         public WorldScene(SaverForm form)
         {
-            f = form; g = form.Globe; w = form.Watch; W = g.W; look = form.Look; Wd = form.W; Ht = form.H;
-            home = new MapScene(form);
+            f = form; g = form.Globe; W = g.W; look = form.Look; Wd = form.W; Ht = form.H;
+            home = new MapScene(form, g.Local);
+            targetIdx = g.HomeIdx;
             R = Math.Min(Ht * 0.40f, Wd * 0.25f);
             cx = Wd / 2f; cy = Ht / 2f + 10f;
             gr = new GlobeRender(W, (int)R, 24f);
@@ -72,6 +75,7 @@ namespace HackerLock
                 return;
             }
 
+            if (w.Sub != null && w.Sub.Dispatched && now >= nextEngage) { nextEngage = now.AddSeconds(20); g.Engage(g.HomeIdx, 3, 40); }
             double el = (now - phaseStart).TotalSeconds;
             if (phase == 0)
             {
@@ -83,13 +87,18 @@ namespace HackerLock
                 // the Machine runs through the faces of people in one town after another, and settles on one
                 int k = Math.Min(cand.Count - 1, (int)(el / PerCity));
                 focusCity = cand[k]; gzWant = 1f;
-                if (el > cand.Count * PerCity) { phase = 2; phaseStart = now; focusCity = g.HomeIdx; }
+                if (el > cand.Count * PerCity) { phase = 2; phaseStart = now; focusCity = targetIdx; }
             }
             else
             {
-                focusCity = g.HomeIdx; gzWant = ZMax;
-                if (gz > ZMax * 0.93f)
+                focusCity = targetIdx; gzWant = ZMax;
+                if (gz > ZMax * 0.93f && (g.LoadDone || !g.Loading))
                 {
+                    // the streets of the town are ready: swap to them and start following someone
+                    if (g.Loading)
+                    {
+                        if (g.Commit()) { if (home != null) home.Dispose(); home = new MapScene(f, g.Local); }
+                    }
                     if (w.StartFollow()) { mode = 2; flashStart = now; endedAt = DateTime.MinValue; }
                     else { phase = 0; phaseStart = now; }
                 }
@@ -110,7 +119,17 @@ namespace HackerLock
             phase = 1; phaseStart = now;
             cand.Clear();
             for (int i = 0; i < 6; i++) cand.Add(g.PickCity());
-            cand.Add(g.HomeIdx);
+            // the town to follow someone in: any city with a street map except the last one
+            if (g.Catalog.Count > 1)
+            {
+                do { nextCat = rnd.Next(g.Catalog.Count); } while (nextCat == g.CurrentCat);
+                string forced = Environment.GetEnvironmentVariable("HL_CITY");   // test only
+                if (forced != null) for (int i = 0; i < g.Catalog.Count; i++) if (g.Catalog[i].Slug == forced) nextCat = i;
+                g.BeginLoad(nextCat);
+                targetIdx = g.CatalogIdx[nextCat];
+            }
+            else targetIdx = g.HomeIdx;
+            cand.Add(targetIdx);
         }
 
         // ------------------------------------------------------------------ drawing
@@ -193,6 +212,7 @@ namespace HackerLock
                 using (Pen pen = new Pen(Color.FromArgb((int)(170 * fade), 110, 240, 215), 1.1f)) gx.DrawEllipse(pen, p.X - r, p.Y - r, r * 2f, r * 2f);
             }
 
+            DrawUnits(gx, ms);
             if (phase == 1) DrawChoosing(gx, ms);
             else if (phase == 2) DrawLock(gx, ms);
 
@@ -202,6 +222,28 @@ namespace HackerLock
             DrawStatus(gx);
             f.DrawHud(gx);
             if (gz > 2f) DrawViewfinder(gx);
+        }
+
+        // the assets, in every region of the world
+        void DrawUnits(Graphics gx, float ms)
+        {
+            double t = (DateTime.UtcNow - Globe.T0).TotalSeconds;
+            foreach (Unit u in g.Units)
+            {
+                PointF p;
+                if (!Pt(Merc.Lat(u.Y), Merc.Lon(u.X), out p)) continue;
+                float d = (u.Status == 2 ? 5.2f : 3.8f) * ms;
+                PointF[] dia = { new PointF(p.X, p.Y - d), new PointF(p.X + d, p.Y), new PointF(p.X, p.Y + d), new PointF(p.X - d, p.Y) };
+                Color col = u.Status == 2 ? Pal.Red : Pal.Blue;
+                using (SolidBrush b = new SolidBrush(col)) gx.FillPolygon(b, dia);
+                using (Pen e = new Pen(Color.FromArgb(220, 255, 255, 255), 1f)) gx.DrawPolygon(e, dia);
+                if (u.Status == 2)
+                {
+                    float r = d + 4f + (float)((t * 12.0 + u.Id) % 14.0);
+                    using (Pen rp = new Pen(Color.FromArgb(Math.Max(0, 200 - (int)(r * 9f)), Pal.Red), 1.4f)) gx.DrawEllipse(rp, p.X - r, p.Y - r, r * 2f, r * 2f);
+                }
+                if (gz > 2.2f) using (SolidBrush lb = new SolidBrush(Color.FromArgb(230, 170, 210, 255))) gx.DrawString("ASSET " + u.Id + (u.Status == 2 ? " ENGAGED" : u.Status == 1 ? " ON THE MOVE" : " STANDING BY"), look.Tiny, lb, p.X + d + 3f, p.Y - 7f);
+            }
         }
 
         static void Brackets(Graphics gx, Color col, float x, float y, float h)
@@ -251,12 +293,12 @@ namespace HackerLock
         // the town the subject is in, as the view dives
         void DrawLock(Graphics gx, float ms)
         {
-            WCity c = W.Cities[g.HomeIdx];
+            WCity c = W.Cities[targetIdx];
             PointF p;
             if (!Pt(c.Lat, c.Lon, out p)) return;
             float h = (14f + 16f * (float)Math.Abs(Math.Sin(DateTime.UtcNow.Ticks * 4e-8))) * ms;
             Brackets(gx, Pal.Red, p.X, p.Y, h);
-            using (SolidBrush b = new SolidBrush(Pal.Red)) gx.DrawString("SUBJECT  " + g.Name(g.HomeIdx), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
+            using (SolidBrush b = new SolidBrush(Pal.Red)) gx.DrawString("SUBJECT  " + g.Name(targetIdx), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
         }
 
         void DrawViewfinder(Graphics gx)
@@ -286,6 +328,13 @@ namespace HackerLock
             using (SolidBrush b = new SolidBrush(Pal.Green)) gx.DrawString("PEOPLE ON EARTH  //  ALL OF THEM WATCHED", look.Tiny, b, Wd / 2f - 160f, y - 2f);
         }
 
+        int ActiveAssets()
+        {
+            int n = 0;
+            foreach (Unit u in g.Units) if (u.Status > 0) n++;
+            return n;
+        }
+
         void DrawStatus(Graphics gx)
         {
             CultureInfo ci = CultureInfo.InvariantCulture;
@@ -293,7 +342,8 @@ namespace HackerLock
                 "THE MACHINE  //  ACTIVE  //  WORLDWIDE",
                 "PEOPLE ANALYZED " + g.Analyzed.ToString("N0", ci),
                 "FOLLOWING " + (w.Sub != null ? w.Sub.Label : "NO ONE YET"),
-                "PEOPLE FOLLOWED TODAY " + w.Followed
+                "PEOPLE FOLLOWED TODAY " + w.Followed,
+                "ASSETS ACTIVE " + ActiveAssets() + " OF " + g.Units.Count + "  IN 6 REGIONS"
             };
             float bw = 0f;
             foreach (string s in l) bw = Math.Max(bw, gx.MeasureString(s, look.Tiny).Width);
@@ -302,7 +352,7 @@ namespace HackerLock
             float x = Wd - bw - 36f, y = Ht - bh - 36f;
             using (SolidBrush strip = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) gx.FillRectangle(strip, x, y, bw, bh);
             using (Pen edge = new Pen(Color.FromArgb(150, Pal.Pale), 1f)) gx.DrawRectangle(edge, x, y, bw, bh);
-            Color[] cols = { Pal.Pale, Pal.Pale, Pal.Yellow, Pal.Green };
+            Color[] cols = { Pal.Pale, Pal.Pale, Pal.Yellow, Pal.Green, Pal.Blue };
             for (int i = 0; i < l.Length; i++)
                 using (SolidBrush b = new SolidBrush(cols[i])) gx.DrawString(l[i], look.Tiny, b, x + 12f, y + 8f + i * 17f);
         }

@@ -1,0 +1,7 @@
+name=Cape Town
+lat0=-33.924900
+lon0=18.424100
+halfw=2000
+halfh=1250
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-20
