@@ -1,5 +1,4 @@
-// The city map data: buildings, streets, railways, water, green areas, places, charging stations, power plants,
-// substations and power lines, as
+// The city map data: buildings, streets, water, green areas, places and the charging stations, as
 // metres east (x) and north (y) of the middle of the view. Made by make-city.ps1 from OpenStreetMap.
 using System;
 using System.Collections.Generic;
@@ -10,7 +9,7 @@ using System.Text;
 
 namespace ChargeLock
 {
-    // One building, street, railway, lake or green area.
+    // One building, street, lake or green area.
     class Poly
     {
         public float[] X, Y;
@@ -40,35 +39,20 @@ namespace ChargeLock
 
     class Charger { public float X, Y; public int Cap; public string Name; }
 
-    // a power plant or generator; the big ones can be well outside the view
-    class Plant
-    {
-        public string Source, Name;
-        public float X, Y, Mw;
-        public bool Outside;
-        public float Dist;
-    }
-
-    class Pt { public string Name = ""; public float X, Y, V; public int Kind; }
-
     class City
     {
         public string Name = "", Source = "";
         public double Lat0, Lon0;
         public float HalfW = 7000f, HalfH = 4375f;
-        public readonly List<Poly> Buildings = new List<Poly>(), Roads = new List<Poly>(), Rails = new List<Poly>(),
-                                   Water = new List<Poly>(), Green = new List<Poly>();
+        public readonly List<Poly> Buildings = new List<Poly>(), Roads = new List<Poly>(), Water = new List<Poly>(), Green = new List<Poly>();
         public readonly List<Place> Places = new List<Place>();
         public readonly List<Charger> Chargers = new List<Charger>();
-        public readonly List<Plant> Plants = new List<Plant>();
-        public readonly List<Pt> Solar = new List<Pt>(), Substations = new List<Pt>(), Stations = new List<Pt>();
-        public readonly List<Poly> PowerLines = new List<Poly>();
         static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
 
         public double Lat(float y) { return Lat0 + y / 110574.0; }
         public double Lon(float x) { return Lon0 + x / (Math.Cos(Lat0 * Math.PI / 180.0) * 111320.0); }
 
-        // The city to show: the one named in city.txt next to the settings, else cessy, else the first one found.
+        // The city to show: the one named in city.txt next to the settings, else zurich, else the first one found.
         public static City LoadChosen(string settingsDir)
         {
             string root = FindRoot();
@@ -141,20 +125,6 @@ namespace ChargeLock
             }
         }
 
-        static void ReadPoints(string dir, string file, List<Pt> into)
-        {
-            foreach (string line in Lines(dir, file))
-            {
-                string[] f = line.Split('|');
-                string[] xy = f[2].Split(',');
-                Pt p = new Pt();
-                p.Kind = int.Parse(f[0], Ci); p.Name = f[1];
-                p.X = int.Parse(xy[0], Ci) / 10f; p.Y = int.Parse(xy[1], Ci) / 10f;
-                if (xy.Length > 2) p.V = int.Parse(xy[2], Ci) / 1000f;
-                into.Add(p);
-            }
-        }
-
         public static City Load(string dir)
         {
             City c = new City();
@@ -174,7 +144,6 @@ namespace ChargeLock
                 }
             ReadPolys(dir, "buildings.txt", c.Buildings);
             ReadPolys(dir, "roads.txt", c.Roads);
-            ReadPolys(dir, "rail.txt", c.Rails);
             ReadPolys(dir, "water.txt", c.Water);
             ReadPolys(dir, "green.txt", c.Green);
             foreach (string line in Lines(dir, "places.txt"))
@@ -186,7 +155,6 @@ namespace ChargeLock
                 p.X = int.Parse(xy[0], Ci) / 10f; p.Y = int.Parse(xy[1], Ci) / 10f;
                 c.Places.Add(p);
             }
-            ReadPolys(dir, "powerlines.txt", c.PowerLines);
             foreach (string line in Lines(dir, "chargers.txt"))
             {
                 string[] f = line.Split('|');
@@ -196,21 +164,6 @@ namespace ChargeLock
                 ch.X = int.Parse(xy[0], Ci) / 10f; ch.Y = int.Parse(xy[1], Ci) / 10f;
                 c.Chargers.Add(ch);
             }
-            foreach (string line in Lines(dir, "plants.txt"))
-            {
-                string[] f = line.Split('|');
-                string[] xy = f[2].Split(',');
-                Plant p = new Plant();
-                p.Source = f[0]; p.Name = f[1];
-                p.X = int.Parse(xy[0], Ci) / 10f; p.Y = int.Parse(xy[1], Ci) / 10f;
-                p.Mw = xy.Length > 2 ? int.Parse(xy[2], Ci) / 10f : 0f;
-                p.Dist = (float)Math.Sqrt(p.X * p.X + p.Y * p.Y);
-                p.Outside = Math.Abs(p.X) > c.HalfW * 0.97f || Math.Abs(p.Y) > c.HalfH * 0.97f;
-                c.Plants.Add(p);
-            }
-            ReadPoints(dir, "solar.txt", c.Solar);
-            ReadPoints(dir, "substations.txt", c.Substations);
-            ReadPoints(dir, "stations.txt", c.Stations);
             return c;
         }
 

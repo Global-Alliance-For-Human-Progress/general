@@ -1,6 +1,6 @@
 // The window: one per display. Each draws its own scene into an off-screen picture in the screen's own
-// pixel format and puts that on the screen. Display 1 is the energy map; the others are dashboards full of
-// live charts (the power grid, the charging network), so the map is never shown twice.
+// pixel format and puts that on the screen. Display 1 is the map of the charging stations and the drivers; the
+// others are dashboards full of live charts (the stations, the drivers), so the map is never shown twice.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -30,13 +30,11 @@ namespace ChargeLock
         public static readonly Color Black = Color.FromArgb(0, 0, 0);
         public static readonly Color White = Color.FromArgb(255, 255, 255);
 
-        // generation sources, the same colour everywhere: nuclear, hydro, solar, wind, waste and biomass, gas, import
-        public static readonly Color[] Src = {
-            Color.FromArgb(255, 226, 96), Color.FromArgb(70, 170, 255), Color.FromArgb(255, 160, 40), Color.FromArgb(120, 235, 210),
-            Color.FromArgb(150, 205, 90), Color.FromArgb(240, 100, 90), Color.FromArgb(190, 150, 255)
-        };
-        public static readonly string[] SrcName = { "NUCLEAR", "HYDRO", "SOLAR", "WIND", "WASTE+BIO", "GAS", "IMPORT" };
-
+        // connector states, the same colour everywhere: free, charging, plugging in, queued (drivers waiting), fault
+        public static readonly Color Free = Color.FromArgb(70, 255, 120), Charging = Color.FromArgb(70, 160, 255), Plugging = Color.FromArgb(255, 206, 40),
+            Queued = Color.FromArgb(255, 150, 60), Fault = Color.FromArgb(235, 58, 58);
+        // the two kinds of connector: AC (slow) and DC (fast)
+        public static readonly Color Ac = Color.FromArgb(90, 205, 255), Dc = Color.FromArgb(190, 140, 255);
         public static int Ch(double v)
         {
             if (double.IsNaN(v)) return 0;
@@ -53,22 +51,18 @@ namespace ChargeLock
             t = Clamp(t, 0.0, 1.0);
             return Color.FromArgb(Ch(a.A + (b.A - a.A) * t), Ch(a.R + (b.R - a.R) * t), Ch(a.G + (b.G - a.G) * t), Ch(a.B + (b.B - a.B) * t));
         }
-        // load colour: green, yellow, amber, red as a substation or line fills up (fraction of its rating)
-        public static Color Load(double frac)
+        // how busy a station is (share of its connectors in use): green, yellow, amber, red
+        public static Color Busy(double frac)
         {
-            if (frac < 0.5) return Lerp(Color.FromArgb(60, 235, 150), Color.FromArgb(150, 240, 80), frac / 0.5);
-            if (frac < 0.75) return Lerp(Color.FromArgb(150, 240, 80), Color.FromArgb(255, 215, 50), (frac - 0.5) / 0.25);
-            if (frac < 0.92) return Lerp(Color.FromArgb(255, 215, 50), Color.FromArgb(255, 140, 40), (frac - 0.75) / 0.17);
-            return Lerp(Color.FromArgb(255, 140, 40), Color.FromArgb(240, 50, 50), (frac - 0.92) / 0.1);
+            if (frac < 0.34) return Lerp(Color.FromArgb(60, 235, 150), Color.FromArgb(150, 240, 80), frac / 0.34);
+            if (frac < 0.67) return Lerp(Color.FromArgb(150, 240, 80), Color.FromArgb(255, 215, 50), (frac - 0.34) / 0.33);
+            return Lerp(Color.FromArgb(255, 215, 50), Color.FromArgb(255, 110, 50), (frac - 0.67) / 0.33);
         }
-
         public static Color OfLine(string line)
         {
             if (line.StartsWith("[FAULT]")) return Red;
             if (line.StartsWith("[WARN]")) return Amber;
-            if (line.StartsWith("[GRID]")) return Cyan;
             if (line.StartsWith("[SMART]")) return Violet;
-            if (line.StartsWith("[RAIL]")) return Orange;
             if (line.StartsWith("[OK")) return EvGreen;
             return Green;
         }
@@ -224,7 +218,7 @@ namespace ChargeLock
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             sceneNo = forced >= 0 ? forced : (Index == 0 ? 0 : 1 + (Index - 1) % 2);
-            scene = sceneNo == 0 ? (Scene)new MapScene(this) : sceneNo == 1 ? (Scene)new GridScene(this) : new ChargingScene(this);
+            scene = sceneNo == 0 ? (Scene)new MapScene(this) : sceneNo == 1 ? (Scene)new StationsScene(this) : new DriversScene(this);
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;
@@ -324,7 +318,7 @@ namespace ChargeLock
             string a = "CAM " + (Index + 1).ToString("00");
             string b = DateTime.Now.ToString("yyyy-MM-dd  HH:mm:ss");
             Sim s = Sim;
-            string c = "GRID TIME " + s.Clock() + "   LOAD " + (s.LoadMw / 1000.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " GW   CHARGING " + s.ChargingNow;
+            string c = "DAY " + s.Clock() + "   CHARGING " + s.ChargingNow + "   WAITING " + s.QueuedNow + "   " + (s.ChargeKw / 1000.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " MW";
             SizeF sb = g.MeasureString(b, Look.Mid), sc = g.MeasureString(c, Look.Small), sa = g.MeasureString(a, Look.Mid);
             float right = W - 40f;
             g.FillRectangle(Ink.B(Color.FromArgb(150, 0, 0, 0)), Math.Min(right - sb.Width - sa.Width - 110f, right - sc.Width - 10f), 30f, Math.Max(sb.Width + sa.Width + 120f, sc.Width + 20f), sb.Height + sc.Height + 12f);
@@ -336,8 +330,8 @@ namespace ChargeLock
         }
 
         static readonly string[] Quotes = {
-            "Every electron accounted for.", "The grid never sleeps.", "Power to move a city.",
-            "Charge. Move. Repeat.", "Supply meets demand, second by second.", "Electrons in motion."
+            "Every connector accounted for.", "Every driver, every plug.", "Power to move a city.",
+            "Charge. Move. Repeat.", "Fast enough for the next stop.", "Cars in, kilowatts out."
         };
 
         // "session locked", always in the same corner (top left)

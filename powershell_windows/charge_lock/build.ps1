@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$sources = 'Program.cs', 'Saver.cs', 'CityData.cs', 'Roads.cs', 'Series.cs', 'Sim.cs', 'Power.cs', 'Charts.cs', 'Dash.cs', 'MapScene.cs', 'MapHub.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'Program.cs', 'Saver.cs', 'CityData.cs', 'Roads.cs', 'Series.cs', 'Sim.cs', 'Stats.cs', 'Charts.cs', 'Dash.cs', 'MapScene.cs', 'MapHub.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $exe = Join-Path $OutDir 'ChargeLock.exe'
 & $csc /nologo /target:winexe /optimize+ /codepage:65001 "/out:$exe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll $sources
 if ($LASTEXITCODE -ne 0) { throw 'Compile of ChargeLock failed' }

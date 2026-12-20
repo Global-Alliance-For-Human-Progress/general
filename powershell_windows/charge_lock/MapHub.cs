@@ -1,7 +1,7 @@
-// The map's close-ups and cards: the charging hub seen from above (bays, cars queueing, plugging in, cable
-// beams, battery rings that fill along the charging curve, the transformer and the smart charging that holds
-// the power back when it nears its limit), the markings for a peak or a trip, and the cards at the side that say
-// what the view is about.
+// The map's close-ups and cards: a charging station seen from above (bays, drivers queueing, plugging in, cable
+// beams, battery rings that fill along the charging curve, the load management that holds the power back when
+// the station's supply connection is the limit), the card at the side that says what the view is about, the card
+// of the driver that is followed, and the network box with the day's arrivals.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -12,7 +12,7 @@ namespace ChargeLock
 {
     partial class MapScene
     {
-        // the car shown on the hub card, and how it has charged so far
+        // the car shown on the station card, and how it has charged so far
         Car feat;
         readonly List<PointF> featTrace = new List<PointF>();
         DateTime nextTrace = DateTime.MinValue;
@@ -22,13 +22,15 @@ namespace ChargeLock
             Color.FromArgb(170, 70, 70), Color.FromArgb(70, 130, 120), Color.FromArgb(190, 160, 90)
         };
 
-        // the car the hub card follows: the one drawing the most power at the site on screen
+        // the car the station card follows: the followed driver if he is at this station, else the one drawing the most power
         void StepHubTrace(DateTime now)
         {
             cardA += (((phase == 1) ? 0f : 1f) - cardA) * 0.12f;
-            if (cur == null || cur.Kind != VHub || cur.Site < 0) { feat = null; return; }
+            if (cur == null || cur.Site < 0 || (cur.Kind != VHub && cur.Kind != VFollow)) { feat = null; return; }
             Site st = s.Sites[cur.Site];
-            bool ok = feat != null && feat.State == 4 && feat.Site == cur.Site && feat.Soc < feat.Target - 0.01f;
+            Car fl = s.Followed;
+            if (fl != null && fl.State == 4 && fl.Site == cur.Site) { if (feat != fl) { feat = fl; featTrace.Clear(); } return; }
+            bool ok = feat != null && feat.State == 4 && feat.Site == cur.Site && feat.Soc < feat.Target - 0.01f && feat != fl;
             if (!ok)
             {
                 Car best = null; float bs = -1f;
@@ -49,15 +51,31 @@ namespace ChargeLock
             }
         }
 
-        // ------------------------------------------------------------------ the hub from above
+        // ------------------------------------------------------------------ the station from above
 
-        void DrawHubDetail(Graphics g, float kk0)
+        // how much of the close-up to show: none while the station is small on the screen
+        float HubDetailAmount(Site st, float kk)
         {
-            if (cur == null || cur.Kind != VHub || cur.Site < 0 || camZ < 5f) return;
-            float h = Pal.Smooth((camZ - 5f) / 9f);
-            if (h < 0.02f) return;
-            float kk = camZ * k0;
-            Site st = s.Sites[cur.Site];
+            if (camZ < 4f) return 0f;
+            float px = 2f * Math.Max(st.Hw, st.Hh) * kk;
+            return Pal.Smooth((px - 70f) / 70f);
+        }
+
+        void DrawHubDetail(Graphics g, float kk)
+        {
+            if (camZ < 4f) return;
+            for (int i = 0; i < s.Sites.Length; i++)
+            {
+                Site st = s.Sites[i];
+                if (st.X < vx0 || st.X > vx1 || st.Y < vy0 || st.Y > vy1) continue;
+                float h = HubDetailAmount(st, kk);
+                if (h < 0.02f) continue;
+                DrawHub(g, st, i, h, kk);
+            }
+        }
+
+        void DrawHub(Graphics g, Site st, int si, float h, float kk)
+        {
             double t = Secs();
             const float off = 5.85f;   // from the middle of a bay to the middle of its lane
             // the car park
@@ -65,70 +83,41 @@ namespace ChargeLock
             float sw = st.Hw * 2f * kk, sh = st.Hh * 2f * kk;
             g.FillRectangle(Ink.B(Pal.Af(0.74 * h, Color.FromArgb(14, 20, 28))), a.X, a.Y, sw, sh);
             g.DrawRectangle(Ink.P(Pal.Af(0.55 * h, Pal.Cyan), 1.4f), a.X, a.Y, sw, sh);
-            // the lanes carry the power bus
+            // the lanes the cars drive in
             List<float> lanes = new List<float>();
             foreach (Conn cn in st.Cn) { float ly = cn.By + cn.Face * off; bool have = false; foreach (float q in lanes) if (Math.Abs(q - ly) < 0.5f) have = true; if (!have) lanes.Add(ly); }
-            float busX0 = st.X - st.Hw + 1f, trunkX = st.X + st.Hw + 3.5f;
-            float minL = float.MaxValue, maxL = float.MinValue;
-            double kw = st.LoadKw;
             foreach (float ly in lanes)
             {
-                PointF p0 = S(busX0, ly), p1 = S(trunkX, ly);
-                g.DrawLine(Ink.P(Pal.Af(0.9 * h, Color.FromArgb(40, 60, 76)), Math.Max(3f, 1.2f * kk)), p0, p1);
-                g.DrawLine(Ink.P(Pal.Af(0.7 * h, Pal.Cyan), 1.6f), p0, p1);
-                // power running toward the bays
-                int dots = Math.Max(2, (int)((trunkX - busX0) * kk / 22f));
-                for (int d = 0; d < dots; d++)
-                {
-                    double u = ((t * (0.3 + Math.Min(1.0, kw / 900.0) * 0.8)) + d / (double)dots) % 1.0;
-                    float x = p1.X + (p0.X - p1.X) * (float)u;
-                    if (kw > 5.0) g.FillRectangle(Ink.B(Pal.Af(0.9 * h, Pal.White)), x - 1.5f, p0.Y - 1.5f, 3f, 3f);
-                }
-                minL = Math.Min(minL, ly); maxL = Math.Max(maxL, ly);
+                PointF p0 = S(st.X - st.Hw + 1f, ly), p1 = S(st.X + st.Hw - 1f, ly);
+                Pen dash = new Pen(Pal.Af(0.30 * h, Pal.Muted), 1.2f); dash.DashPattern = new float[] { 6f, 6f };
+                g.DrawLine(dash, p0, p1); dash.Dispose();
             }
-            PointF t0 = S(trunkX, minL), t1 = S(trunkX, maxL);
-            g.DrawLine(Ink.P(Pal.Af(0.7 * h, Pal.Cyan), 1.8f), t0, t1);
-            // the transformer, with its loading
-            PointF tc = S(trunkX + 3.2f, st.Y);
-            float tw = Math.Max(14f, 4f * kk), th = Math.Max(16f, 5f * kk);
-            double tl = st.TrafoKva > 0 ? st.LoadKw / st.TrafoKva : 0.0;
-            Color tcol = Pal.Load(Math.Min(1.0, tl / 0.75 * 0.75));
-            g.DrawLine(Ink.P(Pal.Af(0.7 * h, Pal.Cyan), 1.8f), S(trunkX, st.Y), new PointF(tc.X - tw / 2f, tc.Y));
-            g.FillRectangle(Ink.B(Pal.Af(0.85 * h, Color.FromArgb(20, 30, 40))), tc.X - tw / 2f, tc.Y - th / 2f, tw, th);
-            g.DrawRectangle(Ink.P(Pal.Af(h, tcol), 2f), tc.X - tw / 2f, tc.Y - th / 2f, tw, th);
-            g.DrawArc(Ink.P(Pal.Af(h, tcol), 3f), tc.X - tw * 0.9f, tc.Y - tw * 0.9f, tw * 1.8f, tw * 1.8f, -90f, (float)(360.0 * Math.Min(1.0, tl)));
-            string tt = "TRANSFORMER " + (int)st.TrafoKva + " KVA  " + (int)(tl * 100.0) + "%";
-            TextBox(g, tt, look.Tiny, tcol, tc.X + tw, tc.Y - th - 4f, h);
-            TextBox(g, st.Throttling ? "SMART CHARGING: " + (int)(st.Fac * 100f) + "% OF WHAT THE CARS WANT" : "FULL POWER, " + (int)st.LoadKw + " KW OF " + (int)st.LimitKw + " KW LIMIT", look.Tiny, st.Throttling ? Pal.Violet : Pal.EvGreen, tc.X + tw, tc.Y + th / 2f + 6f, h);
-
             // the bays
-            float pitchPx = 3.2f * kk;
             for (int j = 0; j < st.Cn.Length; j++)
             {
                 Conn cn = st.Cn[j];
                 PointF bp = S(cn.Bx, cn.By);
                 float bw = 3.0f * kk, bh = 5.0f * kk;
-                Color bc = cn.State == 2 ? Pal.Red : cn.Car != null ? (cn.Dc ? Pal.EvGreen : Pal.Cyan) : Pal.Muted;
-                g.FillRectangle(Ink.B(Pal.Af((cn.Car != null ? 0.18 : 0.08) * h, bc)), bp.X - bw / 2f, bp.Y - bh / 2f, bw, bh);
-                g.DrawRectangle(Ink.P(Pal.Af((cn.Car != null ? 0.8 : 0.35) * h, bc), 1.2f), bp.X - bw / 2f, bp.Y - bh / 2f, bw, bh);
-                // the charger post at the lane end of the bay, and the tap from the bus
+                Color bc = ConnColor(cn);
+                g.FillRectangle(Ink.B(Pal.Af((cn.Car != null ? 0.18 : 0.10) * h, bc)), bp.X - bw / 2f, bp.Y - bh / 2f, bw, bh);
+                g.DrawRectangle(Ink.P(Pal.Af((cn.Car != null ? 0.85 : 0.5) * h, bc), 1.2f), bp.X - bw / 2f, bp.Y - bh / 2f, bw, bh);
+                // the charger post at the lane end of the bay: purple for fast (DC), light blue for slow (AC)
                 PointF pp = S(cn.Bx, cn.By + cn.Face * 2.9f);
-                PointF lp = S(cn.Bx, cn.By + cn.Face * off);
-                g.DrawLine(Ink.P(Pal.Af(0.55 * h, Pal.Cyan), 1.2f), lp, pp);
                 float ps = Math.Max(5f, 0.7f * kk);
-                g.FillRectangle(Ink.B(Pal.Af(h, cn.State == 2 ? Pal.Red : cn.Dc ? Pal.EvGreen : Pal.Cyan)), pp.X - ps / 2f, pp.Y - ps / 2f, ps, ps);
+                g.FillRectangle(Ink.B(Pal.Af(h, cn.Dc ? Pal.Dc : Pal.Ac)), pp.X - ps / 2f, pp.Y - ps / 2f, ps, ps);
+                if (kk * 3.2f > 34f && cn.Car == null)
+                    Ink.C(g, cn.State == 2 ? "FAULT" : (int)cn.MaxKw + " KW", look.Lab, Pal.Af(h, bc), bp.X, bp.Y - 6f);
                 if (cn.State == 2)
                 {
-                    Pen x = Ink.P(Pal.Af(0.9 * h, Pal.Red), 2f);
+                    Pen x = Ink.P(Pal.Af(0.9 * h, Pal.Fault), 2f);
                     g.DrawLine(x, bp.X - bw * 0.3f, bp.Y - bw * 0.3f, bp.X + bw * 0.3f, bp.Y + bw * 0.3f);
                     g.DrawLine(x, bp.X - bw * 0.3f, bp.Y + bw * 0.3f, bp.X + bw * 0.3f, bp.Y - bw * 0.3f);
                 }
             }
-
             // the cars: in the bays, in the line, pulling in and out
             foreach (Car m in s.Cars)
             {
-                if (m.Site != cur.Site || m.State < 2) continue;
+                if (m.Site != si || m.State < 2) continue;
                 DrawHubCar(g, m, st, kk, h, t);
             }
             // the line of waiting cars
@@ -136,22 +125,23 @@ namespace ChargeLock
             {
                 float qx, qy; s.QueuePos(st, 0, out qx, out qy);
                 PointF qp = S(qx, qy);
-                TextBox(g, "QUEUE: " + st.Queue.Count + (st.Queue.Count == 1 ? " CAR" : " CARS") + " WAITING", look.Tiny, Pal.Yellow, qp.X - 70f, qp.Y - 8f - Math.Max(14f, 1.9f * kk), h);
+                TextBox(g, "QUEUE: " + st.Queue.Count + (st.Queue.Count == 1 ? " DRIVER" : " DRIVERS") + " WAITING", look.Tiny, Pal.Queued, qp.X - 70f, qp.Y - 8f - Math.Max(14f, 1.9f * kk), h);
             }
-            // the hub's name
-            TextBox(g, st.Id + "  " + st.Name.ToUpperInvariant() + "   " + st.Cn.Length + " CONNECTORS", look.Tiny, Pal.Pale, a.X, a.Y - 20f, h);
+            // the station's name and what it is doing
+            TextBox(g, st.Id + "  " + st.Title + "   " + st.Cn.Length + " CONNECTORS", look.Tiny, Pal.Pale, a.X, a.Y - 20f, h);
+            TextBox(g, (int)st.LoadKw + " KW OF " + (int)st.LimitKw + " KW" + (st.Throttling ? "   LOAD MANAGEMENT: " + (int)(st.Fac * 100f) + "% OF WHAT THE CARS WANT" : ""), look.Tiny, st.Throttling ? Pal.Violet : Pal.Free, a.X, a.Y + sh + 4f, h);
             // a line from the followed car to the card
-            if (feat != null && cardA > 0.5f)
+            if (feat != null && cardA > 0.5f && cur != null && cur.Site == si)
             {
                 PointF fp = S(feat.X, feat.Y);
                 float cx = W - 36f - 430f;
-                Pen dash = new Pen(Pal.Af(0.6 * h, Pal.EvGreen), 1.2f); dash.DashPattern = new float[] { 3f, 4f };
+                Pen dash = new Pen(Pal.Af(0.6 * h, Pal.Cyan), 1.2f); dash.DashPattern = new float[] { 3f, 4f };
                 g.DrawLine(dash, fp.X, fp.Y, cx, 108f + 120f); dash.Dispose();
-                Brackets(g, Pal.EvGreen, fp.X, fp.Y, Math.Max(16f, 2.6f * kk) + (float)(2.0 * Math.Sin(t * 6.0)));
+                Brackets(g, Pal.Cyan, fp.X, fp.Y, Math.Max(16f, 2.6f * kk) + (float)(2.0 * Math.Sin(t * 6.0)));
             }
         }
 
-        // one car at the hub: the body, and for a car that is charging the beam, the battery ring and the power bar
+        // one car at the station: the body, and for a car that is charging the beam, the battery ring and the power bar
         void DrawHubCar(Graphics g, Car m, Site st, float kk, float h, double t)
         {
             PointF p = S(m.X, m.Y);
@@ -171,14 +161,15 @@ namespace ChargeLock
             g.FillRectangle(Ink.B(Pal.Af(0.85 * h, Color.FromArgb(20, 26, 34))), L * 0.12f, -Wd * 0.38f, L * 0.24f, Wd * 0.76f);
             g.FillRectangle(Ink.B(Pal.Af(0.95 * h, Pal.White)), L / 2f - 2f, -Wd * 0.4f, 2f, Math.Max(2f, Wd * 0.22f));
             g.FillRectangle(Ink.B(Pal.Af(0.95 * h, Pal.White)), L / 2f - 2f, Wd * 0.18f, 2f, Math.Max(2f, Wd * 0.22f));
-            g.DrawRectangle(Ink.P(Pal.Af(0.8 * h, Pal.Pale), 1f), -L / 2f, -Wd / 2f, L, Wd);
+            g.DrawRectangle(Ink.P(Pal.Af(0.8 * h, m.State == 2 ? Pal.Queued : Pal.Pale), 1f), -L / 2f, -Wd / 2f, L, Wd);
             g.Restore(gs);
+            if (m.State == 2) { Ink.T(g, (int)Math.Round(m.Soc * 100f) + "%", look.Lab, Pal.Af(h, Pal.Queued), p.X - 10f, p.Y - Wd / 2f - 14f); }
             if (m.State != 4) return;
             Conn cn = st.Cn[m.Conn];
             // the beam from the charger post into the car: thicker and brighter for more power; violet when held back
             PointF pp = S(cn.Bx, cn.By + cn.Face * 2.9f);
             bool held = st.Fac < 0.9f;
-            Color bcol = held ? Pal.Violet : cn.Dc ? Pal.EvGreen : Pal.Cyan;
+            Color bcol = held ? Pal.Violet : cn.Dc ? Pal.Dc : Pal.Charging;
             float bwid = 1.5f + 4.5f * Math.Min(1f, m.Kw / 150f);
             float pulse = 0.75f + 0.25f * (float)Math.Sin(t * (held ? 9.0 : 5.0));
             g.DrawLine(Ink.P(Pal.Af(0.25 * h * pulse, bcol), bwid + 5f), pp, p);
@@ -190,9 +181,9 @@ namespace ChargeLock
             }
             // the battery ring: constant power until the taper, then it eases off
             float rr = Math.Max(9f, 1.45f * kk);
-            Color rc = m.Soc >= m.Target - 0.01f ? Pal.Green : m.Soc >= m.Taper && cn.Dc ? Pal.Amber : Pal.Cyan;
+            Color rc = m.Soc >= m.Target - 0.01f ? Pal.Free : m.Soc >= m.Taper && cn.Dc ? Pal.Amber : Pal.Cyan;
             g.DrawEllipse(Ink.P(Pal.Af(0.30 * h, Pal.White), 3f), p.X - rr, p.Y - rr, rr * 2f, rr * 2f);
-            g.DrawArc(Ink.P(Pal.Af(0.95 * h, rc), 3.6f), p.X - rr, p.Y - rr, rr * 2f, rr * 2f, -90f, Math.Max(1f, 360f * m.Soc));
+            Gfx.Arc(g, Ink.P(Pal.Af(0.95 * h, rc), 3.6f), p.X - rr, p.Y - rr, rr * 2f, rr * 2f, -90f, Math.Max(1f, 360f * m.Soc));
             if (cn.Dc)
             {
                 // where the curve starts to taper
@@ -206,118 +197,6 @@ namespace ChargeLock
             g.FillRectangle(Ink.B(Pal.Af(0.95 * h, bcol)), bx, p.Y + rr - bh2 * fr, 4f, bh2 * fr);
             if (m == feat || kk * 3.2f > 40f)
                 Ink.T(g, (int)m.Kw + " KW  " + (int)Math.Round(m.Soc * 100f) + "%", look.Tiny, Pal.Af(h, Pal.Pale), p.X - rr, p.Y + rr + 2f);
-        }
-
-        static void Brackets(Graphics g, Color col, float x, float y, float h)
-        {
-            float k = Math.Max(4f, h * 0.45f);
-            Pen p = Ink.P(col, 1.8f);
-            g.DrawLines(p, new[] { new PointF(x - h, y - h + k), new PointF(x - h, y - h), new PointF(x - h + k, y - h) });
-            g.DrawLines(p, new[] { new PointF(x + h - k, y - h), new PointF(x + h, y - h), new PointF(x + h, y - h + k) });
-            g.DrawLines(p, new[] { new PointF(x - h, y + h - k), new PointF(x - h, y + h), new PointF(x - h + k, y + h) });
-            g.DrawLines(p, new[] { new PointF(x + h - k, y + h), new PointF(x + h, y + h), new PointF(x + h, y + h - k) });
-        }
-
-        // ------------------------------------------------------------------ peak and trip markings
-
-        void DrawEventMarks(Graphics g, float kk)
-        {
-            if (cur == null) return;
-            double t = Secs();
-            float ms = Ms();
-            if (cur.Kind == VPeak && cur.Sub >= 0)
-            {
-                Sub b = s.Subs[cur.Sub];
-                PointF p = S(b.X, b.Y);
-                Color col = Pal.Load(b.Pct);
-                // a ring that fills with the load, past 100% the red
-                float R = 30f * ms;
-                g.DrawEllipse(Ink.P(Pal.Af(0.3, Pal.Muted), 4f), p.X - R, p.Y - R, R * 2f, R * 2f);
-                g.DrawArc(Ink.P(col, 4.5f), p.X - R, p.Y - R, R * 2f, R * 2f, -90f, (float)(Math.Min(1.0, b.Pct / 1.2) * 360.0));
-                Brackets(g, col, p.X, p.Y, R + 12f + (float)(2.0 * Math.Sin(t * 5.0)));
-                // the charge points behind this substation, and how far smart charging holds them back
-                foreach (int si in b.Sites)
-                {
-                    Site st = s.Sites[si];
-                    PointF q = S(st.X, st.Y);
-                    Color lc = st.Throttling ? Pal.Violet : Pal.EvGreen;
-                    Pen dash = new Pen(Pal.Af(0.7, lc), 1.4f); dash.DashPattern = new float[] { 3f, 4f };
-                    g.DrawLine(dash, p, q); dash.Dispose();
-                    string tx = st.Throttling ? "HELD BACK TO " + (int)(st.Fac * 100f) + "%" : "FULL POWER";
-                    TextBox(g, tx + "  " + (int)st.LoadKw + " KW", look.Tiny, lc, q.X + 12f, q.Y + 10f, 1f);
-                }
-                // load handed to the neighbour over a tie line
-                if (b.TieTo >= 0 && b.Transfer > 0.3)
-                {
-                    Sub nb = s.Subs[b.TieTo];
-                    PointF q = S(nb.X, nb.Y);
-                    Pen sh = new Pen(Pal.Af(0.85, Pal.Violet), 3f); sh.DashPattern = new float[] { 6f, 4f };
-                    g.DrawLine(sh, p, q); sh.Dispose();
-                    TextBox(g, "SHIFTING " + b.Transfer.ToString("0.0", CultureInfo.InvariantCulture) + " MW TO " + (nb.Name.Length > 0 ? Clip(nb.Name.ToUpperInvariant(), 18) : nb.Id), look.Tiny, Pal.Violet, (p.X + q.X) / 2f + 6f, (p.Y + q.Y) / 2f - 8f, 1f);
-                }
-            }
-            else if (cur.Kind == VTrip && cur.Ev != null)
-            {
-                Evt ev = cur.Ev;
-                if (ev.Kind == 1)
-                {
-                    // the infeed the plant feeds is flagged
-                    foreach (Infeed inf in s.Ins)
-                    {
-                        if (!inf.Plants.Contains(ev.Plant)) continue;
-                        PointF q = S(inf.X, inf.Y);
-                        float cx = Pal.Clamp(q.X, 70f, W - 70f), cy = Pal.Clamp(q.Y, 120f, H - 90f);
-                        float r = 26f + (float)(6.0 * Math.Abs(Math.Sin(t * 5.0)));
-                        g.DrawEllipse(Ink.P(Pal.Red, 3f), cx - r, cy - r, r * 2f, r * 2f);
-                        Ink.T(g, "TRIP -" + (int)ev.Mw + " MW", look.Mid, Pal.Red, cx < W / 2f ? cx + 34f : cx - 34f - 150f, cy + 30f);
-                    }
-                }
-                else if (ev.Kind == 2)
-                {
-                    Feeder fd = s.Feeders[ev.Feeder];
-                    int m = fd.X.Length / 2;
-                    PointF q = S(fd.X[m], fd.Y[m]);
-                    float r = 14f + (float)(4.0 * Math.Abs(Math.Sin(t * 5.0)));
-                    g.DrawEllipse(Ink.P(Pal.Red, 2.5f), q.X - r, q.Y - r, r * 2f, r * 2f);
-                    TextBox(g, "FEEDER OUT: " + ev.Detail, look.Tiny, Pal.Red, q.X + 20f, q.Y - 8f, 1f);
-                }
-            }
-        }
-
-        // is there something to announce for the view on the screen
-        bool BannerOn()
-        {
-            Evt ev = s.Ev;
-            if (ev == null || cur == null || (cur.Kind != VPeak && cur.Kind != VTrip) || phase == 1) return false;
-            if (cur.Kind == VPeak) return ev.Kind == 0 && ev.Sub == cur.Sub;
-            return ev.Kind != 0;
-        }
-
-        // a banner at the top while something is happening
-        void DrawBanner(Graphics g)
-        {
-            if (!BannerOn()) return;
-            Evt ev = s.Ev;
-            double age = ev.Age;
-            Color col = ev.Kind == 0 ? Pal.Amber : Pal.Red;
-            string l1 = ev.Title + "  //  " + ev.Detail;
-            string l2;
-            if (ev.Kind == 0) { Sub b = s.Subs[ev.Sub]; l2 = "LOAD " + (int)(b.Pct * 100.0) + "%   SHIFTED " + b.Transfer.ToString("0.0", CultureInfo.InvariantCulture) + " MW   CHARGING CAPPED AT " + (int)(b.Fac * 100f) + "%"; }
-            else if (ev.Kind == 1) l2 = "-" + (int)ev.Mw + " MW   FREQUENCY " + s.Frequency.ToString("0.000", CultureInfo.InvariantCulture) + " HZ   BATTERIES " + (int)s.Bess + " MW";
-            else l2 = (int)ev.Mw + " MW REROUTED OVER THE TIE LINES";
-            float bw = Math.Max(g.MeasureString(l1, look.Mid).Width, g.MeasureString(l2, look.Small).Width) + 40f, bh = 72f;
-            float cx = (640f + (W - 480f)) / 2f, x = cx - bw / 2f, y = 40f;
-            float a = Pal.Smooth((float)(age / 0.8));
-            g.FillRectangle(Ink.B(Pal.Af(0.7 * a, Pal.Black)), x, y, bw, bh);
-            g.DrawRectangle(Ink.P(Pal.Af(a, col), 2f), x, y, bw, bh);
-            g.FillRectangle(Ink.B(Pal.Af(a, col)), x, y, 5f, bh);
-            Ink.T(g, l1, look.Mid, Pal.Af(a, col), x + 18f, y + 8f);
-            Ink.T(g, l2, look.Small, Pal.Af(a, Pal.Pale), x + 18f, y + 38f);
-            // a red edge round the screen that pulses while a trip is going on
-            if (ev.Kind != 0 && age < ev.Dur - 6.0)
-                g.DrawRectangle(Ink.P(Pal.Af(0.25 + 0.2 * Math.Sin(age * 6.0), Pal.Red), 6f), 3f, 3f, W - 6f, H - 6f);
-            float prog = (float)Math.Max(0.0, Math.Min(1.0, age / ev.Dur));
-            g.FillRectangle(Ink.B(Pal.Af(0.9 * a, col)), x + 18f, y + bh - 10f, (bw - 36f) * prog, 4f);
         }
 
         // ------------------------------------------------------------------ the cards at the side
@@ -355,6 +234,20 @@ namespace ChargeLock
             return h;
         }
 
+        // what a driver is doing right now, in words
+        string DriverStatus(Car m, out Color col)
+        {
+            switch (m.State)
+            {
+                case 0: col = Pal.Muted; return "DRIVING";
+                case 1: col = Pal.Cyan; return "DRIVING TO " + (m.Site >= 0 ? Clip(s.Sites[m.Site].Title, 24) : "A STATION") + ", ETA " + (int)Math.Ceiling(s.EtaMin(m)) + " MIN";
+                case 2: col = Pal.Queued; return "WAITING IN THE LINE, PLACE " + (m.Site >= 0 ? s.Sites[m.Site].Queue.IndexOf(m) + 1 : 0);
+                case 3: col = Pal.Plugging; return "PLUGGING IN";
+                case 4: col = Pal.Charging; return "CHARGING AT " + (int)m.Kw + " KW";
+                default: col = Pal.Free; return "UNPLUGGED, DRIVING OFF";
+            }
+        }
+
         void DrawViewCard(Graphics g)
         {
             if (cur == null) return;
@@ -364,176 +257,171 @@ namespace ChargeLock
             CultureInfo ci = CultureInfo.InvariantCulture;
             List<string> ln = new List<string>(); List<Color> cl = new List<Color>();
             string title = "VIEW  //  " + cur.Name; Color acc = Pal.Cyan;
-            Series chart = null; Color chartCol = Pal.Cyan; string chartLabel = ""; string cfmt = "0";
+            Series chart = null; Color chartCol = Pal.Charging; string chartLabel = ""; string cfmt = "0";
             double lo = double.NaN, hi = double.NaN;
+            bool curveCard = false;
             switch (cur.Kind)
             {
-                case VGrid:
-                    ln.Add("CITY LOAD         " + N0(s.CityMw) + " MW"); cl.Add(Pal.Yellow);
-                    ln.Add("SYSTEM LOAD       " + (s.LoadMw / 1000.0).ToString("0.00", ci) + " GW"); cl.Add(Pal.Pale);
-                    ln.Add("SOLAR IN THE CITY " + N0(SumPv()) + " MW"); cl.Add(Pal.Src[2]);
-                    foreach (Infeed inf in s.Ins)
-                    {
-                        if (ln.Count >= 7 || Math.Abs(inf.Mw) < 8.0) continue;
-                        ln.Add(Clip(inf.Name, 20).PadRight(20) + " " + (inf.Mw >= 0 ? "+" : "") + N0(inf.Mw) + " MW"); cl.Add(inf.Mw >= 0 ? Pal.Cyan : Pal.Green);
-                    }
-                    chart = s.sCity; chartCol = Pal.Yellow; chartLabel = "CITY LOAD, MW";
+                case VAll:
+                    ln.Add("STATIONS ONLINE   " + s.StationsOnline + " OF " + s.Sites.Length); cl.Add(Pal.Pale);
+                    ln.Add("CHARGING NOW      " + s.ChargingNow + " OF " + s.ConnTotal + " CONNECTORS"); cl.Add(Pal.Charging);
+                    ln.Add("POWER             " + (s.ChargeKw / 1000.0).ToString("0.00", ci) + " MW  (AC " + (s.AcKw / 1000.0).ToString("0.00", ci) + ", DC " + (s.DcKw / 1000.0).ToString("0.00", ci) + ")"); cl.Add(Pal.Plugging);
+                    ln.Add("DRIVERS ON THE WAY " + s.Enroute); cl.Add(Pal.Cyan);
+                    ln.Add("WAITING / FAULTS  " + s.QueuedNow + " / " + s.FaultsNow); cl.Add(s.QueuedNow > 3 ? Pal.Queued : Pal.Pale);
+                    chart = s.sKw; chartCol = Pal.Charging; chartLabel = "CHARGING POWER, MW"; cfmt = "0.00";
                     break;
-                case VNet:
-                    acc = Pal.EvGreen;
-                    ln.Add("CHARGING NOW      " + (s.ChargeKw / 1000.0).ToString("0.00", ci) + " MW"); cl.Add(Pal.EvGreen);
-                    ln.Add("SESSIONS          " + s.ChargingNow + " OF " + s.ConnTotal + " CONNECTORS"); cl.Add(Pal.Cyan);
-                    ln.Add("CARS ON THE WAY   " + s.Enroute); cl.Add(Pal.Cyan);
-                    ln.Add("WAITING / FAULTS  " + s.QueuedNow + " / " + s.FaultsNow); cl.Add(s.QueuedNow > 3 ? Pal.Yellow : Pal.Pale);
-                    ln.Add("HELD BACK         " + (s.CurtailKw).ToString("0") + " KW (SMART CHARGING)"); cl.Add(s.CurtailKw > 20 ? Pal.Violet : Pal.Muted);
-                    chart = s.sTot; chartCol = Pal.EvGreen; chartLabel = "CHARGING POWER, MW";
+                case VDistrict:
+                    {
+                        title = "DISTRICT  //  " + (cur.Site >= 0 ? Clip(s.Sites[cur.Site].Title, 26) : "");
+                        List<Site> near = new List<Site>();
+                        foreach (Site st in s.Sites) if (st.X > vx0 && st.X < vx1 && st.Y > vy0 && st.Y < vy1) near.Add(st);
+                        near.Sort(delegate (Site p, Site q) { return (q.LoadKw + q.Queue.Count * 30.0).CompareTo(p.LoadKw + p.Queue.Count * 30.0); });
+                        ln.Add(near.Count + " STATIONS ON THE SCREEN"); cl.Add(Pal.Pale);
+                        for (int i = 0; i < near.Count && i < 5; i++)
+                        {
+                            Site st = near[i];
+                            ln.Add(Clip(st.Title, 18).PadRight(18) + " " + (st.Busy + "/" + st.Cn.Length).PadLeft(5) + " " + N0(st.LoadKw).PadLeft(4) + " KW"); cl.Add(Pal.Busy(st.Cn.Length > 0 ? (double)st.Busy / st.Cn.Length : 0));
+                        }
+                        if (cur.Site >= 0) { chart = s.Sites[cur.Site].Hist; chartCol = Pal.Charging; chartLabel = Clip(s.Sites[cur.Site].Title, 18) + ", KW"; }
+                    }
                     break;
                 case VHub:
                     if (cur.Site >= 0)
                     {
                         Site st = s.Sites[cur.Site];
-                        acc = Pal.EvGreen;
-                        title = "CHARGING HUB  //  " + Clip(st.Name.ToUpperInvariant(), 28);
-                        ln.Add("CONNECTORS        " + st.Busy + " / " + st.Cn.Length + " IN USE"); cl.Add(Pal.Cyan);
-                        ln.Add("SITE POWER        " + N0(st.LoadKw) + " KW  (LIMIT " + N0(st.LimitKw * st.GridFac) + ")"); cl.Add(Pal.EvGreen);
-                        ln.Add("SMART CHARGING    " + (st.Throttling ? "HOLDING BACK TO " + (int)(st.Fac * 100f) + "%" : "FULL POWER")); cl.Add(st.Throttling ? Pal.Violet : Pal.EvGreen);
-                        ln.Add("WAITING           " + st.Queue.Count + " CARS"); cl.Add(st.Queue.Count > 0 ? Pal.Yellow : Pal.Muted);
-                        ln.Add("DELIVERED TODAY   " + N0(st.EnergyKwh) + " KWH"); cl.Add(Pal.Pale);
-                        chart = st.Hist; chartCol = Pal.EvGreen; chartLabel = "SITE POWER, KW";
+                        title = "STATION  //  " + Clip(st.Title, 30);
+                        ln.Add("CONNECTORS        " + st.Busy + " / " + st.Cn.Length + " IN USE (" + st.Faults + " FAULT)"); cl.Add(Pal.Charging);
+                        ln.Add("POWER             " + N0(st.LoadKw) + " KW  (LIMIT " + N0(st.LimitKw) + ")"); cl.Add(Pal.Plugging);
+                        ln.Add("LOAD MANAGEMENT   " + (st.Throttling ? "HOLDING BACK TO " + (int)(st.Fac * 100f) + "%" : "FULL POWER")); cl.Add(st.Throttling ? Pal.Violet : Pal.Free);
+                        ln.Add("WAITING           " + st.Queue.Count + " DRIVERS"); cl.Add(st.Queue.Count > 0 ? Pal.Queued : Pal.Muted);
+                        ln.Add("DELIVERED 24 H    " + N0(st.Kwh24) + " KWH, " + st.Sessions24 + " SESSIONS"); cl.Add(Pal.Pale);
+                        chart = st.Hist; chartCol = Pal.Charging; chartLabel = "STATION POWER, KW";
+                        curveCard = true;
                     }
                     break;
-                case VPeak:
-                    if (cur.Sub >= 0)
+                case VFollow:
+                    if (cur.F != null)
                     {
-                        Sub b = s.Subs[cur.Sub];
-                        acc = Pal.Amber;
-                        title = (s.Ev != null && s.Ev.Kind == 0 && s.Ev.Sub == cur.Sub ? s.Ev.Title : "PEAK LOAD") + "  //  " + Clip((b.Name.Length > 0 ? b.Name.ToUpperInvariant() : b.Id), 22);
-                        ln.Add("LOAD              " + (int)(b.Pct * 100.0) + "%  " + b.Load.ToString("0.0", ci) + " OF " + b.Rating.ToString("0.#", ci) + " MVA"); cl.Add(Pal.Load(b.Pct));
-                        ln.Add("EV CHARGING       " + (b.Ev * 1000.0).ToString("0") + " KW ON " + b.Sites.Count + " SITES"); cl.Add(Pal.EvGreen);
-                        ln.Add("SHIFTED AWAY      " + b.Transfer.ToString("0.0", ci) + " MW" + (b.TieTo >= 0 ? " TO " + Clip(s.Subs[b.TieTo].Name.Length > 0 ? s.Subs[b.TieTo].Name.ToUpperInvariant() : s.Subs[b.TieTo].Id, 14) : "")); cl.Add(Pal.Violet);
-                        ln.Add("CHARGING CAP      " + (int)(b.Fac * 100f) + "% OF DEMAND"); cl.Add(b.Fac < 0.97f ? Pal.Violet : Pal.Muted);
-                        chart = b.Hist; chartCol = Pal.Amber; chartLabel = "LOAD, % OF RATING"; lo = 0;
+                        Car m = cur.F; Color sc;
+                        title = "DRIVER  //  " + m.Plate;
+                        ln.Add(m.Model); cl.Add(Pal.Pale);
+                        ln.Add("BATTERY           " + (int)Math.Round(m.Soc * 100f) + "%" + (m.State >= 3 ? "  TARGET " + (int)Math.Round(m.Target * 100f) + "%" : "  (LOOKS FOR A CHARGER AT " + (int)Math.Round(m.Low * 100f) + "%)")); cl.Add(m.Soc < 0.25f ? Pal.Queued : Pal.Pale);
+                        string stt = DriverStatus(m, out sc); ln.Add(Clip(stt, 44)); cl.Add(sc);
+                        if (m.Site >= 0) { ln.Add("STATION           " + Clip(s.Sites[m.Site].Title, 24)); cl.Add(Pal.Pale); }
+                        if (m.State >= 3 && m.State <= 5) { ln.Add("THIS SESSION      " + m.SessKwh.ToString("0.0", ci) + " KWH"); cl.Add(Pal.Plugging); }
+                        curveCard = true;
                     }
                     break;
-                case VTrip:
-                    acc = Pal.Red;
-                    if (s.Ev != null && s.Ev.Kind == 1)
+                case VSweep:
+                    if (cur.Site >= 0)
                     {
-                        title = "GRID DISTURBANCE  //  PLANT TRIP";
-                        ln.Add(Clip(s.Ev.Detail, 34)); cl.Add(Pal.Red);
-                        ln.Add("LOST              " + (int)s.Ev.Mw + " MW"); cl.Add(Pal.Red);
-                        ln.Add("FREQUENCY         " + s.Frequency.ToString("0.000", ci) + " HZ"); cl.Add(Math.Abs(s.Frequency - 50.0) > 0.05 ? Pal.Amber : Pal.EvGreen);
-                        ln.Add("BATTERIES         " + (s.Bess >= 0 ? "+" : "") + N0(s.Bess) + " MW"); cl.Add(Pal.Cyan);
-                        ln.Add("CHARGING HELD     " + N0(s.CurtailKw) + " KW"); cl.Add(Pal.Violet);
-                        chart = s.sFreq; chartCol = Pal.Red; chartLabel = "FREQUENCY, HZ"; cfmt = "0.000";
+                        Site st = s.Sites[cur.Site];
+                        title = "TRAFFIC  //  " + Clip(st.Title, 26);
+                        int heading = 0; double minEta = 1e9, soc = 0;
+                        foreach (Car m in s.Cars) if (m.State == 1 && m.Site == cur.Site) { heading++; minEta = Math.Min(minEta, s.EtaMin(m)); soc += m.Soc; }
+                        ln.Add("DRIVERS HEADING HERE " + heading); cl.Add(Pal.Cyan);
+                        ln.Add("NEXT ONE ARRIVES IN   " + (heading > 0 ? (int)Math.Ceiling(minEta) + " MIN" : "-")); cl.Add(Pal.Pale);
+                        ln.Add("THEIR BATTERY (AVG)   " + (heading > 0 ? (int)Math.Round(soc / heading * 100.0) + "%" : "-")); cl.Add(Pal.Pale);
+                        ln.Add("CONNECTORS FREE       " + (st.Cn.Length - st.Busy - st.Faults) + " OF " + st.Cn.Length); cl.Add(Pal.Free);
+                        ln.Add("WAITING IN THE LINE   " + st.Queue.Count); cl.Add(st.Queue.Count > 0 ? Pal.Queued : Pal.Muted);
+                        chart = s.sOnWay; chartCol = Pal.Cyan; chartLabel = "DRIVERS ON THE WAY, ALL STATIONS";
                     }
-                    else
-                    {
-                        title = "GRID DISTURBANCE  //  FEEDER TRIP";
-                        ln.Add(s.Ev != null && s.Ev.Kind == 2 ? s.Ev.Detail : "FEEDER OUT"); cl.Add(Pal.Red);
-                        ln.Add("REROUTED          " + (s.Ev != null ? (int)s.Ev.Mw : 0) + " MW"); cl.Add(Pal.Violet);
-                        ln.Add("BUSIEST NOW       " + (int)(s.BusiestSub().Pct * 100.0) + "%"); cl.Add(Pal.Load(s.BusiestSub().Pct));
-                        ln.Add("FREQUENCY         " + s.Frequency.ToString("0.000", ci) + " HZ"); cl.Add(Pal.EvGreen);
-                        chart = s.sSubMax; chartCol = Pal.Amber; chartLabel = "BUSIEST SUBSTATION, %"; lo = 0;
-                    }
-                    break;
-                case VRail:
-                    acc = Pal.Orange;
-                    ln.Add("RAIL TRACTION     " + N0(s.RailMw) + " MW"); cl.Add(Pal.Orange);
-                    ln.Add("TRAINS RUNNING    " + s.TrainsRunning + " OF " + s.Trains.Length); cl.Add(Pal.Pale);
-                    for (int i = 0; i < topTrains.Count && i < 3; i++) { Train t = s.Trains[topTrains[i]]; ln.Add(t.Id.PadRight(10) + " " + t.Mw.ToString("0.0", ci) + " MW"); cl.Add(Pal.Pale); }
-                    chart = s.sRail; chartCol = Pal.Orange; chartLabel = "TRACTION POWER, MW";
                     break;
             }
-            float h = Card(g, x, y, w, title, acc, ln.ToArray(), cl.ToArray(), cur.Kind == VHub ? null : chart, chartCol, chartLabel, lo, hi, a, cfmt);
-            if (cur.Kind == VHub && cur.Site >= 0) DrawHubChart(g, x, y + h + 10f, w, a);
+            float h = Card(g, x, y, w, title, acc, ln.ToArray(), cl.ToArray(), chart, chartCol, chartLabel, lo, hi, a, cfmt);
+            if (curveCard) DrawCurveCard(g, x, y + h + 10f, w, a);
         }
 
-        double SumPv() { double v = 0; foreach (Sub b in s.Subs) v += b.Pv; return v; }
-
         // the charge curve of the followed car: what it would take (dashed) and what it gets, on a card of its own
-        void DrawHubChart(Graphics g, float x, float y, float w, float a)
+        void DrawCurveCard(Graphics g, float x, float y, float w, float a)
         {
-            float h = 190f;
+            Car fc = (cur != null && cur.Kind == VFollow && cur.F != null) ? cur.F : feat;
+            bool shown = fc != null && fc.Site >= 0 && fc.Conn >= 0 && fc.State >= 3 && fc.State <= 5;
+            float h = shown ? 190f : 36f;
             g.FillRectangle(Ink.B(Pal.Af(0.74 * a, Pal.Black)), x, y, w, h);
-            g.DrawRectangle(Ink.P(Pal.Af(0.8 * a, Pal.EvGreen), 1.4f), x, y, w, h);
-            g.FillRectangle(Ink.B(Pal.Af(a, Pal.EvGreen)), x, y, 4f, h);
-            if (feat == null) { Ink.T(g, "FOLLOWED CAR: NONE CHARGING", look.Tiny, Pal.Af(a, Pal.Muted), x + 16f, y + 10f); return; }
-            Site st = s.Sites[feat.Site]; Conn cn = st.Cn[feat.Conn];
-            Ink.T(g, "FOLLOWED CAR  //  " + st.Id + "*" + (feat.Conn + 1) + "  " + (cn.Dc ? "DC " : "AC ") + (int)cn.MaxKw + " KW", look.Tiny, Pal.Af(a, Pal.EvGreen), x + 16f, y + 10f);
-            Ink.T(g, (int)feat.Kw + " KW   BATTERY " + (int)Math.Round(feat.Soc * 100f) + "% OF " + (int)feat.CapKwh + " KWH   TARGET " + (int)Math.Round(feat.Target * 100f) + "%", look.Small, Pal.Af(a, Pal.Pale), x + 16f, y + 30f);
+            g.DrawRectangle(Ink.P(Pal.Af(0.8 * a, Pal.Charging), 1.4f), x, y, w, h);
+            g.FillRectangle(Ink.B(Pal.Af(a, Pal.Charging)), x, y, 4f, h);
+            if (fc == null || fc.Site < 0 || fc.Conn < 0 || fc.State < 3 || fc.State > 5)
+            {
+                Ink.T(g, fc != null && fc.State < 3 ? "CHARGE CURVE: THE DRIVER IS NOT CHARGING YET" : "FOLLOWED CAR: NONE CHARGING", look.Tiny, Pal.Af(a, Pal.Muted), x + 16f, y + 10f);
+                return;
+            }
+            List<PointF> trace = fc == s.Followed ? s.Trace : featTrace;
+            Site st = s.Sites[fc.Site]; Conn cn = st.Cn[fc.Conn];
+            Ink.T(g, "CHARGE CURVE  //  " + st.Id + "*" + (fc.Conn + 1) + "  " + (cn.Dc ? "DC " : "AC ") + (int)cn.MaxKw + " KW", look.Tiny, Pal.Af(a, Pal.Charging), x + 16f, y + 10f);
+            Ink.T(g, (int)fc.Kw + " KW   BATTERY " + (int)Math.Round(fc.Soc * 100f) + "% OF " + (int)fc.CapKwh + " KWH   TARGET " + (int)Math.Round(fc.Target * 100f) + "%", look.Small, Pal.Af(a, Pal.Pale), x + 16f, y + 30f);
             RectangleF r = new RectangleF(x + 44f, y + 58f, w - 62f, h - 92f);
             g.DrawRectangle(Ink.P(Pal.Af(0.3 * a, Pal.Muted), 1f), r.X, r.Y, r.Width, r.Height);
-            double cap = Math.Min(cn.MaxKw, cn.Dc ? feat.VMax : feat.AcMax);
+            double cap = Math.Min(cn.MaxKw, cn.Dc ? fc.VMax : fc.AcMax);
             double top = Math.Max(10.0, Math.Ceiling(cap * 1.15 / 10.0) * 10.0);
             Ink.R(g, ((int)top) + "", look.Lab, Pal.Af(a, Pal.Muted), r.X - 4f, r.Y);
             Ink.R(g, "0", look.Lab, Pal.Af(a, Pal.Muted), r.X - 4f, r.Bottom - 12f);
             Ink.T(g, "KW", look.Lab, Pal.Af(a, Pal.Muted), r.X - 36f, r.Y + r.Height / 2f - 6f);
             for (int i = 0; i <= 10; i += 2) Ink.C(g, (i * 10) + "%", look.Lab, Pal.Af(a, Pal.Muted), r.X + r.Width * i / 10f, r.Bottom + 3f);
-            Car tmp = new Car(); tmp.VMax = feat.VMax; tmp.AcMax = feat.AcMax; tmp.Taper = feat.Taper;
+            Car tmp = new Car(); tmp.VMax = fc.VMax; tmp.AcMax = fc.AcMax; tmp.Taper = fc.Taper;
             PointF[] exp = new PointF[61];
             for (int i = 0; i <= 60; i++)
             {
-                tmp.Soc = i / 60f * feat.Target;
+                tmp.Soc = i / 60f * fc.Target;
                 exp[i] = new PointF(r.X + r.Width * tmp.Soc, r.Bottom - r.Height * (float)Math.Min(1.0, Sim.CarDemand(tmp, cn) / top));
             }
             Pen d = new Pen(Pal.Af(0.7 * a, Pal.Amber), 1.4f); d.DashPattern = new float[] { 4f, 3f };
             g.DrawLines(d, exp); d.Dispose();
-            if (featTrace.Count > 1)
+            if (trace.Count > 1)
             {
-                PointF[] pts = new PointF[featTrace.Count];
-                for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(r.X + r.Width * featTrace[i].X, r.Bottom - r.Height * (float)Math.Min(1.0, featTrace[i].Y / top));
-                g.DrawLines(Ink.P(Pal.Af(a, Pal.EvGreen), 2.4f), pts);
+                PointF[] pts = new PointF[trace.Count];
+                for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(r.X + r.Width * trace[i].X, r.Bottom - r.Height * (float)Math.Min(1.0, trace[i].Y / top));
+                g.DrawLines(Ink.P(Pal.Af(a, Pal.Charging), 2.4f), pts);
             }
-            float px = r.X + r.Width * feat.Soc, py = r.Bottom - r.Height * (float)Math.Min(1.0, feat.Kw / top);
+            float px = r.X + r.Width * fc.Soc, py = r.Bottom - r.Height * (float)Math.Min(1.0, fc.Kw / top);
             g.FillEllipse(Ink.B(Pal.Af(a, Pal.White)), px - 4f, py - 4f, 8f, 8f);
             Ink.T(g, "CONSTANT POWER, THEN TAPER", look.Lab, Pal.Af(a, Pal.Amber), r.X + 6f, r.Y + 3f);
         }
 
-        // ------------------------------------------------------------------ the system box, bottom right
+        // ------------------------------------------------------------------ the network box, bottom right
 
-        void DrawSystem(Graphics g)
+        void DrawNetwork(Graphics g)
         {
             CultureInfo ci = CultureInfo.InvariantCulture;
             float w = 430f, h = 206f, x = W - 36f - w, y = H - 36f - h;
             g.FillRectangle(Ink.B(Pal.Af(0.74, Pal.Black)), x, y, w, h);
             g.DrawRectangle(Ink.P(Pal.Af(0.6, Pal.Pale), 1f), x, y, w, h);
             double hour = s.Hour;
-            string phaseName = hour < 5.0 ? "NIGHT VALLEY" : hour < 9.0 ? "MORNING RAMP" : hour < 11.5 ? "MORNING" : hour < 15.0 ? "MIDDAY SOLAR" : hour < 16.5 ? "AFTERNOON" : hour < 21.5 ? "EVENING PEAK" : "NIGHT";
-            Ink.T(g, "GRID TIME " + s.Clock(), look.Mid, Pal.Pale, x + 14f, y + 8f);
-            Ink.R(g, phaseName, look.Tiny, Pal.Cyan, x + w - 14f, y + 14f);
-            // the day: the forecast load over 24 hours, the sun's hours, and where we are
-            RectangleF r = new RectangleF(x + 14f, y + 40f, w - 28f, 34f);
-            double mn = double.MaxValue, mx = double.MinValue;
-            for (int q = 0; q < 96; q++) { mn = Math.Min(mn, s.LoadFcDay[q]); mx = Math.Max(mx, s.LoadFcDay[q]); }
-            if (mx - mn < 1.0) mx = mn + 1.0;
-            float sx0 = r.X + r.Width * 6.5f / 24f, sx1 = r.X + r.Width * 19.5f / 24f;
-            g.FillRectangle(Ink.B(Pal.Af(0.10, Pal.Src[2])), sx0, r.Y, sx1 - sx0, r.Height);
-            PointF[] pts = new PointF[96];
-            for (int q = 0; q < 96; q++) pts[q] = new PointF(r.X + r.Width * (q + 0.5f) / 96f, r.Bottom - r.Height * (float)((s.LoadFcDay[q] - mn) / (mx - mn)) * 0.92f);
-            g.DrawLines(Ink.P(Pal.Af(0.9, Pal.Yellow), 1.6f), pts);
-            float nx = r.X + r.Width * (float)(hour / 24.0);
-            g.DrawLine(Ink.P(Pal.White, 1.5f), nx, r.Y - 2f, nx, r.Bottom + 2f);
-            g.FillEllipse(Ink.B(Pal.White), nx - 3f, nx > 0 ? pts[Math.Max(0, Math.Min(95, (int)(hour * 4.0)))].Y - 3f : r.Y, 6f, 6f);
-            for (int hh = 0; hh <= 24; hh += 6) Ink.C(g, hh.ToString("00"), look.Lab, Pal.Muted, r.X + r.Width * hh / 24f, r.Bottom + 3f);
-            // the mix as one bar
-            float by = y + 100f;
-            float bx = r.X;
-            double tot = Math.Max(1.0, s.GenMw);
-            for (int i = 0; i < 7; i++)
+            Ink.T(g, "DAY " + s.Clock(), look.Mid, Pal.Pale, x + 14f, y + 8f);
+            Ink.R(g, Sim.PhaseName(hour), look.Tiny, Pal.Cyan, x + w - 14f, y + 14f);
+            // drivers arriving at the stations, hour by hour over the last 24 hours
+            RectangleF r = new RectangleF(x + 14f, y + 42f, w - 28f, 40f);
+            int mx = 4;
+            for (int i = 0; i < 24; i++) mx = Math.Max(mx, s.HrArr[s.SlotBack(23 - i)]);
+            float bw = r.Width / 24f;
+            for (int i = 0; i < 24; i++)
             {
-                float sw = r.Width * (float)(s.Mix[i] / tot);
-                if (sw < 0.5f) continue;
-                g.FillRectangle(Ink.B(Pal.Src[i]), bx, by, sw, 12f);
-                bx += sw;
+                int v = s.HrArr[s.SlotBack(23 - i)];
+                float bh = r.Height * v / mx;
+                g.FillRectangle(Ink.B(Pal.Af(i == 23 ? 1.0 : 0.75, i == 23 ? Pal.Amber : Pal.Cyan)), r.X + i * bw + 1f, r.Bottom - bh, bw - 2f, Math.Max(1f, bh));
             }
-            Ink.T(g, "MIX  " + Pal.SrcName[0] + " " + N0(s.Mix[0]) + "  " + Pal.SrcName[1] + " " + N0(s.Mix[1]) + "  " + Pal.SrcName[2] + " " + N0(s.Mix[2]), look.Lab, Pal.Muted, r.X, by + 16f);
-            Ink.T(g, Pal.SrcName[5] + " " + N0(s.Mix[5]) + "  " + Pal.SrcName[6] + " " + N0(s.Mix[6]) + "  OTHER " + N0(s.Mix[3] + s.Mix[4]) + " MW", look.Lab, Pal.Muted, r.X, by + 30f);
-            Color co = s.Co2 < 80 ? Pal.EvGreen : s.Co2 < 200 ? Pal.Amber : Pal.Red;
-            Ink.T(g, "PRICE " + N0(s.Price) + " EUR/MWH", look.Tiny, Pal.Amber, r.X, y + 154f);
-            Ink.T(g, "CO2 " + N0(s.Co2) + " G/KWH", look.Tiny, co, r.X + 170f, y + 154f);
-            Ink.R(g, s.Frequency.ToString("0.000", ci) + " HZ", look.Tiny, Math.Abs(s.Frequency - 50.0) < 0.05 ? Pal.EvGreen : Pal.Amber, x + w - 14f, y + 154f);
-            Ink.T(g, "EV CHARGING " + (s.ChargeKw / 1000.0).ToString("0.00", ci) + " MW   " + s.ChargingNow + " SESSIONS   " + s.QueuedNow + " WAITING", look.Tiny, Pal.EvGreen, r.X, y + 176f);
+            for (int i = 0; i < 24; i += 6) Ink.C(g, s.HourOfDayBack(23 - i).ToString("00"), look.Lab, Pal.Muted, r.X + (i + 0.5f) * bw, r.Bottom + 3f);
+            Ink.T(g, "DRIVERS ARRIVING PER HOUR, LAST 24 H", look.Lab, Pal.Muted, r.X, y + 30f);
+            // the states of the connectors
+            string[] nm = { "FREE", "CHARGING", "PLUGGING", "FAULT" };
+            int[] v2 = { s.FreeNow, s.ChargingNow, s.PluggingNow, s.FaultsNow };
+            Color[] cc = { Pal.Free, Pal.Charging, Pal.Plugging, Pal.Fault };
+            float lx = r.X, ly = y + 108f;
+            for (int i = 0; i < 4; i++)
+            {
+                float cx = lx + i * (r.Width / 4f);
+                g.FillRectangle(Ink.B(cc[i]), cx, ly + 3f, 9f, 9f);
+                Ink.T(g, nm[i] + " " + v2[i], look.Lab, Pal.Pale, cx + 13f, ly);
+            }
+            g.FillRectangle(Ink.B(Pal.Queued), lx, ly + 23f, 9f, 9f);
+            Ink.T(g, "WAITING " + s.QueuedNow, look.Lab, Pal.Pale, lx + 13f, ly + 20f);
+            g.FillRectangle(Ink.B(Pal.Cyan), lx + r.Width / 4f, ly + 23f, 9f, 9f);
+            Ink.T(g, "ON THE WAY " + s.Enroute, look.Lab, Pal.Pale, lx + r.Width / 4f + 13f, ly + 20f);
+            Ink.T(g, "DC " + s.DcCharging + "  AC " + s.AcCharging, look.Lab, Pal.Muted, lx + r.Width / 2f + 13f, ly + 20f);
+            Ink.T(g, (s.ChargeKw / 1000.0).ToString("0.00", ci) + " MW", look.Tiny, Pal.Plugging, r.X, y + 152f);
+            Ink.T(g, s.PerMin.ToString("0.0", ci) + " SESSIONS/MIN", look.Tiny, Pal.Pale, r.X + 100f, y + 152f);
+            Ink.R(g, N0(s.Kwh24) + " KWH 24 H", look.Tiny, Pal.Cyan, x + w - 14f, y + 152f);
+            Ink.T(g, "AVG WAIT " + s.AvgWaitMin.ToString("0.0", ci) + " MIN   GAVE UP " + s.GaveUp24, look.Tiny, s.AvgWaitMin > 5 ? Pal.Queued : Pal.Muted, r.X, y + 176f);
         }
     }
 }

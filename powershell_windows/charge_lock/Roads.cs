@@ -1,4 +1,4 @@
-// The street network as a graph: cars drive on it, people walk on it, and assets find their way over it.
+// The street network as a graph: the electric cars drive on it and find their way to a charger over it.
 using System;
 using System.Collections.Generic;
 
@@ -9,7 +9,7 @@ namespace ChargeLock
         public int To;
         public float Len;
         public byte Cls;    // 0 motorway .. 6 footpath
-        public byte Mode;   // 1 a car can use it, 2 a person can walk it
+        public byte Mode;   // 1 a car can use it
         public int Road;    // index into City.Roads (for its name)
     }
 
@@ -21,21 +21,21 @@ namespace ChargeLock
         readonly Dictionary<long, int> index = new Dictionary<long, int>();
         readonly Dictionary<long, List<int>> grid = new Dictionary<long, List<int>>();
         public List<int> CarNodes = new List<int>();
+        public bool[] InBig;            // the nodes of the biggest connected part of the streets
         public int Count { get { return NX.Count; } }
         const float Cell = 100f;
         readonly List<Poly> ways;
         public List<int> AllNodes = new List<int>();
 
-        // roads (cars, mode 1) or rails (trains, every edge mode 1)
-        public RoadGraph(List<Poly> ways, bool rail)
+        // the streets: cars use the ones up to class 5 (mode 1)
+        public RoadGraph(List<Poly> ways)
         {
             this.ways = ways;
             for (int r = 0; r < ways.Count; r++)
             {
                 Poly p = ways[r];
                 byte mode = 0;
-                if (rail) mode = 1;
-                else if (p.Kind <= 5) mode |= 1;
+                if (p.Kind <= 5) mode |= 1;
                 int prev = Node(p.X[0], p.Y[0]);
                 for (int i = 1; i < p.X.Length; i++)
                 {
@@ -102,11 +102,15 @@ namespace ChargeLock
                 if (size > bestSize) { bestSize = size; best = id; }
                 id++;
             }
-            for (int i = 0; i < n; i++) if (comp[i] == best) into.Add(i);
+            if (mode == 1) InBig = new bool[n];
+            for (int i = 0; i < n; i++) if (comp[i] == best) { into.Add(i); if (mode == 1) InBig[i] = true; }
         }
 
         // the nearest node that suits the mode (1 car, 2 foot)
-        public int Nearest(float x, float y, byte mode)
+        public int Nearest(float x, float y, byte mode) { return Nearest(x, y, mode, false); }
+
+        // bigOnly: only nodes of the biggest connected part (so a car can really drive there)
+        public int Nearest(float x, float y, byte mode, bool bigOnly)
         {
             int cx = (int)Math.Floor(x / Cell), cy = (int)Math.Floor(y / Cell);
             int best = -1; float bd = float.MaxValue;
@@ -120,7 +124,7 @@ namespace ChargeLock
                         if (!grid.TryGetValue(((long)gx << 32) ^ (uint)gy, out l)) continue;
                         foreach (int i in l)
                         {
-                            if ((NodeModes[i] & mode) == 0) continue;
+                            if ((NodeModes[i] & mode) == 0 || (bigOnly && InBig != null && !InBig[i])) continue;
                             float d = (NX[i] - x) * (NX[i] - x) + (NY[i] - y) * (NY[i] - y);
                             if (d < bd) { bd = d; best = i; }
                         }

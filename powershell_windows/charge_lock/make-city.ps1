@@ -1,5 +1,5 @@
-# Gets the map of a city for Charge Lock from OpenStreetMap: buildings, streets, railways, rivers and lakes,
-# green areas, place names, electric car charging stations, power plants, substations and power lines. Zurich is already included; run this to get another
+# Gets the map of a city for Charge Lock from OpenStreetMap: buildings, streets, rivers and lakes,
+# green areas, place names and electric car charging stations. Zurich is already included; run this to get another
 # place, or the place you are at now.
 #
 #   pwsh -File make-city.ps1 -Name Zurich              find the place by name
