@@ -102,6 +102,12 @@ namespace HackerLock
         public int[] RiskCity = new int[8];
         public float[] RiskVal = new float[8];
         public bool LocalActive;
+        // the live graphs on the dashboards: one sample a second, newest last
+        public const int SerLen = 120;
+        public static readonly string[] SerNames = { "NEW DEVICES / SEC", "CAMERA QUERIES / SEC", "FACE MATCHES / MIN", "NETWORK LOAD %", "THREAT INDEX" };
+        public readonly float[][] Ser = new float[5][];
+        readonly float[] serLvl = { 5200f, 90000f, 420f, 58f, 22f };
+        readonly float[] serBurst = new float[5];
 
         readonly double[] cum;
         readonly int pickable;
@@ -144,6 +150,7 @@ namespace HackerLock
             for (int i = 0; i < 8; i++) Feed.Add(Ambient());
             for (int i = 0; i < 9; i++) AddMark(now, true);
             UpdateRegions();
+            for (int i = 0; i < 90; i++) SampleSeries();
         }
 
         // ------------------------------------------------------------------ cities
@@ -235,12 +242,36 @@ namespace HackerLock
             {
                 nextSecond = now.AddSeconds(1);
                 DeviceDrift += rnd.Next(-6000, 14000);
+                SampleSeries();
                 for (int i = 0; i < RiskVal.Length; i++)
                 {
                     RiskVal[i] += ((float)rnd.NextDouble() - 0.5f) * 5f + (rnd.Next(100) < 3 ? (float)rnd.NextDouble() * 22f - 8f : 0f);
                     RiskVal[i] = Math.Max(3f, Math.Min(96f, RiskVal[i] * 0.995f));
                     if (rnd.Next(100) < 1) { RiskCity[i] = PickDistinctRisk(); RiskVal[i] = 8f + (float)rnd.NextDouble() * 30f; }
                 }
+            }
+        }
+
+        // a second of the graphs: each series wanders, has bursts, and reacts to what the Machine is doing
+        void SampleSeries()
+        {
+            float[] basev = { 5200f, 90000f, 420f, 58f, 22f };
+            float[] noise = { 900f, 22000f, 90f, 7f, 5f };
+            for (int i = 0; i < Ser.Length; i++)
+            {
+                float target = basev[i];
+                if (i == 1 && Search != null) target *= 2.6f;
+                if (i == 2 && FoundAt > DateTime.UtcNow.AddSeconds(-20)) target *= 2.2f;
+                if (i == 3 && Cur != null) target += 22f;
+                if (i == 4) target += Cur != null ? 45f : 0f;
+                if (rnd.Next(100) < 4) serBurst[i] = (float)rnd.NextDouble() * noise[i] * 4f;
+                serBurst[i] *= 0.82f;
+                serLvl[i] += (target - serLvl[i]) * 0.15f + ((float)rnd.NextDouble() - 0.5f) * noise[i] * 0.9f;
+                float v = serLvl[i] + serBurst[i];
+                if (i == 3 || i == 4) v = Math.Max(2f, Math.Min(99f, v)); else v = Math.Max(0f, v);
+                if (Ser[i] == null) { Ser[i] = new float[SerLen]; for (int k = 0; k < SerLen; k++) Ser[i][k] = target; }
+                Array.Copy(Ser[i], 1, Ser[i], 0, SerLen - 1);
+                Ser[i][SerLen - 1] = v;
             }
         }
 
@@ -538,7 +569,7 @@ namespace HackerLock
         bool NewIncident(DateTime now)
         {
             WMark target = null;
-            bool home = rnd.Next(100) < 30;
+            bool home = rnd.Next(100) < 80;
             if (!home)
             {
                 List<WMark> cand = new List<WMark>();

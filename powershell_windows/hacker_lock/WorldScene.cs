@@ -1,8 +1,7 @@
 // Display 1: the whole world on a slowly spinning globe. The Machine picks out numbers and follows them from
-// city to city. When it finds one, or a threat comes up anywhere, the globe turns to that city and the view
-// dives in and cuts to the live cameras there: crowds of people, a box on every face, one person followed.
-// Assets are flown in from wherever they are stationed (the globe again, with their routes), and a threat
-// in the home town goes down to street level (MapScene).
+// city to city. When it finds one, or a threat comes up, the globe turns to that city and zooms in. Assets
+// are flown in from wherever they are stationed (the globe again, with their routes), and a threat in the
+// home town goes down to a bird's eye view of the real map with everything moving on it (MapScene).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -21,19 +20,16 @@ namespace HackerLock
         readonly int Wd, Ht;
         readonly GlobeRender gr;
         readonly float cx, cy, R;
-        const float ZMax = 7f;
+        const float ZMax = 7f, FoundZoom = 3.2f;
 
         double spin;
         float gz = 1f, gzWant = 1f;
         int focusCity = -1;
-        int mode;                           // 0 the globe, 1 the cameras, 2 the home town at street level
+        int mode;                           // 0 the globe, 2 the home town from above
         DateTime modeStart = DateTime.UtcNow, flashStart = DateTime.MinValue, last = DateTime.UtcNow, handledFound = DateTime.MinValue;
         bool foundSeq;
         int foundCity;
         WMark foundMark;
-        readonly List<CamView> feeds = new List<CamView>();
-        DateTime nextCycle;
-        readonly string[] places = { "CENTRAL STATION", "MAIN SQUARE", "MARKET STREET", "BUS TERMINAL", "SHOPPING AVENUE", "METRO ENTRANCE", "HARBOUR WALK", "UNIVERSITY GATE", "TOWN HALL STEPS", "AIRPORT ARRIVALS" };
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
         PointF pivot;
 
@@ -63,7 +59,7 @@ namespace HackerLock
                 home.Step();
                 return;
             }
-            if (mode == 2) { mode = 0; modeStart = now; flashStart = now; gz = ZMax; gzWant = 1f; focusCity = -1; }
+            if (mode == 2) { mode = 0; modeStart = now; flashStart = now; gz = 2.5f; gzWant = 1f; focusCity = -1; }
 
             Direct(now);
 
@@ -75,90 +71,33 @@ namespace HackerLock
             }
             else spin += dt * 0.04;
             gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * 1.3));
-            if (mode == 1) StepFeeds(dt, now);
         }
 
         void Direct(DateTime now)
         {
             WIncident inc = g.Cur;
-            double inMode = (now - modeStart).TotalSeconds;
-
             if (inc == null)
             {
-                if (mode == 1 && !foundSeq) ToGlobe(now);
-                if (mode == 0 && !foundSeq && g.FoundMark != null && g.FoundAt > handledFound && g.Search == null)
+                if (!foundSeq && g.FoundMark != null && g.FoundAt > handledFound && g.Search == null)
                 {
                     handledFound = g.FoundAt;
-                    foundSeq = true; foundMark = g.FoundMark; foundCity = foundMark.City;
+                    foundSeq = true; foundMark = g.FoundMark; foundCity = foundMark.City; modeStart = now;
                 }
                 if (foundSeq)
                 {
-                    if (mode == 0)
-                    {
-                        focusCity = foundCity; gzWant = ZMax;
-                        if (gz > ZMax * 0.93f) ToCams(now);
-                    }
-                    else if (mode == 1 && inMode > 17) { foundSeq = false; ToGlobe(now); }
+                    focusCity = foundCity; gzWant = FoundZoom;
+                    if ((now - modeStart).TotalSeconds > 11) { foundSeq = false; focusCity = -1; gzWant = 1f; }
                 }
-                else if (mode == 0) { focusCity = -1; gzWant = 1f; }
+                else { focusCity = -1; gzWant = 1f; }
                 return;
             }
             foundSeq = false;
-            double el = (now - inc.StageStart).TotalSeconds;
-            if (mode == 0)
-            {
-                focusCity = inc.City;
-                // while the assets come in, the globe shows their routes
-                if (inc.Stage == 2 && !inc.Home && inMode < 12) { gzWant = 1f; return; }
-                gzWant = ZMax;
-                if (gz > ZMax * 0.93f || inc.Stage >= 1) ToCams(now);
-            }
-            else if (mode == 1)
-            {
-                if (inc.Home && inc.Stage == 0 && inMode > 9) { g.StartLocal(); return; }
-                if (!inc.Home && inc.Stage == 2 && inMode > 20) { mode = 0; modeStart = now; flashStart = now; gz = 1.4f; gzWant = 1f; return; }
-                if (inc.Stage == 4 && el > 3.5) ToGlobe(now);
-            }
-        }
-
-        void ToCams(DateTime now)
-        {
-            mode = 1; modeStart = now; flashStart = now;
-            feeds.Clear();
-            Rectangle main = MainRect();
-            feeds.Add(new CamView(main.Width, main.Height, rnd.Next(100, 9999), places[rnd.Next(places.Length)], 62, true, rnd.Next(), look));
-            for (int i = 0; i < 3; i++) feeds.Add(new CamView(SmallRect(i).Width, SmallRect(i).Height, rnd.Next(100, 9999), places[rnd.Next(places.Length)], 30, false, rnd.Next(), look));
-            nextCycle = now.AddSeconds(14 + rnd.Next(6));
-        }
-
-        void ToGlobe(DateTime now)
-        {
-            mode = 0; modeStart = now; flashStart = now;
-            gz = ZMax; gzWant = 1f;
-        }
-
-        Rectangle MainRect() { return new Rectangle((int)(Wd * 0.335f), 100, (int)(Wd * 0.645f), (int)(Ht * 0.585f)); }
-
-        Rectangle SmallRect(int i)
-        {
-            Rectangle m = MainRect();
-            int gap = 14, w = (m.Width - 2 * gap) / 3, y = m.Bottom + 16;
-            return new Rectangle(m.X + i * (w + gap), y, w, Ht - 36 - y);
-        }
-
-        void StepFeeds(float dt, DateTime now)
-        {
-            foreach (CamView v in feeds) v.Step(dt, (now - Globe.T0).TotalSeconds);
-            if (now >= nextCycle)
-            {
-                // another camera takes over as the main picture; the old one drops to a small picture and keeps following
-                nextCycle = now.AddSeconds(15 + rnd.Next(8));
-                Rectangle main = MainRect();
-                feeds[0] = new CamView(main.Width, main.Height, rnd.Next(100, 9999), places[rnd.Next(places.Length)], 62, true, rnd.Next(), look);
-                flashStart = now.AddSeconds(-0.45);
-                int k = rnd.Next(1, 4);
-                feeds[k] = new CamView(SmallRect(k - 1).Width, SmallRect(k - 1).Height, rnd.Next(100, 9999), places[rnd.Next(places.Length)], 30, false, rnd.Next(), look);
-            }
+            focusCity = inc.City;
+            if (inc.Stage <= 1) gzWant = inc.Home ? ZMax : 4f;
+            else if (inc.Stage == 2) gzWant = 1f;          // the globe again, to watch the assets fly in
+            else gzWant = inc.Home ? 2.5f : 4f;
+            // a threat in the home town goes down to the real map once the globe has dived on it
+            if (inc.Home && inc.Stage == 0 && gz > ZMax * 0.93f) g.StartLocal();
         }
 
         // ------------------------------------------------------------------ drawing
@@ -204,7 +143,7 @@ namespace HackerLock
         {
             if (mode == 2) { home.Draw(gx); DrawFlash(gx); return; }
             gx.CompositingMode = CompositingMode.SourceOver;
-            if (mode == 1) DrawCams(gx); else DrawGlobe(gx);
+            DrawGlobe(gx);
             DrawFlash(gx);
         }
 
@@ -285,6 +224,7 @@ namespace HackerLock
             f.DrawHud(gx);
             if (gz > 2f) DrawViewfinder(gx);
             if (inc != null) DrawCard(gx, inc, new RectangleF(Wd - 480f, 140f, 440f, 150f));
+            else if (foundSeq && foundMark != null) DrawFound(gx, new RectangleF(Wd - 480f, 140f, 440f, 110f));
         }
 
         void DrawViewfinder(Graphics gx)
@@ -300,7 +240,7 @@ namespace HackerLock
             }
             if (focusCity >= 0 && zf > 0.5f)
                 using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(230 * zf), Pal.Pale)))
-                    gx.DrawString("ACCESSING CAMERAS IN " + g.Name(focusCity), look.Mid, b, cx - 190f, Ht - 110f);
+                    gx.DrawString("SATELLITE VIEW OVER " + g.Name(focusCity), look.Mid, b, cx - 190f, Ht - 110f);
         }
 
         static void Brackets(Graphics gx, Color col, float x, float y, float h)
@@ -465,6 +405,19 @@ namespace HackerLock
             using (Pen track = new Pen(Color.FromArgb(120, sc), 1f)) gx.DrawRectangle(track, r.X + 10f, r.Bottom - 14f, r.Width - 20f, 5f);
         }
 
+        void DrawFound(Graphics gx, RectangleF r)
+        {
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(205, 0, 0, 0))) gx.FillRectangle(bg, r);
+            using (Pen edge = new Pen(Color.FromArgb(200, Pal.Yellow), 1.5f)) gx.DrawRectangle(edge, r.X, r.Y, r.Width, r.Height);
+            using (SolidBrush b = new SolidBrush(Pal.Yellow))
+            {
+                gx.DrawString("LOCATED  " + foundMark.Label, look.Tiny, b, r.X + 10f, r.Y + 8f);
+                gx.DrawString(foundMark.Number + "   " + foundMark.Role, look.Tiny, b, r.X + 10f, r.Y + 28f);
+                gx.DrawString("IN " + g.Name(foundCity), look.Tiny, b, r.X + 10f, r.Y + 48f);
+                gx.DrawString("MATCH " + foundMark.Score + "%   TRACKING", look.Tiny, b, r.X + 10f, r.Y + 68f);
+            }
+        }
+
         void DrawSearch(Graphics gx)
         {
             WSearch op = g.Search;
@@ -501,66 +454,6 @@ namespace HackerLock
             Color[] cols = { Pal.Pale, Pal.Pale, Pal.Green, active > 0 ? Pal.Red : Pal.Blue, Pal.Yellow };
             for (int i = 0; i < l.Length; i++)
                 using (SolidBrush b = new SolidBrush(cols[i])) gx.DrawString(l[i], look.Tiny, b, x + 12f, y + 8f + i * 17f);
-        }
-
-        // ------------------------------------------------------------------ the live cameras
-
-        void DrawCams(Graphics gx)
-        {
-            gx.Clear(Color.FromArgb(5, 8, 11));
-            DateTime utc = DateTime.UtcNow;
-            double nowS = (utc - Globe.T0).TotalSeconds;
-            WIncident inc = g.Cur;
-            int city = inc != null ? inc.City : foundCity;
-            string cn = g.Name(city);
-            Color subjectColor = inc != null ? Pal.Red : Pal.Yellow;
-            string subjectLabel = inc != null ? "THREAT  " + inc.Label : (foundMark != null ? foundMark.Label : "SUBJECT");
-
-            for (int i = 0; i < feeds.Count; i++)
-            {
-                Rectangle r = i == 0 ? MainRect() : SmallRect(i - 1);
-                CamView v = feeds[i];
-                v.Draw(gx, r, i == 0, subjectColor, i == 0 ? subjectLabel : "SUBJECT", look, nowS);
-                gx.SmoothingMode = SmoothingMode.AntiAlias;
-                using (Pen frame = new Pen(Color.FromArgb(i == 0 ? 160 : 90, 120, 200, 230), 1.5f)) gx.DrawRectangle(frame, r.X, r.Y, r.Width, r.Height);
-                using (SolidBrush strip = new SolidBrush(Color.FromArgb(170, 0, 0, 0))) gx.FillRectangle(strip, r.X, r.Y, r.Width, i == 0 ? 26 : 22);
-                using (SolidBrush t = new SolidBrush(Pal.Pale))
-                {
-                    gx.DrawString("CAM " + v.Id.ToString("0000") + "  //  " + v.Place + "  //  " + cn, look.Tiny, t, r.X + 8f, r.Y + (i == 0 ? 6f : 4f));
-                    if (i == 0 || (utc.Ticks / 6000000) % 2 == 0) using (SolidBrush red = new SolidBrush(Pal.Red)) gx.FillEllipse(red, r.Right - 26f, r.Y + (i == 0 ? 7f : 5f), 10f, 10f);
-                    if (i == 0) gx.DrawString(DateTime.Now.ToString("HH:mm:ss"), look.Tiny, t, r.Right - 110f, r.Y + 6f);
-                }
-                int faces = 0, rel = 0;
-                foreach (Person p in v.People) if (p.X > 0 && p.X < 1 && p.Reveal > 0) { faces++; if (p.Kind > 0) rel++; }
-                using (SolidBrush strip = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) gx.FillRectangle(strip, r.X, r.Bottom - 22, r.Width, 22);
-                using (SolidBrush t = new SolidBrush(Pal.Green))
-                    gx.DrawString("FACES " + faces + "   RELEVANT " + rel + "   IRRELEVANT " + (faces - rel) + (v.Subject != null ? "   FOLLOWING 1" : ""), look.Tiny, t, r.X + 8f, r.Bottom - 18f);
-            }
-
-            Rectangle m = MainRect();
-            string banner = inc != null
-                ? (inc.Stage <= 1 ? "THREAT LOCATED IN " + cn + ". FOLLOWING " + inc.Label : inc.Stage == 2 ? "ASSETS EN ROUTE. FIRST ON SCENE IN " + g.FirstEta() : inc.Stage == 3 ? "ASSETS ON SITE. NEUTRALIZING " + inc.Label : Globe.StageText[inc.Stage] + " " + inc.Label)
-                : "SUBJECT " + (foundMark != null ? foundMark.Id.ToString() : "") + " LOCATED IN " + cn + ". FOLLOWING";
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(185, 0, 0, 0))) gx.FillRectangle(bg, m.X + 12, m.Y + 34, m.Width - 24, 30);
-            using (SolidBrush b = new SolidBrush(subjectColor)) gx.DrawString(banner, look.Mid, b, m.X + 22, m.Y + 37);
-
-            f.DrawLockBox(gx);
-            if (inc != null) DrawCard(gx, inc, new RectangleF(36f, 270f, 580f, 150f));
-            else if (foundMark != null)
-            {
-                RectangleF r = new RectangleF(36f, 270f, 580f, 110f);
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(205, 0, 0, 0))) gx.FillRectangle(bg, r);
-                using (Pen edge = new Pen(Color.FromArgb(200, Pal.Yellow), 1.5f)) gx.DrawRectangle(edge, r.X, r.Y, r.Width, r.Height);
-                using (SolidBrush b = new SolidBrush(Pal.Yellow))
-                {
-                    gx.DrawString("RELEVANT  " + foundMark.Label, look.Tiny, b, r.X + 10f, r.Y + 8f);
-                    gx.DrawString(foundMark.Number + "   " + foundMark.Role, look.Tiny, b, r.X + 10f, r.Y + 28f);
-                    gx.DrawString("LAST SEEN  " + Clip(foundMark.Where, 52), look.Tiny, b, r.X + 10f, r.Y + 48f);
-                    gx.DrawString("SCORE " + foundMark.Score + "%   FOLLOWING ON CAMERA", look.Tiny, b, r.X + 10f, r.Y + 68f);
-                }
-            }
-            f.DrawFeed(gx, g.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, Ht - 36 - (10 * 19 + 50), 580, 10);
-            f.DrawHud(gx);
         }
     }
 }

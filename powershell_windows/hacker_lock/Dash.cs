@@ -51,6 +51,39 @@ namespace HackerLock
             using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(text, look.Mid, b, 40f, 36f);
         }
 
+
+        // a live line graph: the last two minutes, one sample a second
+        protected void Chart(Graphics g, RectangleF r, string title, float[] v, Color c, string unit)
+        {
+            Panel(g, r, title);
+            float max = 1f, min = float.MaxValue;
+            foreach (float x in v) { max = Math.Max(max, x); min = Math.Min(min, x); }
+            min *= 0.8f; max = max * 1.06f; if (max - min < 1f) max = min + 1f;
+            RectangleF pl = new RectangleF(r.X + 14f, r.Y + 32f, r.Width - 28f, r.Height - 44f);
+            using (Pen gp = new Pen(Color.FromArgb(40, 150, 255, 200), 1f))
+                for (int i = 0; i <= 3; i++) g.DrawLine(gp, pl.X, pl.Y + pl.Height * i / 3f, pl.Right, pl.Y + pl.Height * i / 3f);
+            PointF[] pts = new PointF[v.Length + 2];
+            for (int i = 0; i < v.Length; i++) pts[i] = new PointF(pl.X + pl.Width * i / (v.Length - 1f), pl.Bottom - pl.Height * Math.Min(1f, (v[i] - min) / (max - min)));
+            pts[v.Length] = new PointF(pl.Right, pl.Bottom); pts[v.Length + 1] = new PointF(pl.X, pl.Bottom);
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb(40, c))) g.FillPolygon(fill, pts);
+            using (Pen lp = new Pen(c, 1.6f)) g.DrawLines(lp, SubArray(pts, v.Length));
+            PointF e = pts[v.Length - 1];
+            using (SolidBrush b = new SolidBrush(c))
+            {
+                g.FillEllipse(b, e.X - 3f, e.Y - 3f, 6f, 6f);
+                string val = v[v.Length - 1].ToString("N0", CultureInfo.InvariantCulture) + unit;
+                SizeF sz = g.MeasureString(val, look.Small);
+                g.DrawString(val, look.Small, b, r.Right - sz.Width - 14f, r.Y + 7f);
+            }
+        }
+
+        static PointF[] SubArray(PointF[] a, int n) { PointF[] o = new PointF[n]; Array.Copy(a, o, n); return o; }
+
+        protected static float Hash(int a, int b, int c)
+        {
+            unchecked { int h = a * 73856093 ^ b * 19349663 ^ c * 83492791; h ^= h >> 13; h *= 1274126177; h ^= h >> 16; return (h & 0xFFFF) / 65535f; }
+        }
+
         protected int Count(int cat)
         {
             int n = 0;
@@ -65,6 +98,70 @@ namespace HackerLock
     class RegistryScene : DashScene
     {
         public RegistryScene(SaverForm form) : base(form) { }
+
+        // a scope: a sweep goes round and the numbers that matter light up as it passes them
+        void Radar(Graphics g, RectangleF a, DateTime utc)
+        {
+            float rad = Math.Min(a.Width, a.Height) / 2f - 4f, cx = a.X + a.Width / 2f, cy = a.Y + a.Height / 2f;
+            double t = (utc - Globe.T0).TotalSeconds;
+            float sweep = (float)(t * 1.1 % (2 * Math.PI));
+            using (Pen rp = new Pen(Color.FromArgb(70, 120, 255, 190), 1f))
+            {
+                for (int i = 1; i <= 4; i++) g.DrawEllipse(rp, cx - rad * i / 4f, cy - rad * i / 4f, rad * i / 2f, rad * i / 2f);
+                g.DrawLine(rp, cx - rad, cy, cx + rad, cy); g.DrawLine(rp, cx, cy - rad, cx, cy + rad);
+            }
+            for (int k = 0; k < 30; k++)
+            {
+                float ang = sweep - k * 0.03f;
+                using (Pen sp = new Pen(Color.FromArgb(Math.Max(0, 120 - k * 4), 120, 255, 190), 2f)) g.DrawLine(sp, cx, cy, cx + (float)Math.Cos(ang) * rad, cy + (float)Math.Sin(ang) * rad);
+            }
+            foreach (WMark m in gl.Marks)
+            {
+                float ang = Hash(m.Id, 1, 7) * 6.2832f, d = 0.2f + 0.78f * Hash(m.Id, 2, 7);
+                if (m.Moving) { ang += (float)(t * 0.05); }
+                float since = (sweep - ang + 6.2832f * 2f) % 6.2832f;
+                int al = (int)(255 * Math.Max(0.15f, 1f - since / 5f));
+                Color c = m.Cat == 2 ? Pal.Red : utc < m.TrackUntil ? Color.White : Pal.Yellow;
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(al, c))) g.FillEllipse(b, cx + (float)Math.Cos(ang) * rad * d - 3f, cy + (float)Math.Sin(ang) * rad * d - 3f, 6f, 6f);
+            }
+            foreach (Unit u in gl.Units)
+            {
+                float ang = Hash(u.Id, 3, 9) * 6.2832f, d = 0.15f + 0.8f * Hash(u.Id, 4, 9);
+                float since = (sweep - ang + 6.2832f * 2f) % 6.2832f;
+                int al = (int)(255 * Math.Max(0.15f, 1f - since / 5f));
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(al, Pal.Blue))) g.FillRectangle(b, cx + (float)Math.Cos(ang) * rad * d - 2.5f, cy + (float)Math.Sin(ang) * rad * d - 2.5f, 5f, 5f);
+            }
+        }
+
+        // how busy each part of the world is over the last 24 hours (the last column is now)
+        void Heat(Graphics g, RectangleF r, DateTime utc)
+        {
+            Panel(g, r, "ACTIVITY BY REGION, LAST 24 H");
+            float lx = r.X + 14f, top = r.Y + 40f, lw = 118f;
+            int cols = 24;
+            float cw = (r.Width - lw - 28f) / cols, rh = (r.Height - 80f) / 6f;
+            int tick = (int)((utc - Globe.T0).TotalSeconds / 3.0);
+            double hourNow = utc.TimeOfDay.TotalHours;
+            double[] off = { 8, 1, -5, 2, -3, 10 };
+            for (int row = 0; row < 6; row++)
+            {
+                using (SolidBrush lb = new SolidBrush(Pal.Muted)) g.DrawString(Globe.RegionNames[row], look.Tiny, lb, lx, top + row * rh + 3f);
+                for (int c = 0; c < cols; c++)
+                {
+                    double hour = hourNow - (cols - 1 - c) + off[row];
+                    float v = 0.5f + 0.38f * (float)Math.Sin((hour - 14.0) / 24.0 * 2 * Math.PI) + (Hash(row, c, c == cols - 1 ? tick : 0) - 0.5f) * 0.28f;
+                    v = Math.Max(0f, Math.Min(1f, v));
+                    Color col = v > 0.75f ? Color.FromArgb(255, 200, 80) : Color.FromArgb(60 + (int)(v * 200), 50 + (int)(v * 190), 60 + (int)(v * 120));
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(60 + (int)(v * 195), v > 0.75f ? Pal.Yellow : Pal.Green)))
+                        g.FillRectangle(b, lx + lw + c * cw, top + row * rh, cw - 2f, rh - 3f);
+                }
+            }
+            using (SolidBrush mb = new SolidBrush(Pal.Muted))
+            {
+                g.DrawString("-24 H", look.Tiny, mb, lx + lw, r.Bottom - 30f);
+                g.DrawString("NOW", look.Tiny, mb, r.Right - 56f, r.Bottom - 30f);
+            }
+        }
 
         public override void Draw(Graphics g)
         {
@@ -101,14 +198,15 @@ namespace HackerLock
             Color[] cc = { Pal.Yellow, Color.White, Pal.Red, Pal.Blue };
             for (int i = 0; i < 4; i++)
             {
-                float y = r.Y + 40f + i * 44f;
+                float y = r.Y + 44f + i * 46f;
                 using (SolidBrush b = new SolidBrush(cc[i]))
                 {
-                    g.DrawString(nm[i], look.Mid, b, r.X + 24f, y);
-                    g.FillRectangle(b, r.X + 250f, y + 6f, Math.Max(2f, Math.Min(250f, vals[i] * 9f)), 14f);
-                    g.DrawString(vals[i].ToString("N0", ci), look.Mid, b, r.X + r.Width - 110f, y);
+                    g.DrawString(nm[i], look.Small, b, r.X + 20f, y);
+                    g.FillRectangle(b, r.X + 170f, y + 4f, Math.Max(2f, Math.Min(110f, vals[i] * 7f)), 12f);
+                    g.DrawString(vals[i].ToString("N0", ci), look.Small, b, r.X + 300f, y);
                 }
             }
+            Radar(g, new RectangleF(r.X + 350f, r.Y + 34f, 250f, 205f), utc);
 
             RectangleF p = new RectangleF(40f, 730f, 620f, 320f);
             float sum = 0f;
@@ -129,7 +227,7 @@ namespace HackerLock
                 }
             }
 
-            RectangleF rel = new RectangleF(700f, 100f, W - 740f, 470f);
+            RectangleF rel = new RectangleF(700f, 100f, W - 740f, 372f);
             Panel(g, rel, "RELEVANT NUMBERS NOW  //  " + gl.Marks.Count);
             using (SolidBrush hd = new SolidBrush(Pal.Muted))
             {
@@ -140,7 +238,7 @@ namespace HackerLock
                 g.DrawString("FLAGGED", look.Tiny, hd, rel.Right - 250f, rel.Y + 34f);
                 g.DrawString("SCORE", look.Tiny, hd, rel.Right - 100f, rel.Y + 34f);
             }
-            int rows = Math.Min(gl.Marks.Count, 15);
+            int rows = Math.Min(gl.Marks.Count, 11);
             for (int i = 0; i < rows; i++)
             {
                 WMark mk = gl.Marks[gl.Marks.Count - 1 - i];
@@ -159,16 +257,28 @@ namespace HackerLock
                 }
             }
 
-            RectangleF s = new RectangleF(700f, 590f, W - 740f, H - 590f - 120f);
+            // the graphs: all live, one sample a second
+            float gw = (W - 740f - 32f) / 3f;
+            Chart(g, new RectangleF(700f, 488f, gw, 270f), Globe.SerNames[0], gl.Ser[0], Color.FromArgb(120, 255, 190), "");
+            Chart(g, new RectangleF(700f + gw + 16f, 488f, gw, 270f), Globe.SerNames[1], gl.Ser[1], Color.FromArgb(110, 230, 255), "");
+            Heat(g, new RectangleF(700f + 2f * (gw + 16f), 488f, gw, 270f), utc);
+
+            RectangleF s = new RectangleF(700f, 776f, 640f, H - 776f - 120f);
             Panel(g, s, "LIVE DEVICE STREAM");
             int srows = (int)((s.Height - 50f) / 20f);
             int n = Math.Min(srows, gl.Stream.Count);
+            g.SetClip(s);
             for (int i = 0; i < n; i++)
             {
                 string line = gl.Stream[gl.Stream.Count - n + i];
                 Color col = line.StartsWith("[PHONE") ? Color.FromArgb(110, 255, 195) : line.StartsWith("[VEHICLE") ? Color.FromArgb(255, 240, 170) : line.StartsWith("[LAPTOP") ? Color.FromArgb(150, 200, 255) : Color.FromArgb(230, 170, 255);
                 using (SolidBrush b = new SolidBrush(col)) g.DrawString(line, look.Term, b, s.X + 14f, s.Y + 34f + i * 20f);
             }
+            g.ResetClip();
+            float cx0 = 700f + 656f, cw = W - 40f - cx0, chh = (s.Height - 16f) / 3f;
+            Chart(g, new RectangleF(cx0, s.Y, cw, chh), Globe.SerNames[2], gl.Ser[2], Pal.Yellow, "");
+            Chart(g, new RectangleF(cx0, s.Y + chh + 8f, cw, chh), Globe.SerNames[3], gl.Ser[3], Pal.Amber, "%");
+            Chart(g, new RectangleF(cx0, s.Y + 2f * (chh + 8f), cw, chh), Globe.SerNames[4], gl.Ser[4], Pal.Red, "");
             f.DrawHud(g);
             f.DrawBanner(g);
         }
