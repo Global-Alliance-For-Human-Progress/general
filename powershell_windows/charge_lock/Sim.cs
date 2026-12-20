@@ -126,6 +126,9 @@ namespace ChargeLock
             int nCars = Math.Max(300, Math.Min(900, Stations.Length * 12));
             Cars = new Car[nCars];
             for (int i = 0; i < nCars; i++) Cars[i] = NewCar();
+            // the service vans: on patrol all over the city
+            int nVans = Math.Max(10, nCars / 26);
+            for (int i = 0; i < nVans; i++) Cars[(int)((long)i * nCars / nVans)].Van = true;
 
             float railKm = 0f;
             foreach (Poly p in city.Rails) for (int i = 1; i < p.X.Length; i++) railKm += (float)Math.Sqrt((p.X[i] - p.X[i - 1]) * (p.X[i] - p.X[i - 1]) + (p.Y[i] - p.Y[i - 1]) * (p.Y[i] - p.Y[i - 1]));
@@ -154,7 +157,7 @@ namespace ChargeLock
             }
 
             DateTime now = DateTime.UtcNow;
-            last = now; nextIncident = now.AddSeconds(5); nextLine = now; nextStream = now; nextSecond = now;
+            last = now; nextIncident = now.AddSeconds(25); nextLine = now; nextStream = now; nextSecond = now;
             Resolved = rnd.Next(30, 90); SessionsToday = rnd.Next(2000, 4000); EnergyToday = 30000 + rnd.Next(9000);
             for (int i = 0; i < 12; i++) Feed.Add(Ambient());
             UpdatePower(now);
@@ -502,7 +505,7 @@ namespace ChargeLock
             {
                 bool all = true;
                 foreach (Car a in inc.Crew) if (!a.Arrived) all = false;
-                if (all || el > 150)
+                if (all || el > 300)
                 {
                     inc.Stage = 3; inc.StageStart = now;
                     foreach (Car a in inc.Crew) { a.Arrived = true; a.Frozen = true; AddFeed("[CREW] VAN " + a.Id + " ON SITE. REPAIRING " + inc.Label); }
@@ -515,7 +518,7 @@ namespace ChargeLock
                 {
                     inc.Stage = 4; inc.StageStart = now; inc.Pct = 1f;
                     Restore(inc);
-                    foreach (Car a in inc.Crew) { a.Van = false; a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
+                    foreach (Car a in inc.Crew) { a.Frozen = false; a.Arrived = false; a.Path = null; a.Flash = 20; SetSegment(a, a.A, a.B, true); }
                     AddFeed("[OK] " + inc.Label + " RESTORED. CREW RETURNING");
                     Resolved++;
                     History.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + inc.Label + "  RESTORED");
@@ -525,7 +528,7 @@ namespace ChargeLock
             else if (inc.Stage == 4 && el >= StageSecs[4])
             {
                 Cur = null;
-                nextIncident = now.AddSeconds(rnd.Next(6, 11));   // a quiet spell on the overview
+                nextIncident = now.AddSeconds(rnd.Next(45, 100));   // a long quiet spell on the overview
             }
         }
 
@@ -591,7 +594,7 @@ namespace ChargeLock
                 if (kind == 0) { Station s = Stations[idx]; s.Fault = true; }
                 else if (kind == 3) { Trains[idx].Frozen = true; }
                 Cur = inc;
-                EnsureCrewNear(inc);
+                ChooseCrew(inc);
                 AddFeed("[FAULT] " + inc.Label + ": " + inc.Kind);
                 AddFeed("[GRID] " + inc.Impact + " " + inc.Place);
                 return true;
@@ -599,28 +602,25 @@ namespace ChargeLock
             return false;
         }
 
-        // the service vans of the area: the nearest cars are brought in as the crew
-        void EnsureCrewNear(Incident inc)
+        // The service vans are on patrol all over the city. The nearest free ones are sent; they can be anywhere,
+        // so a far one has to cross the map to get there.
+        void ChooseCrew(Incident inc)
         {
             List<Car> cand = new List<Car>();
-            foreach (Car m in Cars)
-            {
-                if (m.Frozen || m.State != 0 || m.Van) continue;
-                float dx = m.X - inc.X, dy = m.Y - inc.Y;
-                float d2 = dx * dx + dy * dy;
-                if (d2 < 1700f * 1700f && d2 > 350f * 350f) cand.Add(m);   // the crew is some way off and needs time to get there
-            }
+            foreach (Car m in Cars) if (m.Van && !m.Frozen && m.Path == null) cand.Add(m);
             float tx = inc.X, ty = inc.Y;
             cand.Sort(delegate (Car a, Car b)
             {
                 return ((a.X - tx) * (a.X - tx) + (a.Y - ty) * (a.Y - ty)).CompareTo((b.X - tx) * (b.X - tx) + (b.Y - ty) * (b.Y - ty));
             });
-            int want = 1 + (rnd.Next(100) < 60 ? 1 : 0);
+            int roll = rnd.Next(100);
+            int want = roll < 65 ? 1 : 2;
             for (int i = 0; i < cand.Count && inc.Crew.Count < want; i++)
             {
-                cand[i].Van = true; cand[i].Flash = 30;
+                cand[i].Flash = 30;
                 inc.Crew.Add(cand[i]);
-                AddFeed("[CREW] VAN " + cand[i].Id + " STANDING BY");
+                float dx = cand[i].X - tx, dy = cand[i].Y - ty;
+                AddFeed("[CREW] VAN " + cand[i].Id + " IS " + ((float)Math.Sqrt(dx * dx + dy * dy) / 1000f).ToString("0.0", CultureInfo.InvariantCulture) + " KM FROM " + inc.Label);
             }
         }
 
@@ -650,9 +650,10 @@ namespace ChargeLock
             foreach (Car a in inc.Crew.ToArray())
             {
                 List<int> path = G.Path(a.B, target, 1);
-                if (path == null) { inc.Crew.Remove(a); a.Van = false; continue; }
+                if (path == null) { inc.Crew.Remove(a); continue; }
                 a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false; a.Wait = 0f;
                 a.Spd = 14f + (float)rnd.NextDouble() * 4f;   // a service van at a brisk pace
+                a.Spd = Math.Max(a.Spd, (Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / (90f * TS));   // from the far side of the map it is faster, but still takes a while
                 AddFeed("[CREW] VAN " + a.Id + " DISPATCHED TO " + inc.Label + " " + inc.Place + ". ETA " + Eta(a));
             }
             if (inc.Crew.Count == 0) AddFeed("[WARN] NO CREW IN RANGE. " + inc.Label + " ESCALATED");

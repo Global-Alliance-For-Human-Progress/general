@@ -284,14 +284,25 @@ namespace ChargeLock
             camTz = zoom; camTx = fx; camTy = fy; focusWant = 1f;
         }
 
-        // the director: a still overview; the camera zooms in on a threat as the Machine locks on, stays on it while
-        // the assets are dispatched and the threat neutralised, then pulls back out
+        // the director: a still overview; the camera zooms in on a threat as the Machine locks on, pulls out to watch
+        // the assets cross the map (they can come from anywhere), zooms in again as the first one nears, and
+        // stays on the threat until it is dealt with, then pulls back out
         void Direct()
         {
             Incident inc = w.Cur;
             if (inc == null) { AimWide(); return; }
             double el = (DateTime.UtcNow - inc.StageStart).TotalSeconds;
-            if (inc.Stage < 4 || el < 1.6) AimTarget(inc.X, inc.Y, CloseZoom);
+            float near = float.MaxValue;
+            foreach (Car a in inc.Crew)
+            {
+                if (a.Arrived) { near = 0f; break; }
+                float rem = inc.Stage >= 2 ? w.RemainingMetres(a) : (float)Math.Sqrt((a.X - inc.X) * (a.X - inc.X) + (a.Y - inc.Y) * (a.Y - inc.Y));
+                near = Math.Min(near, rem);
+            }
+            if (near == float.MaxValue) near = 0f;
+            if (inc.Stage == 0) AimTarget(inc.X, inc.Y, CloseZoom);
+            else if (inc.Stage <= 2) { if (near < 700f) AimTarget(inc.X, inc.Y, CloseZoom); else AimWide(); }
+            else if (inc.Stage == 3 || el < 1.6) AimTarget(inc.X, inc.Y, CloseZoom);
             else AimWide();
         }
 
@@ -425,8 +436,23 @@ namespace ChargeLock
                     else g.FillRectangle(m.State == 1 ? goB : carB, px - 1.6f, py - 1.6f, 3.2f, 3.2f);
                 }
 
-            // trains and trams
+            // the assets on patrol, all over the city
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (SolidBrush ab = new SolidBrush(Pal.Blue))
+            using (Pen ae = new Pen(Color.FromArgb(230, 255, 255, 255), 1.2f))
+            using (SolidBrush at = new SolidBrush(Color.FromArgb(230, 150, 200, 255)))
+                foreach (Car m in w.Cars)
+                {
+                    if (!(m.Van)) continue;
+                    if (inc != null && inc.Crew.Contains(m)) continue;
+                    PointF p = S(m.X, m.Y);
+                    if (p.X < -20 || p.X > W + 20 || p.Y < -20 || p.Y > H + 20) continue;
+                    float d = 4.6f * ms;
+                    PointF[] dia = { new PointF(p.X, p.Y - d), new PointF(p.X + d, p.Y), new PointF(p.X, p.Y + d), new PointF(p.X - d, p.Y) };
+                    g.FillPolygon(ab, dia); g.DrawPolygon(ae, dia);
+                    if (kk > 0.35f) g.DrawString("VAN " + m.Id, look.Tiny, at, p.X + d + 3f, p.Y - 7f);
+                }
+            // trains and trams
             Color[] trainCol = { Color.FromArgb(255, 245, 220), Color.FromArgb(255, 170, 140), Color.FromArgb(215, 185, 255), Color.FromArgb(255, 200, 120) };
             foreach (Train t in w.Trains)
             {
