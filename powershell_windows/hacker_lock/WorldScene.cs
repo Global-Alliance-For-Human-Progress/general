@@ -1,5 +1,5 @@
 // Display 1: the world and everyone on it. A globe turns slowly, lit by the people on it (8.2 billion). The
-// Machine picks one person (on foot, in a car) or one aircraft. The globe turns to them and zooms in until
+// Machine picks one person (on foot or in a car). The globe turns to them and zooms in until
 // it is almost flat, then the flat map takes over in a short cross fade and the camera keeps zooming down
 // through the world map, the region and the city to the street (SatScene). It follows them for a while
 // while their phone is broken into, then goes back up the same way and the globe turns on.
@@ -42,8 +42,7 @@ namespace HackerLock
         readonly List<int> deck = new List<int>();                  // the cities not visited yet in this round
         double TurnSecs = 7.0, PerCity = 0.95;
         int subjKind, nextCat = -1;
-        double planeLat, planeLon, planeBearing;
-        string planeFrom = "", planeTo = "", subjName = "";
+        string subjName = "";
 
         Bitmap fb;                           // the flat map drawn on its own, to fade it over the globe
         Graphics fg;
@@ -120,8 +119,7 @@ namespace HackerLock
                 // the map pictures for the whole zoom are painted while the globe zooms in
                 if (sat == null)
                 {
-                    if (subjKind == 2) MakeSat(now);
-                    else if (g.LoadDone || !g.Loading)
+                    if (g.LoadDone || !g.Loading)
                     {
                         if (g.Loading && !g.Commit()) { phase = 0; phaseStart = now; }
                         else MakeSat(now);
@@ -151,7 +149,7 @@ namespace HackerLock
 
         void MakeSat(DateTime now)
         {
-            sat = new SatScene(f, g, w, subjKind, Ppm0, planeLat, planeLon, planeBearing, planeFrom, planeTo);
+            sat = new SatScene(f, g, w, subjKind, Ppm0, 0.0, 0.0, 0.0, "", "");
             // the globe turns to exactly where the camera will come down
             candPos[candPos.Count - 1][0] = sat.SubjectLat; candPos[candPos.Count - 1][1] = sat.SubjectLon;
         }
@@ -169,32 +167,6 @@ namespace HackerLock
             return c;
         }
 
-        // an aircraft somewhere along a long flight between two big cities
-        void ChoosePlane()
-        {
-            WCity a = W.Cities[0], b = W.Cities[1];
-            for (int tries = 0; tries < 200; tries++)
-            {
-                WCity x = W.Cities[rnd.Next(60)], y = W.Cities[rnd.Next(60)];
-                if (x == y || x.Home || y.Home) continue;
-                double km = Globe.Km(x, y);
-                if (km < 1200 || km > 7500) continue;
-                a = x; b = y; break;
-            }
-            double la1 = a.Lat * Math.PI / 180, lo1 = a.Lon * Math.PI / 180, la2 = b.Lat * Math.PI / 180, lo2 = b.Lon * Math.PI / 180;
-            double x1 = Math.Cos(la1) * Math.Cos(lo1), y1 = Math.Cos(la1) * Math.Sin(lo1), z1 = Math.Sin(la1);
-            double x2 = Math.Cos(la2) * Math.Cos(lo2), y2 = Math.Cos(la2) * Math.Sin(lo2), z2 = Math.Sin(la2);
-            double om = Math.Acos(Math.Max(-1, Math.Min(1, x1 * x2 + y1 * y2 + z1 * z2)));
-            double t0 = 0.25 + rnd.NextDouble() * 0.5;
-            double k1 = Math.Sin((1 - t0) * om) / Math.Sin(om), k2 = Math.Sin(t0 * om) / Math.Sin(om);
-            double px = k1 * x1 + k2 * x2, py = k1 * y1 + k2 * y2, pz = k1 * z1 + k2 * z2;
-            double plat = Math.Atan2(pz, Math.Sqrt(px * px + py * py)), plon = Math.Atan2(py, px);
-            double dl = lo2 - plon;
-            double brg = Math.Atan2(Math.Sin(dl) * Math.Cos(la2), Math.Cos(plat) * Math.Sin(la2) - Math.Sin(plat) * Math.Cos(la2) * Math.Cos(dl));
-            planeLat = plat * 180 / Math.PI; planeLon = plon * 180 / Math.PI; planeBearing = (brg * 180 / Math.PI + 360) % 360;
-            planeFrom = a.Name.ToUpperInvariant(); planeTo = b.Name.ToUpperInvariant();
-        }
-
         void StartChoosing(DateTime now)
         {
             phase = 1; phaseStart = now;
@@ -209,25 +181,16 @@ namespace HackerLock
                 // some places are looked at close up, some from afar
                 candZoom.Add(rnd.Next(100) < 55 ? 1.6f + (float)rnd.NextDouble() * 1.4f : 1f);
             }
-            // who: someone on foot, someone in a car, or an aircraft
-            double r = rnd.NextDouble();
-            subjKind = g.Catalog.Count > 1 ? (r < 0.34 ? 0 : r < 0.68 ? 1 : 2) : 2;
+            // who: someone on foot or someone in a car
+            subjKind = rnd.Next(2);
             string forceKind = Environment.GetEnvironmentVariable("HL_KIND");   // test only
             if (forceKind != null) subjKind = int.Parse(forceKind, CultureInfo.InvariantCulture);
-            if (subjKind == 2)
-            {
-                ChoosePlane();
-                candPos.Add(new double[] { planeLat, planeLon }); candName.Add("AIRCRAFT");
-            }
-            else
-            {
-                nextCat = NextCity();
-                string forced = Environment.GetEnvironmentVariable("HL_CITY");   // test only
-                if (forced != null) for (int i = 0; i < g.Catalog.Count; i++) if (g.Catalog[i].Slug == forced) nextCat = i;
-                g.BeginLoad(nextCat);
-                WCity wc = W.Cities[g.CatalogIdx[nextCat]];
-                candPos.Add(new double[] { wc.Lat, wc.Lon }); candName.Add(g.Name(g.CatalogIdx[nextCat]));
-            }
+            nextCat = g.Catalog.Count > 1 ? NextCity() : 0;
+            string forced = Environment.GetEnvironmentVariable("HL_CITY");   // test only
+            if (forced != null) for (int i = 0; i < g.Catalog.Count; i++) if (g.Catalog[i].Slug == forced) nextCat = i;
+            g.BeginLoad(nextCat);
+            WCity wc = W.Cities[g.CatalogIdx[nextCat]];
+            candPos.Add(new double[] { wc.Lat, wc.Lon }); candName.Add(g.Name(g.CatalogIdx[nextCat]));
             candZoom.Add(1f);
             subjName = candName[candName.Count - 1];
         }
@@ -360,7 +323,7 @@ namespace HackerLock
                 Color col = lastOne ? Pal.Red : Pal.Yellow;
                 Brackets(gx, col, p.X, p.Y, h);
                 using (SolidBrush b = new SolidBrush(col))
-                    gx.DrawString((lastOne ? (subjKind == 2 ? "SUBJECT LOCATED  AIRCRAFT" : "SUBJECT LOCATED  " + candName[k]) : "SCANNING  " + candName[k]), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
+                    gx.DrawString((lastOne ? "SUBJECT LOCATED  " + candName[k] : "SCANNING  " + candName[k]), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
             }
             float bw = 520f, bx = Wd / 2f - bw / 2f, by = 160f;
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) gx.FillRectangle(bg, bx, by, bw, 62f);
@@ -380,7 +343,7 @@ namespace HackerLock
             if (!Pt(focLat, focLon, out p)) return;
             float h = (14f + 16f * (float)Math.Abs(Math.Sin(DateTime.UtcNow.Ticks * 4e-8))) * ms;
             Brackets(gx, Pal.Red, p.X, p.Y, h);
-            using (SolidBrush b = new SolidBrush(Pal.Red)) gx.DrawString("SUBJECT  " + (subjKind == 2 ? "AIRCRAFT" : subjName), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
+            using (SolidBrush b = new SolidBrush(Pal.Red)) gx.DrawString("SUBJECT  " + subjName, look.Tiny, b, p.X + h + 6f, p.Y - 7f);
             if (phase == 2 && mode == 0 && (sat == null || !sat.Ready))
                 using (SolidBrush b = new SolidBrush(Pal.Green)) gx.DrawString("ACQUIRING IMAGERY...", look.Tiny, b, cx - 60f, Ht - 150f);
         }
@@ -415,7 +378,7 @@ namespace HackerLock
             string[] l = {
                 "THE MACHINE  //  ACTIVE  //  WORLDWIDE",
                 "PEOPLE ANALYZED " + g.AnalyzedNow.ToString("N0", ci),
-                "AIRCRAFT TRACKED " + WorldOverlay.AircraftTracked.ToString("N0", ci) + "   SATELLITES " + g.Overlay.Sats.Count,
+                "SATELLITES " + g.Overlay.Sats.Count + "   BASES " + g.Overlay.Bases.Count,
                 "PEOPLE CLASSIFIED " + g.Board.Total,
                 "RELEVANT " + g.Board.Counts[1] + "   VICTIMS " + g.Board.Counts[2] + "   PERPETRATORS " + g.Board.Counts[3]
             };
