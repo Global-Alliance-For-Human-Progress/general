@@ -105,6 +105,10 @@ namespace HackerLock
         public readonly List<string> History = new List<string>();
         public readonly List<float> PingHist = new List<float>();
         public Incident Cur;
+        public bool Manual;   // the world watch decides when a threat comes up here
+
+        // a threat in the home town, started by the world watch
+        public bool StartIncident() { return NewIncident(DateTime.UtcNow); }
         public long Analyzed;
         public int Resolved, NumbersToday;
         public double PingsPerSec;
@@ -521,7 +525,7 @@ namespace HackerLock
             // a search: the Machine sweeps the cameras for one number until it finds it
             if (Search == null)
             {
-                if (now >= nextSearch && Cur == null && Marks.Count > 0)
+                if (!Manual && now >= nextSearch && Cur == null && Marks.Count > 0)
                 {
                     List<Mark> cand = new List<Mark>();
                     foreach (Mark mk in Marks) if (mk.Kind != 0) cand.Add(mk);
@@ -575,7 +579,7 @@ namespace HackerLock
         {
             if (Cur == null)
             {
-                if (now >= nextIncident && !NewIncident(now)) nextIncident = now.AddSeconds(2);
+                if (!Manual && now >= nextIncident && !NewIncident(now)) nextIncident = now.AddSeconds(2);
                 return;
             }
             Incident inc = Cur;
