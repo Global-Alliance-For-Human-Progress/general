@@ -137,9 +137,9 @@ namespace Lock
         {
             Stage = "init";
             int w = Math.Max(1, Width), h = Math.Max(1, Height);
-            frame = new Bitmap(w, h);
+            frame = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);   // the screen's own format: much faster to draw
             gf = Graphics.FromImage(frame);
-            buf = new Bitmap(w, h);
+            buf = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             bg = Graphics.FromImage(buf);
             bg.Clear(Color.Black);
             bg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -244,7 +244,7 @@ namespace Lock
             DateTime now = DateTime.UtcNow;
             cam = index + 1; // each display keeps its own camera number
             panelRight = rnd.Next(2) == 0;
-            logCorner = rnd.Next(3);
+            logCorner = theme.Calm ? 1 : rnd.Next(3);   // a calm screen keeps the feed in the bottom left
             if (s == RADAR) logCorner = 1;
             ph1 = rnd.NextDouble() * 6.28; ph2 = rnd.NextDouble() * 6.28; ph3 = rnd.NextDouble() * 6.28;
             int w = Width, h = Height;
@@ -276,7 +276,8 @@ namespace Lock
             double t = (now - started).TotalSeconds;
 
             Stage = "rain";
-            if (scene == MAIN || scene == GRAPH || scene == CARD || scene == RADAR) StepRain(t);
+            bool calmMap = theme.Calm && (scene == MAIN || scene == GRAPH);
+            if (!calmMap && (scene == MAIN || scene == GRAPH || scene == CARD || scene == RADAR)) StepRain(t);
             Stage = "scene step";
             switch (scene)
             {
@@ -288,16 +289,16 @@ namespace Lock
                 case HEX: hex.Step(); break;
                 default: term.Step(); break;
             }
-            if (scene == MAIN || scene == BACKEND || scene == RADAR) jobs.Step(lines);
+            if ((scene == MAIN || scene == BACKEND || scene == RADAR) && !calmMap) jobs.Step(lines);
             if ((scene == MAIN || scene == BACKEND || scene == RADAR) && now >= nextLine)
             {
                 lines.Add(theme.Line(rnd));
-                nextLine = now.AddMilliseconds(scene == BACKEND ? rnd.Next(60, 260) : rnd.Next(150, 700));
+                nextLine = now.AddMilliseconds(scene == BACKEND ? rnd.Next(60, 260) : calmMap ? rnd.Next(900, 2200) : rnd.Next(150, 700));
             }
             Stage = "glitch";
-            glitch.Update(Height);
+            if (!theme.Calm) glitch.Update(Height);
 
-            if (forced < 0 && now >= nextAlert && !alert.Active)
+            if (forced < 0 && !theme.Calm && now >= nextAlert && !alert.Active)
             {
                 string text = theme.AlertText(rnd);
                 alert.Start(text, rnd.Next(8000, 13000)); // long enough to read and watch it play out
@@ -763,7 +764,7 @@ namespace Lock
         void DrawLog(Graphics g, bool tall, int maxOverride = 0)
         {
             int lineH = 19, pad = 14;
-            int maxLines = tall ? Math.Max(8, (Height - 190) / lineH) : Math.Max(4, Math.Min(26, (int)(Height * 0.4) / lineH));
+            int maxLines = tall ? Math.Max(8, (Height - 190) / lineH) : Math.Max(4, Math.Min(theme.Calm ? 11 : 26, (int)(Height * 0.4) / lineH));
             if (maxOverride > 0) maxLines = maxOverride;
             int jobRows = jobs.Active.Count;
             while (lines.Count > Math.Max(3, maxLines - jobRows)) lines.RemoveAt(0);
@@ -869,6 +870,7 @@ namespace Lock
             float y = Height / 2f + (float)Math.Cos(t * 0.11 + ph2) * Height * 0.14f - h / 2f;
             x = Math.Max(20f, Math.Min(Width - w - 20f, x));
             y = Math.Max(110f, Math.Min(Height - h - 60f, y));
+            if (theme.Calm) { x = 36f; y = 36f; }   // it stays in the top left corner
             RectangleF cb = new RectangleF(x, y, w, h);
             g.FillRectangle(look.Panel, cb);
             g.DrawRectangle(look.Border, cb.X, cb.Y, cb.Width, cb.Height);
@@ -892,14 +894,18 @@ namespace Lock
             switch (scene)
             {
                 case MAIN:
-                    g.DrawImageUnscaled(buf, 0, 0);
+                    if (theme.Calm) g.Clear(Color.Black); else g.DrawImageUnscaled(buf, 0, 0);
                     g.SmoothingMode = SmoothingMode.AntiAlias; DrawNetwork(g, 0.6f); g.SmoothingMode = SmoothingMode.Default;
                     DrawLog(g, false); DrawCentre(g);
                     overlayScene = false; break;
                 case GRAPH:
-                    g.DrawImageUnscaled(buf, 0, 0);
-                    using (SolidBrush shade = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shade, 0, 0, Width, Height);
-                    g.DrawImageUnscaled(gridT, 0, 0);
+                    if (theme.Calm) g.Clear(Color.Black);
+                    else
+                    {
+                        g.DrawImageUnscaled(buf, 0, 0);
+                        using (SolidBrush shade = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(shade, 0, 0, Width, Height);
+                        g.DrawImageUnscaled(gridT, 0, 0);
+                    }
                     g.SmoothingMode = SmoothingMode.AntiAlias; DrawNetwork(g, 1f); g.SmoothingMode = SmoothingMode.Default;
                     DrawList(g); break;
                 case BACKEND:
