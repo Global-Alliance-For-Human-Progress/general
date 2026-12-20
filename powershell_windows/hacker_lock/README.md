@@ -12,6 +12,13 @@ real city somewhere in the world until your assets catch them.
   Sydney, Singapore, Berlin, Mexico City, Mumbai, Cape Town, Chicago, Istanbul, Buenos Aires and the home
   town, see below for adding more), and the view dives in to the real streets (OpenStreetMap), close enough to
   see individual people and cars (about 0.4 m a pixel).
+- **Never the same twice.** Cities come in a shuffled order (all of them before any repeats). The globe looks at
+  a random number of towns, some close up and some from afar. Each follow is a different story: on foot from
+  home or already driving; a chase, a quiet tail that just goes into a building, or a chase after the
+  Machine spoofs their navigation and diverts them; one to three interceptors and up to two chasers; hacks
+  that sometimes get refused and are retried; extra hacks (smartwatch, cloud account) now and then. The
+  camera keeps changing how close it is: right in on them, a street or two, or the whole neighbourhood with
+  the assets coming in.
 - **ctOS.** Everyone around the subject is profiled (name, age, job, income); the subject gets a full card.
   Every traffic light is live (green, yellow, red, with queues at the red ones). Cars keep their distance and
   their lane and give way at crossings.

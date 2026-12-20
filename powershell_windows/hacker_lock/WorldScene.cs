@@ -52,7 +52,9 @@ namespace HackerLock
 
         static double Wrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 
-        const double TurnSecs = 7.0, PerCity = 0.95;
+        double TurnSecs = 7.0, PerCity = 0.95;   // how long the globe turns before choosing, and how long each town is looked at (different every time)
+        readonly List<int> deck = new List<int>();   // the cities not visited yet in this round
+        readonly List<float> candZoom = new List<float>();
 
         public override void Step()
         {
@@ -69,7 +71,7 @@ namespace HackerLock
                     if (endedAt == DateTime.MinValue) endedAt = now;
                     if (home.IsWide || (now - endedAt).TotalSeconds > 4.0)
                     {
-                        mode = 0; phase = 0; phaseStart = now; flashStart = now; gz = 2.5f; gzWant = 1f; focusCity = -1; endedAt = DateTime.MinValue;
+                        mode = 0; phase = 0; phaseStart = now; flashStart = now; gz = 2.5f; gzWant = 1f; focusCity = -1; endedAt = DateTime.MinValue; TurnSecs = 3.0 + rnd.NextDouble() * 9.0;
                     }
                 }
                 return;
@@ -86,7 +88,7 @@ namespace HackerLock
             {
                 // the Machine runs through the faces of people in one town after another, and settles on one
                 int k = Math.Min(cand.Count - 1, (int)(el / PerCity));
-                focusCity = cand[k]; gzWant = 1f;
+                focusCity = cand[k]; gzWant = candZoom[k];
                 if (el > cand.Count * PerCity) { phase = 2; phaseStart = now; focusCity = targetIdx; }
             }
             else
@@ -111,25 +113,45 @@ namespace HackerLock
                 spin += diff * Math.Min(1.0, dt * (phase == 1 ? 3.5 : 1.5));
             }
             else spin += dt * 0.04;
-            gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * 1.3));
+            gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * (phase == 1 ? 2.8 : 1.3)));
+        }
+
+        // the next city: every city is visited once before any comes round again, and never the same one twice in a row
+        int NextCity()
+        {
+            if (deck.Count == 0)
+            {
+                for (int i = 0; i < g.Catalog.Count; i++) if (i != g.CurrentCat) deck.Add(i);
+                for (int i = deck.Count - 1; i > 0; i--) { int j = rnd.Next(i + 1); int t = deck[i]; deck[i] = deck[j]; deck[j] = t; }
+            }
+            int c = deck[deck.Count - 1];
+            deck.RemoveAt(deck.Count - 1);
+            return c;
         }
 
         void StartChoosing(DateTime now)
         {
             phase = 1; phaseStart = now;
-            cand.Clear();
-            for (int i = 0; i < 6; i++) cand.Add(g.PickCity());
-            // the town to follow someone in: any city with a street map except the last one
+            cand.Clear(); candZoom.Clear();
+            int looks = 3 + rnd.Next(6);
+            PerCity = 0.7 + rnd.NextDouble() * 1.1;
+            for (int i = 0; i < looks; i++)
+            {
+                cand.Add(g.PickCity());
+                // some towns are looked at close up, some from afar
+                candZoom.Add(rnd.Next(100) < 55 ? 1.8f + (float)rnd.NextDouble() * 2.2f : 1f);
+            }
+            // the town to follow someone in
             if (g.Catalog.Count > 1)
             {
-                do { nextCat = rnd.Next(g.Catalog.Count); } while (nextCat == g.CurrentCat);
+                nextCat = NextCity();
                 string forced = Environment.GetEnvironmentVariable("HL_CITY");   // test only
                 if (forced != null) for (int i = 0; i < g.Catalog.Count; i++) if (g.Catalog[i].Slug == forced) nextCat = i;
                 g.BeginLoad(nextCat);
                 targetIdx = g.CatalogIdx[nextCat];
             }
             else targetIdx = g.HomeIdx;
-            cand.Add(targetIdx);
+            cand.Add(targetIdx); candZoom.Add(1f);
         }
 
         // ------------------------------------------------------------------ drawing
@@ -175,7 +197,7 @@ namespace HackerLock
         {
             gx.Clear(Color.Black);
             // the globe zooms about the town it is facing
-            if (focusCity >= 0 && phase == 2)
+            if (focusCity >= 0 && (phase == 2 || (phase == 1 && gz > 1.02f)))
             {
                 float vx, vy, vz; WCity fc = W.Cities[focusCity];
                 gr.Project(fc.Lat, fc.Lon, spin, out vx, out vy, out vz);
