@@ -491,6 +491,7 @@ namespace Lock
         void DrawNetwork(Graphics g, float dim)
         {
             if (subjects.Count == 0) return;
+            if (!theme.Ev) { DrawWatch(g, dim); return; }   // Hacker Lock steers its own camera (hacker_lock/SaverWatch.cs)
             double t = (DateTime.UtcNow - started).TotalSeconds;
             // the camera drifts slowly: a gentle zoom and pan
             float cx = (gx0 + gx1) / 2f, cy = Height / 2f;
@@ -499,7 +500,6 @@ namespace Lock
             g.TranslateTransform(cx + (float)Math.Sin(t * 0.13 + ph2) * Width * 0.02f, cy + (float)Math.Cos(t * 0.11 + ph3) * Height * 0.018f);
             g.ScaleTransform(zoom, zoom);
             g.TranslateTransform(-cx, -cy);
-            if (!theme.Ev) { DrawWatch(g, dim); g.Restore(state); return; }
             DrawMap(g, dim);
 
             foreach (int[] e in edges)

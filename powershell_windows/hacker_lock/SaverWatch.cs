@@ -50,21 +50,45 @@ namespace Lock
             "BOMB THREAT", "KIDNAPPING IN PROGRESS", "ASSASSINATION ATTEMPT", "ARMS DEAL", "CYBER INTRUSION"
         };
         static readonly string[] StageText = { "LOCKING ON", "CALCULATING RESPONSE", "ASSETS EN ROUTE", "NEUTRALIZING", "NEUTRALIZED" };
-        static readonly double[] StageSecs = { 3.2, 2.6, 0, 7.0, 4.5 };
+        static readonly double[] StageSecs = { 4.4, 3.2, 0, 7.0, 4.5 };
 
         // the map and where it is centred
         Where spot;
         float mapK, mapX0, mapY0, mapTop, mapBottom;   // pixels per degree of latitude, and the map's edges
         double vLon0, vLat1, cosLat, lonSpan, latSpan;
-        readonly List<PointF[]> wLand = new List<PointF[]>();
-        readonly List<bool> wHome = new List<bool>();
-        readonly List<PointF[]> wLakes = new List<PointF[]>();
-        readonly List<object[]> wCountryLabels = new List<object[]>();   // text, position, is it home
+        List<PointF[]> wLand = new List<PointF[]>();
+        List<bool> wHome = new List<bool>();
+        List<PointF[]> wLakes = new List<PointF[]>();
+        List<object[]> wCountryLabels = new List<object[]>();   // text, position, is it home
         int hubEnd;
         Bitmap landBmp;   // the map, painted once, with a margin all round for the camera's slow zoom
         int landPadX, landPadY;
         bool watchMain;
         int seenLocation;
+        float landDim = 1f;
+
+        // The camera: it closes in on a target like a surveillance satellite and pulls back out again.
+        // The wide picture is the baked map above; a close-up is a second picture baked at the closer scale
+        // (the tile) so the roads stay sharp. Everything is drawn through S(), the map to screen mapping.
+        float camLogZ, camVz, camFx, camFy, camVx, camVy, camAx, camAy, camZ = 1f, camTz = 1f, camTx, camTy;
+        double camT;
+        DateTime camLast;
+        bool camReady;
+        Bitmap tileBmp;
+        float tileFx, tileFy, tileZ, tileAx, tileAy;
+        bool tileShown;
+        int tilePadX, tilePadY;
+        float paintK = 1f;       // line weights while painting a close-up
+        bool paintTile;
+        int scanSubject = -1;    // a number the camera is looking at between threats
+        DateTime scanStart, nextScan;
+        string scanPlace, scanPattern;
+        int scanCam, scanAssoc;
+        double scanMatch;
+        static readonly string[] ScanPatterns = {
+            "DAILY COMMUTE", "NIGHT MOVEMENTS", "FREQUENT TRAVEL", "UNREGISTERED PHONE", "CASH TRANSACTIONS",
+            "ENCRYPTED CALLS", "MEETS THE SAME 3 PEOPLE", "SAFE HOUSE VISITS", "FALSE IDENTITY", "BORDER CROSSINGS"
+        };
 
         // the watch
         readonly List<Spark> sparks = new List<Spark>();
@@ -91,10 +115,12 @@ namespace Lock
         partial void BuildWatch(bool main)
         {
             watchMain = main; seenLocation = World.LocationVersion;
+            DisposeTile(); scanSubject = -1; camReady = false; camLogZ = 0f; camVz = 0f; camVx = 0f; camVy = 0f; camZ = 1f; camTz = 1f;
             sparks.Clear(); incidents.Clear(); agents.Clear(); busyAssets.Clear();
             DateTime now = DateTime.UtcNow;
             nextIncident = now.AddSeconds(2.5);
             nextNumber = now.AddSeconds(rnd.Next(3, 7));
+            nextScan = now.AddSeconds(rnd.Next(4, 8));
             maxIncidents = main ? 1 : 2;
             sparkTarget = main ? 16 : 34;
             resolved = rnd.Next(30, 90); numbersToday = rnd.Next(8, 40);
@@ -127,6 +153,7 @@ namespace Lock
             ProjectLand();
             World.LoadDetail(vLon0 - lonSpan * 0.3, vLat1 - latSpan * 1.3, vLon0 + lonSpan * 1.3, vLat1 + latSpan * 0.3);
             BakeLand(main ? 0.6f : 1f);
+            camFx = camTx = (gx0 + gx1) / 2f; camFy = camTy = Height / 2f; camAx = camFx; camAy = camFy;
 
             // the cities that are on the screen, biggest first, kept apart from each other
             int hubCap = main ? 30 : 70, labelled = main ? 14 : 30;
@@ -369,6 +396,7 @@ namespace Lock
                 nextIncident = NewIncident(now) ? now.AddSeconds(rnd.Next(4, 10)) : now.AddSeconds(2);
             StepIncidents(now);
             StepAgents();
+            StepCamera(now, t);
         }
 
         void StepSparks()
@@ -404,7 +432,7 @@ namespace Lock
         void NumberReceived()
         {
             List<int> pool = new List<int>();
-            for (int i = 0; i < subjects.Count; i++) if (subjects[i].Kind == 0 && subjects[i].Cat == 0 && !InIncident(i)) pool.Add(i);
+            for (int i = 0; i < subjects.Count; i++) if (subjects[i].Kind == 0 && subjects[i].Cat == 0 && !InIncident(i) && i != scanSubject) pool.Add(i);
             if (pool.Count == 0) return;
             Subject s = subjects[pool[rnd.Next(pool.Count)]];
             int cand;
@@ -511,6 +539,10 @@ namespace Lock
                 else if (inc.Stage == 4 && el >= StageSecs[4])
                 {
                     incidents.RemoveAt(i);
+                    // a pause with no threat: the camera goes looking at the numbers
+                    DateTime quiet = now.AddSeconds(rnd.Next(8, 14));
+                    if (nextIncident < quiet) nextIncident = quiet;
+                    nextScan = now.AddSeconds(2.5);
                 }
             }
         }
@@ -587,6 +619,195 @@ namespace Lock
             if (s.Cat == 3 && busyAssets.Contains(idx)) text = "DEPLOYED";
         }
 
+        // ------------------------------------------------------------------ the camera
+
+        static float Smooth(float x) { x = Math.Max(0f, Math.Min(1f, x)); return x * x * (3f - 2f * x); }
+
+        // map position to screen position, through the camera
+        PointF S(float x, float y) { return new PointF(camAx + camZ * (x - camFx), camAy + camZ * (y - camFy)); }
+
+        // markers and rings grow a little as the camera closes in
+        float Ms() { return 1f + 0.38f * (camZ - 1f); }
+
+        // 0 on the wide picture, 1 once the camera has closed in
+        float LensAmount() { return Smooth((camZ - 1.2f) / 1.2f); }
+
+        bool SegOff(PointF a, PointF b)
+        {
+            return (a.X < 0 && b.X < 0) || (a.X > Width && b.X > Width) || (a.Y < 0 && b.Y < 0) || (a.Y > Height && b.Y > Height);
+        }
+
+        // Where on the screen the target sits once the camera has closed in: clear of the log panel and the lock message.
+        PointF FramePoint()
+        {
+            float w = Width, h = Height;
+            if (scene != MAIN) return new PointF((gx0 + gx1) / 2f, (mapTop + mapBottom) / 2f);
+            if (logCorner == 0) return new PointF(w * 0.25f, h * 0.72f);
+            if (logCorner == 1) return new PointF(w * 0.25f, h * 0.30f);
+            return new PointF(w * 0.76f, h * 0.34f);
+        }
+
+        void StepCamera(DateTime now, double t)
+        {
+            float dt = camReady ? (float)Math.Max(0.001, Math.Min(0.1, (now - camLast).TotalSeconds)) : 0.04f;
+            camLast = now; camReady = true; camT = t;
+            DirectCamera(now, t);
+            // Each channel is a critically damped spring toward where the director wants it, so every move eases in and out.
+            float kz = camTz > camZ ? 5.5f : 7f, kp = 9f;
+            float lz = (float)Math.Log(Math.Max(0.5f, camTz));
+            camVz += (kz * (lz - camLogZ) - 2f * (float)Math.Sqrt(kz) * camVz) * dt;
+            camLogZ += camVz * dt;
+            camVx += (kp * (camTx - camFx) - 2f * (float)Math.Sqrt(kp) * camVx) * dt; camFx += camVx * dt;
+            camVy += (kp * (camTy - camFy) - 2f * (float)Math.Sqrt(kp) * camVy) * dt; camFy += camVy * dt;
+            camZ = (float)Math.Exp(camLogZ);
+            // the focus sits in the middle of the map when wide and moves to the framing point as the camera closes in
+            float ccx = (gx0 + gx1) / 2f, ccy = Height / 2f;
+            float zf = Smooth((camZ - 1.15f) / 1.6f);
+            PointF p = FramePoint();
+            float sway = LensAmount();
+            camAx = ccx + (p.X - ccx) * zf + (float)Math.Sin(t * 1.3) * 1.6f * sway;
+            camAy = ccy + (p.Y - ccy) * zf + (float)Math.Cos(t * 1.7) * 1.2f * sway;
+            // the close-up picture is not needed once the camera is back out and nothing is about to need it
+            if (tileBmp != null && camZ < 1.12f && camTz < 1.12f) DisposeTile();
+        }
+
+        void AimWide(double t)
+        {
+            float ccx = (gx0 + gx1) / 2f, ccy = Height / 2f;
+            camTz = 1.03f + 0.025f * (float)Math.Sin(t * 0.21 + ph1);
+            camTx = ccx - (float)Math.Sin(t * 0.13 + ph2) * Width * 0.015f;
+            camTy = ccy - (float)Math.Cos(t * 0.11 + ph3) * Height * 0.012f;
+        }
+
+        // Close in on a map position. The close-up picture is baked for it first; if the camera is still
+        // zoomed on somewhere else it pulls back out before it can go in on the new place.
+        void Aim(float fx, float fy, float tileZoom, float hold)
+        {
+            if (tileBmp == null || Math.Abs(tileZ - tileZoom) > 0.01f || Gap(tileFx, tileFy, fx, fy) > 1.5f)
+            {
+                if (camZ > 1.35f && tileBmp != null) { AimWide(camT); return; }
+                BakeTile(fx, fy, tileZoom);
+            }
+            camTz = hold; camTx = fx; camTy = fy;
+        }
+
+        // The director: closes in on each threat as the Machine locks on, pulls back out to watch the assets
+        // cross the network, goes in again as they arrive; between threats it looks at numbers.
+        void DirectCamera(DateTime now, double t)
+        {
+            Incident inc = incidents.Count > 0 ? incidents[0] : null;
+            if (inc != null)
+            {
+                scanSubject = -1;
+                Subject s = subjects[inc.Subject];
+                double el = (now - inc.StageStart).TotalSeconds;
+                if (inc.Stage == 0)
+                {
+                    if (el > 0.15) Aim(s.BX, s.BY, 4f, 3.8f); else AimWide(t);
+                }
+                else if (inc.Stage == 1) AimWide(t);   // the whole picture: the assets being weighed up
+                else if (inc.Stage == 2)
+                {
+                    float left = 0f;
+                    foreach (Agent a in inc.Agents) if (!a.Arrived) left = Math.Max(left, 1f - a.T / Math.Max(1f, a.Path.Count - 1));
+                    if (left > 0f && left < 0.4f) Aim(s.BX, s.BY, 4f, 3.5f); else AimWide(t);
+                }
+                else if (inc.Stage == 3) Aim(s.BX, s.BY, 4f, 3.7f + 0.3f * inc.Pct);
+                else if (el < 1.8) Aim(s.BX, s.BY, 4f, 3.4f);
+                else AimWide(t);
+                return;
+            }
+            if (scanSubject >= 0)
+            {
+                double el = (now - scanStart).TotalSeconds;
+                if (scanSubject >= subjects.Count || el > 8.0)
+                {
+                    scanSubject = -1;
+                    nextScan = now.AddSeconds(rnd.Next(5, 10));
+                    AimWide(t);
+                }
+                else
+                {
+                    Subject s = subjects[scanSubject];
+                    if (el < 5.8) Aim(s.BX, s.BY, 3.2f, 3.0f + 0.2f * Smooth((float)(el / 5.0)));
+                    else AimWide(t);
+                }
+                return;
+            }
+            AimWide(t);
+            if (now >= nextScan && camZ < 1.25f) StartScan(now);
+        }
+
+        // The camera picks a number to look at: relevant numbers and assets more often than the rest.
+        void StartScan(DateTime now)
+        {
+            List<int> pool = new List<int>();
+            for (int i = hubEnd; i < subjects.Count; i++)
+            {
+                Subject s = subjects[i];
+                if (s.Kind != 0 || InIncident(i)) continue;
+                if (s.BX > gx1 - 420 && s.BY > mapBottom - 125) continue;   // not under the status corner
+                if (s.BX < gx0 + 120 || s.BX > gx1 - 120 || s.BY < mapTop + 100 || s.BY > mapBottom - 100) continue;   // keep some map round it
+                pool.Add(i);
+                if (s.Cat == 1 || s.Cat == 3) { pool.Add(i); pool.Add(i); }
+            }
+            if (pool.Count == 0) { nextScan = now.AddSeconds(6); return; }
+            scanSubject = pool[rnd.Next(pool.Count)];
+            scanStart = now;
+            Subject sub = subjects[scanSubject];
+            scanPlace = subjects[NearestHub(sub)].Name;
+            scanPattern = ScanPatterns[rnd.Next(ScanPatterns.Length)];
+            scanCam = rnd.Next(1, 99); scanAssoc = rnd.Next(2, 9);
+            scanMatch = 90 + rnd.NextDouble() * 9.5;
+            lines.Add("[CAM " + scanCam.ToString("00") + "] SUBJECT " + sub.Name + " ACQUIRED NEAR " + scanPlace + ". ZOOMING");
+        }
+
+        void DisposeTile()
+        {
+            if (tileBmp != null) { tileBmp.Dispose(); tileBmp = null; }
+        }
+
+        // Paints the map again at a closer scale around one place, into a picture that covers the screen with
+        // a margin, with the place at the framing point. The wide picture's numbers are put back afterwards.
+        void BakeTile(float fx, float fy, float zt)
+        {
+            DisposeTile();
+            tileShown = false;
+            PointF p = FramePoint();
+            float sK = mapK, sX0 = mapX0, sY0 = mapY0, sTop = mapTop, sBottom = mapBottom, sG0 = gx0, sG1 = gx1;
+            double sLon0 = vLon0, sLat1 = vLat1, sLonSpan = lonSpan, sLatSpan = latSpan;
+            List<PointF[]> sLand = wLand, sLakes = wLakes; List<bool> sHome = wHome; List<object[]> sLabels = wCountryLabels;
+            try
+            {
+                int padX = (int)(Width * 0.15f), padY = (int)(Height * 0.15f);
+                float k2 = sK * zt;
+                float x0 = p.X + zt * (sX0 - fx), y0 = p.Y + zt * (sY0 - fy);
+                double lonLeft = sLon0 + (-padX - x0) / (cosLat * k2);
+                double latTop = sLat1 - (-padY - y0) / k2;
+                mapK = k2; mapX0 = -padX; mapY0 = -padY; vLon0 = lonLeft; vLat1 = latTop;
+                lonSpan = (Width + 2 * padX) / (cosLat * k2); latSpan = (Height + 2 * padY) / k2;
+                gx0 = -padX; gx1 = Width + padX; mapTop = -padY; mapBottom = Height + padY;
+                wLand = new List<PointF[]>(); wHome = new List<bool>(); wLakes = new List<PointF[]>(); wCountryLabels = new List<object[]>();
+                paintK = 1f + 0.25f * (zt - 1f); paintTile = true;
+                ProjectLand();
+                Bitmap bmp = new Bitmap(Width + 2 * padX, Height + 2 * padY, PixelFormat.Format32bppPArgb);
+                using (Graphics bgx = Graphics.FromImage(bmp))
+                {
+                    bgx.SmoothingMode = SmoothingMode.AntiAlias;
+                    bgx.TranslateTransform(padX, padY);
+                    PaintLand(bgx, landDim);
+                }
+                tileBmp = bmp; tileFx = fx; tileFy = fy; tileZ = zt; tileAx = p.X; tileAy = p.Y; tilePadX = padX; tilePadY = padY;
+            }
+            finally
+            {
+                mapK = sK; mapX0 = sX0; mapY0 = sY0; mapTop = sTop; mapBottom = sBottom; gx0 = sG0; gx1 = sG1;
+                vLon0 = sLon0; vLat1 = sLat1; lonSpan = sLonSpan; latSpan = sLatSpan;
+                wLand = sLand; wLakes = sLakes; wHome = sHome; wCountryLabels = sLabels;
+                paintK = 1f; paintTile = false;
+            }
+        }
+
         // ------------------------------------------------------------------ drawing
 
         static Color StageColor(int stage)
@@ -598,14 +819,18 @@ namespace Lock
         {
             double t = (DateTime.UtcNow - started).TotalSeconds;
             Color pale = Theme.Pale;
+            float ms = Ms();
+            float W = Width, H = Height;
 
-            DrawLand(g, dim);
+            DrawLand(g);
 
             // the network: main roads between cities, and the links out to the numbers
             using (Pen link = new Pen(Color.FromArgb(60, pale), 1f))
                 foreach (int[] e in edges)
                 {
                     Subject a = subjects[e[0]], b = subjects[e[1]];
+                    PointF pa = S(a.X, a.Y), pb = S(b.X, b.Y);
+                    if (SegOff(pa, pb)) continue;
                     int top = Math.Max(a.Kind == 0 ? a.Cat : 0, b.Kind == 0 ? b.Cat : 0);
                     bool road = a.Kind != 0 && b.Kind != 0;
                     Color c = top == 2 ? Theme.Red : top == 1 ? Theme.Yellow : top == 3 ? Theme.Blue : pale;
@@ -613,10 +838,10 @@ namespace Lock
                     link.Color = Color.FromArgb((int)(alpha * dim + 8), c);
                     link.Width = road ? 1.4f : 1f;
                     link.DashStyle = road ? DashStyle.Dot : DashStyle.Solid;
-                    g.DrawLine(link, a.X, a.Y, b.X, b.Y);
+                    g.DrawLine(link, pa, pb);
                 }
 
-            foreach (Incident inc in incidents) DrawIncidentUnder(g, inc, t);
+            foreach (Incident inc in incidents) DrawIncidentUnder(g, inc, t, ms);
 
             // activity firing through the network
             using (SolidBrush dot = new SolidBrush(Color.FromArgb(235, Color.White)))
@@ -625,24 +850,27 @@ namespace Lock
                 foreach (Spark sp in sparks)
                 {
                     Subject a = subjects[sp.A], b = subjects[sp.B];
-                    float x = a.X + (b.X - a.X) * sp.T, y = a.Y + (b.Y - a.Y) * sp.T;
+                    PointF q = S(a.X + (b.X - a.X) * sp.T, a.Y + (b.Y - a.Y) * sp.T);
+                    if (q.X < -20 || q.X > W + 20 || q.Y < -20 || q.Y > H + 20) continue;
                     float dx = (b.X - a.X) / sp.Len, dy = (b.Y - a.Y) / sp.Len;
-                    g.DrawLine(tail, x, y, x - dx * 12f, y - dy * 12f);
-                    g.FillEllipse(halo, x - 4f, y - 4f, 8f, 8f);
-                    g.FillEllipse(dot, x - 1.5f, y - 1.5f, 3f, 3f);
+                    g.DrawLine(tail, q.X, q.Y, q.X - dx * 12f * ms, q.Y - dy * 12f * ms);
+                    g.FillEllipse(halo, q.X - 4f * ms, q.Y - 4f * ms, 8f * ms, 8f * ms);
+                    g.FillEllipse(dot, q.X - 1.5f * ms, q.Y - 1.5f * ms, 3f * ms, 3f * ms);
                 }
 
             // the cities
             for (int i = 0; i < hubEnd; i++)
             {
                 Subject s = subjects[i];
+                PointF q = S(s.X, s.Y);
+                if (q.X < -40 || q.X > W + 40 || q.Y < -40 || q.Y > H + 40) continue;
                 double pulse = 0.5 + 0.5 * Math.Sin(t * 1.6 + s.Ph);
                 using (Pen ring = new Pen(Color.FromArgb((int)((80 + 90 * pulse) * dim + 20), s.Brand), 1.3f))
-                    g.DrawEllipse(ring, s.X - 6f, s.Y - 6f, 12f, 12f);
+                    g.DrawEllipse(ring, q.X - 6f * ms, q.Y - 6f * ms, 12f * ms, 12f * ms);
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(230, s.Brand)))
                 {
-                    g.FillRectangle(b, s.X - 2.5f, s.Y - 2.5f, 5f, 5f);
-                    if (!s.Minor) g.DrawString(s.Name, look.Tiny, b, s.X + 9f, s.Y - 15f);
+                    g.FillRectangle(b, q.X - 2.5f * ms, q.Y - 2.5f * ms, 5f * ms, 5f * ms);
+                    if (!s.Minor || camZ > 1.8f) g.DrawString(s.Name, look.Tiny, b, q.X + 9f * ms, q.Y - 15f * ms);
                 }
             }
 
@@ -650,46 +878,84 @@ namespace Lock
             for (int i = hubEnd; i < subjects.Count; i++)
             {
                 Subject s = subjects[i];
+                PointF q = S(s.X, s.Y);
+                if (q.X < -40 || q.X > W + 40 || q.Y < -40 || q.Y > H + 40) continue;
                 Color c = theme.ClassColors[s.Cat];
-                float r = s.Cat == 2 ? 4.8f : s.Cat == 0 ? 2.6f : 3.6f;
+                float r = (s.Cat == 2 ? 4.8f : s.Cat == 0 ? 2.6f : 3.6f) * ms;
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(s.Cat == 0 ? (int)(230 * dim) : 255, c)))
                 {
-                    g.FillEllipse(b, s.X - r, s.Y - r, r * 2f, r * 2f);
+                    g.FillEllipse(b, q.X - r, q.Y - r, r * 2f, r * 2f);
                     if (s.Cat > 0)
                     {
-                        float h = s.Cat == 2 ? 13f + (float)(2.0 * Math.Sin(t * 6 + s.Ph)) : 8.5f;
-                        DrawBrackets(g, c, s.X, s.Y, h);
-                        if (s.Cat != 3 || busyAssets.Contains(i) || s.Flash > 0)
-                            g.DrawString(s.Name, look.Tiny, b, s.X + h + 3f, s.Y - 7f);
+                        float h = (s.Cat == 2 ? 13f + (float)(2.0 * Math.Sin(t * 6 + s.Ph)) : 8.5f) * ms;
+                        DrawBrackets(g, c, q.X, q.Y, h);
+                        if (s.Cat != 3 || busyAssets.Contains(i) || s.Flash > 0 || camZ > 1.8f)
+                            g.DrawString(s.Name, look.Tiny, b, q.X + h + 3f, q.Y - 7f);
                     }
-                    else if (s.Flash > 0) g.DrawString(s.Name, look.Tiny, b, s.X + 6f, s.Y - 7f);
+                    else if (s.Flash > 0 || camZ > 2.2f) g.DrawString(s.Name, look.Tiny, b, q.X + r + 4f, q.Y - 7f);
                 }
                 if (s.Flash > 0)
                 {
-                    float fr = 7f + (40 - Math.Min(40, s.Flash)) * 0.9f;
+                    float fr = (7f + (40 - Math.Min(40, s.Flash)) * 0.9f) * ms;
                     using (Pen ring = new Pen(Color.FromArgb(Math.Min(255, s.Flash * 8), Color.White), 1.5f))
-                        g.DrawEllipse(ring, s.X - fr, s.Y - fr, fr * 2f, fr * 2f);
+                        g.DrawEllipse(ring, q.X - fr, q.Y - fr, fr * 2f, fr * 2f);
                 }
             }
 
-            foreach (Agent a in agents) DrawAgent(g, a, t);
+            foreach (Agent a in agents) DrawAgent(g, a, t, ms);
+
+            DrawLens(g, t);
 
             List<RectangleF> placed = new List<RectangleF>();
             foreach (Incident inc in incidents) DrawIncidentCard(g, inc, placed);
+            DrawScanCard(g, t, ms);
 
             DrawScale(g);
             DrawMachineStatus(g);
         }
 
-        void DrawLand(Graphics g, float dim)
+        // the wide picture and, once the camera is close enough to be covered by it, the sharp close-up over it
+        void DrawLand(Graphics g)
         {
-            if (landBmp != null) g.DrawImage(landBmp, -landPadX, -landPadY);
+            bool on = TileOn();
+            if (!on && landBmp != null)
+            {
+                GraphicsState st = g.Save();
+                g.TranslateTransform(camAx - camZ * camFx, camAy - camZ * camFy);
+                g.ScaleTransform(camZ, camZ);
+                g.DrawImage(landBmp, new Rectangle(-landPadX, -landPadY, landBmp.Width, landBmp.Height));
+                g.Restore(st);
+            }
+            if (on)
+            {
+                float k = camZ / tileZ;
+                GraphicsState st = g.Save();
+                g.TranslateTransform(camAx + camZ * (tileFx - camFx) - k * tileAx, camAy + camZ * (tileFy - camFy) - k * tileAy);
+                g.ScaleTransform(k, k);
+                g.DrawImage(tileBmp, new Rectangle(-tilePadX, -tilePadY, tileBmp.Width, tileBmp.Height));
+                g.Restore(st);
+            }
+        }
+
+        // The close-up replaces the wide picture once it covers the whole screen (blending two big pictures is too slow
+        // to do while the camera moves). It switches on with a little room to spare and off when its edge would show.
+        bool TileOn()
+        {
+            if (tileBmp == null) { tileShown = false; return false; }
+            float k = camZ / tileZ;
+            float ox = camAx + camZ * (tileFx - camFx), oy = camAy + camZ * (tileFy - camFy);
+            float qx0 = tileAx + (0f - ox) / k, qx1 = tileAx + (Width - ox) / k;
+            float qy0 = tileAy + (0f - oy) / k, qy1 = tileAy + (Height - oy) / k;
+            float slack = Math.Min(Math.Min(qx0 + tilePadX, tilePadX + Width - qx1), Math.Min(qy0 + tilePadY, tilePadY + Height - qy1));
+            tileShown = tileShown ? slack > 0f : slack > 14f;
+            return tileShown;
         }
 
         // The map does not change while a scene runs, so it is painted once into a picture and drawn from that.
         void BakeLand(float dim)
         {
             if (landBmp != null) landBmp.Dispose();
+            landDim = dim;
             landPadX = (int)(Width * 0.08f); landPadY = (int)(Height * 0.08f);
             landBmp = new Bitmap(Width + 2 * landPadX, Height + 2 * landPadY, PixelFormat.Format32bppPArgb);
             using (Graphics bg = Graphics.FromImage(landBmp))
@@ -715,8 +981,10 @@ namespace Lock
 
         void PaintLand(Graphics g, float dim)
         {
+            float k = paintK;
             // a grid of latitude and longitude
             double step = latSpan <= 2.6 ? 0.5 : latSpan <= 6 ? 1 : latSpan <= 14 ? 2 : 5;
+            if (paintTile) step = latSpan <= 0.45 ? 0.05 : latSpan <= 0.9 ? 0.1 : latSpan <= 1.8 ? 0.2 : 0.5;
             using (Pen grid = new Pen(Color.FromArgb((int)(20 * dim + 8), 150, 190, 230), 1f))
             using (SolidBrush lab = new SolidBrush(Color.FromArgb(90, 150, 190, 230)))
             {
@@ -724,13 +992,13 @@ namespace Lock
                 {
                     float x = Proj(lon, 0).X;
                     g.DrawLine(grid, x, mapTop, x, mapBottom);
-                    g.DrawString(Math.Abs(lon).ToString("0.#", CultureInfo.InvariantCulture) + (lon < 0 ? "W" : "E"), look.Tiny, lab, x + 3f, mapTop);
+                    g.DrawString(Math.Abs(lon).ToString("0.###", CultureInfo.InvariantCulture) + (lon < 0 ? "W" : "E"), look.Tiny, lab, x + 3f, mapTop);
                 }
                 for (double lat = Math.Ceiling((vLat1 - latSpan) / step) * step; lat < vLat1; lat += step)
                 {
                     float y = Proj(0, lat).Y;
                     g.DrawLine(grid, gx0, y, gx1, y);
-                    g.DrawString(Math.Abs(lat).ToString("0.#", CultureInfo.InvariantCulture) + (lat < 0 ? "S" : "N"), look.Tiny, lab, gx0 + 4f, y - 14f);
+                    g.DrawString(Math.Abs(lat).ToString("0.###", CultureInfo.InvariantCulture) + (lat < 0 ? "S" : "N"), look.Tiny, lab, gx0 + 4f, y - 14f);
                 }
             }
 
@@ -745,23 +1013,23 @@ namespace Lock
                     if (PieceInView(p) && p.Lon.Length >= 3) g.FillPolygon(urban, ProjPiece(p), FillMode.Winding);
 
             // state and province borders, rivers, railways
-            using (Pen region = new Pen(Color.FromArgb((int)(100 * dim + 30), Muted), 1f))
+            using (Pen region = new Pen(Color.FromArgb((int)(100 * dim + 30), Muted), 1f * k))
             {
                 region.DashStyle = DashStyle.Dot;
                 foreach (Piece p in World.Admin1) if (PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(region, ProjPiece(p));
             }
-            using (Pen river = new Pen(Color.FromArgb((int)(140 * dim + 50), 70, 140, 215), 1.3f))
+            using (Pen river = new Pen(Color.FromArgb((int)(140 * dim + 50), 70, 140, 215), 1.3f * k))
                 foreach (Piece p in World.Rivers) if (PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(river, ProjPiece(p));
-            using (Pen rail = new Pen(Color.FromArgb((int)(110 * dim + 40), 160, 175, 195), 1f))
+            using (Pen rail = new Pen(Color.FromArgb((int)(110 * dim + 40), 160, 175, 195), 1f * k))
             {
                 rail.DashPattern = new float[] { 5f, 3f };
                 foreach (Piece p in World.Rail) if (PieceInView(p) && p.Lon.Length >= 2) g.DrawLines(rail, ProjPiece(p));
             }
 
             // roads: the small ones first so the motorways lie on top
-            using (Pen minor = new Pen(Color.FromArgb((int)(66 * dim + 24), 130, 150, 170), 0.9f))
-            using (Pen main = new Pen(Color.FromArgb((int)(120 * dim + 40), 180, 198, 216), 1.2f))
-            using (Pen motorway = new Pen(Color.FromArgb((int)(180 * dim + 50), 232, 240, 248), 1.7f))
+            using (Pen minor = new Pen(Color.FromArgb((int)(66 * dim + 24), 130, 150, 170), 0.9f * k))
+            using (Pen main = new Pen(Color.FromArgb((int)(120 * dim + 40), 180, 198, 216), 1.2f * k))
+            using (Pen motorway = new Pen(Color.FromArgb((int)(180 * dim + 50), 232, 240, 248), 1.7f * k))
             {
                 Pen[] pens = { motorway, main, minor };
                 for (int kind = 2; kind >= 0; kind--)
@@ -770,20 +1038,35 @@ namespace Lock
             }
 
             // borders on top of the roads
-            using (Pen homeBorder = new Pen(Color.FromArgb((int)(170 * dim + 50), 150, 200, 235), 2f))
-            using (Pen otherBorder = new Pen(Color.FromArgb((int)(150 * dim + 60), Muted), 1.2f))
+            using (Pen homeBorder = new Pen(Color.FromArgb((int)(170 * dim + 50), 150, 200, 235), 2f * k))
+            using (Pen otherBorder = new Pen(Color.FromArgb((int)(150 * dim + 60), Muted), 1.2f * k))
                 for (int i = 0; i < wLand.Count; i++) g.DrawPolygon(wHome[i] ? homeBorder : otherBorder, wLand[i]);
             using (SolidBrush water = new SolidBrush(Color.FromArgb(150, 4, 10, 20)))
-            using (Pen shore = new Pen(Color.FromArgb(110, 120, 180, 235), 1f))
+            using (Pen shore = new Pen(Color.FromArgb(110, 120, 180, 235), 1f * k))
                 foreach (PointF[] lake in wLakes) { g.FillPolygon(water, lake); g.DrawPolygon(shore, lake); }
 
             // towns, airports and ports
+            List<RectangleF> taken = new List<RectangleF>();
             using (SolidBrush town = new SolidBrush(Color.FromArgb((int)(150 * dim + 40), Muted)))
+            using (SolidBrush townText = new SolidBrush(Color.FromArgb(175, 170, 190, 210)))
                 foreach (City c in World.Cities)
                 {
                     if (c.Lon < vLon0 || c.Lon > vLon0 + lonSpan || c.Lat > vLat1 || c.Lat < vLat1 - latSpan) continue;
                     PointF p = Proj(c.Lon, c.Lat);
-                    g.FillEllipse(town, p.X - 1.8f, p.Y - 1.8f, 3.6f, 3.6f);
+                    float r = 1.8f * k;
+                    g.FillEllipse(town, p.X - r, p.Y - r, r * 2f, r * 2f);
+                    // a close-up names the towns too (the cities the Machine watches carry their own names)
+                    if (paintTile && latSpan <= 2.0 && !IsHub(c.Name))
+                    {
+                        string name = c.Name.ToUpperInvariant();
+                        SizeF sz = g.MeasureString(name, look.Tiny);
+                        RectangleF box = new RectangleF(p.X + r + 3f, p.Y - 8f, sz.Width, 14f);
+                        bool clash = false;
+                        foreach (RectangleF o in taken) if (o.IntersectsWith(box)) { clash = true; break; }
+                        if (clash) continue;
+                        taken.Add(box);
+                        g.DrawString(name, look.Tiny, townText, box.X, box.Y - 1f);
+                    }
                 }
             using (Pen air = new Pen(Color.FromArgb(200, 235, 240, 250), 1.3f))
             using (SolidBrush airText = new SolidBrush(Color.FromArgb(170, 220, 230, 245)))
@@ -796,14 +1079,17 @@ namespace Lock
                     if (o.Airport)
                     {
                         if (o.Size == 0 && latSpan > 3.0) continue;
-                        float r = o.Size == 2 ? 6f : 4.5f;
+                        float r = (o.Size == 2 ? 6f : 4.5f) * (paintTile ? 1.3f : 1f);
                         g.DrawEllipse(air, p.X - r, p.Y - r, r * 2f, r * 2f);
                         g.DrawLine(air, p.X - r + 1.5f, p.Y, p.X + r - 1.5f, p.Y);
                         g.DrawLine(air, p.X, p.Y - r + 1.5f, p.X, p.Y + r - 1.5f);
-                        if (o.Size >= 1) g.DrawString(o.Code, look.Tiny, airText, p.X + r + 2f, p.Y - 7f);
+                        if (o.Size >= 1 || paintTile) g.DrawString(o.Code, look.Tiny, airText, p.X + r + 2f, p.Y - 7f);
                     }
                     else if (latSpan <= 4.0)
-                        g.DrawPolygon(port, new[] { new PointF(p.X, p.Y - 4f), new PointF(p.X + 4f, p.Y), new PointF(p.X, p.Y + 4f), new PointF(p.X - 4f, p.Y) });
+                    {
+                        float r = 4f * (paintTile ? 1.3f : 1f);
+                        g.DrawPolygon(port, new[] { new PointF(p.X, p.Y - r), new PointF(p.X + r, p.Y), new PointF(p.X, p.Y + r), new PointF(p.X - r, p.Y) });
+                    }
                 }
 
             foreach (object[] lab in wCountryLabels)
@@ -818,6 +1104,13 @@ namespace Lock
             }
         }
 
+        bool IsHub(string name)
+        {
+            string up = name.ToUpperInvariant();
+            for (int i = 0; i < hubEnd; i++) if (subjects[i].Name == up) return true;
+            return false;
+        }
+
         static string Spaced(string s)
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
@@ -828,8 +1121,11 @@ namespace Lock
         // how far apart things are
         void DrawScale(Graphics g)
         {
-            double km = latSpan <= 2.0 ? 50 : latSpan <= 5 ? 100 : latSpan <= 12 ? 200 : 500;
-            float px = (float)(km / 111.32 * mapK);
+            float pxPerKm = mapK * camZ / 111.32f;
+            double[] nice = { 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000 };
+            double km = nice[nice.Length - 1];
+            foreach (double n in nice) if (n * pxPerKm >= 90) { km = n; break; }
+            float px = (float)(km * pxPerKm);
             float x = gx0 + 10f, y = mapBottom - 12f;
             using (Pen p = new Pen(Color.FromArgb(190, Theme.Pale), 1.5f))
             {
@@ -853,33 +1149,206 @@ namespace Lock
             }
         }
 
+        // ------------------------------------------------------------------ the lens: what the camera adds when it closes in
+
+        // Viewfinder, cross hairs with a ruler, a sweeping scan line, zoom rush, a vignette, a readout of where it is looking.
+        void DrawLens(Graphics g, double t)
+        {
+            float zf = LensAmount();
+            float W = Width, H = Height;
+            Color pale = Theme.Pale;
+            Color rc = incidents.Count > 0 ? StageColor(incidents[0].Stage) : scanSubject >= 0 ? Theme.Yellow : pale;
+
+            // the edges darken as the camera closes in
+            if (zf > 0.02f)
+            {
+                int va = (int)(190 * zf);
+                float vw = W * 0.2f, vh = H * 0.22f;
+                using (LinearGradientBrush l = new LinearGradientBrush(new RectangleF(0f, 0f, vw + 1f, H), Color.FromArgb(va, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), LinearGradientMode.Horizontal))
+                    g.FillRectangle(l, 0f, 0f, vw, H);
+                using (LinearGradientBrush r = new LinearGradientBrush(new RectangleF(W - vw - 1f, 0f, vw + 1f, H), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(va, 0, 0, 0), LinearGradientMode.Horizontal))
+                    g.FillRectangle(r, W - vw, 0f, vw, H);
+                using (LinearGradientBrush tp = new LinearGradientBrush(new RectangleF(0f, 0f, W, vh + 1f), Color.FromArgb(va, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), LinearGradientMode.Vertical))
+                    g.FillRectangle(tp, 0f, 0f, W, vh);
+                using (LinearGradientBrush bt = new LinearGradientBrush(new RectangleF(0f, H - vh - 1f, W, vh + 1f), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(va, 0, 0, 0), LinearGradientMode.Vertical))
+                    g.FillRectangle(bt, 0f, H - vh, W, vh);
+            }
+
+            // zoom rush: streaks out from the aim point while the zoom is moving fast
+            float spd = Math.Abs(camVz);
+            if (spd > 0.25f)
+            {
+                int alpha = (int)Math.Min(120, (spd - 0.25f) * 220f);
+                using (Pen rush = new Pen(Color.FromArgb(alpha, 190, 220, 255), 1.2f))
+                    for (int i = 0; i < 36; i++)
+                    {
+                        double ang = i * 0.1745 + Math.Sin(i * 7.3) * 0.08;
+                        float r0 = 90f + (float)((Math.Sin(i * 12.9 + t * 9.0) * 0.5 + 0.5) * 140.0), r1 = r0 + 60f + (float)((Math.Sin(i * 3.1) * 0.5 + 0.5) * 120.0) * Math.Min(2f, spd);
+                        g.DrawLine(rush, camAx + (float)Math.Cos(ang) * r0, camAy + (float)Math.Sin(ang) * r0 * 0.8f, camAx + (float)Math.Cos(ang) * r1, camAy + (float)Math.Sin(ang) * r1 * 0.8f);
+                    }
+            }
+
+            if (zf <= 0.02f) return;
+
+            // the viewfinder: corner brackets that snap in
+            float inset = 26f + (1f - zf) * 60f, len = 54f;
+            using (Pen vf = new Pen(Color.FromArgb((int)(210 * zf), pale), 2f))
+            {
+                g.DrawLines(vf, new[] { new PointF(inset, inset + len), new PointF(inset, inset), new PointF(inset + len, inset) });
+                g.DrawLines(vf, new[] { new PointF(W - inset - len, inset), new PointF(W - inset, inset), new PointF(W - inset, inset + len) });
+                g.DrawLines(vf, new[] { new PointF(inset, H - inset - len), new PointF(inset, H - inset), new PointF(inset + len, H - inset) });
+                g.DrawLines(vf, new[] { new PointF(W - inset - len, H - inset), new PointF(W - inset, H - inset), new PointF(W - inset, H - inset - len) });
+            }
+
+            // a scan line sweeping across the picture
+            float sx = (float)((t * 0.22) % 1.0) * W;
+            using (LinearGradientBrush trail = new LinearGradientBrush(new RectangleF(sx - 180f, 0f, 181f, H), Color.FromArgb(0, 150, 200, 255), Color.FromArgb((int)(34 * zf), 150, 200, 255), LinearGradientMode.Horizontal))
+                g.FillRectangle(trail, sx - 180f, 0f, 180f, H);
+            using (Pen sweep = new Pen(Color.FromArgb((int)(70 * zf), 190, 225, 255), 1f))
+                g.DrawLine(sweep, sx, 0f, sx, H);
+
+            if (zf < 0.35f) return;
+            float zr = Smooth((zf - 0.35f) / 0.65f);
+            // cross hairs through the aim point, with a ruler
+            using (Pen hair = new Pen(Color.FromArgb((int)(46 * zr), rc), 1f))
+            using (Pen tick = new Pen(Color.FromArgb((int)(150 * zr), rc), 1f))
+            {
+                g.DrawLine(hair, 0f, camAy, W, camAy);
+                g.DrawLine(hair, camAx, 0f, camAx, H);
+                for (int i = -12; i <= 12; i++)
+                {
+                    if (i == 0) continue;
+                    float l = i % 5 == 0 ? 9f : 5f;
+                    g.DrawLine(tick, camAx + i * 20f, camAy - l, camAx + i * 20f, camAy + l);
+                    g.DrawLine(tick, camAx - l, camAy + i * 20f, camAx + l, camAy + i * 20f);
+                }
+                // a turning ring round the aim point
+                float rot = (float)(t * 60.0 % 360.0);
+                using (Pen ring = new Pen(Color.FromArgb((int)(170 * zr), rc), 1.6f))
+                    for (int i = 0; i < 4; i++) g.DrawArc(ring, camAx - 64f, camAy - 64f, 128f, 128f, rot + i * 90f, 52f);
+            }
+
+            // where it is looking
+            double lon = vLon0 + (camFx - mapX0) / (cosLat * mapK), lat = vLat1 - (camFy - mapY0) / mapK;
+            double metres = 111320.0 / (mapK * camZ);
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            string[] rd = {
+                "SAT-7  NADIR  LIVE",
+                Math.Abs(lat).ToString("00.0000", ci) + (lat < 0 ? " S   " : " N   ") + Math.Abs(lon).ToString("000.0000", ci) + (lon < 0 ? " W" : " E"),
+                "GROUND " + (metres < 100 ? metres.ToString("0.0", ci) : metres.ToString("0", ci)) + " M/PX   ZOOM " + camZ.ToString("0.0", ci) + "X"
+            };
+            float rw = 0f;
+            foreach (string r in rd) rw = Math.Max(rw, g.MeasureString(r, look.Tiny).Width);
+            float rx = Math.Max(40f, Math.Min(W - rw - 52f, camAx - rw / 2f)), ry = camAy + 84f;
+            using (SolidBrush strip = new SolidBrush(Color.FromArgb((int)(170 * zr), 0, 0, 0)))
+                g.FillRectangle(strip, rx - 8f, ry - 4f, rw + 16f, rd.Length * 16f + 8f);
+            using (SolidBrush tb = new SolidBrush(Color.FromArgb((int)(240 * zr), pale)))
+                for (int i = 0; i < rd.Length; i++) g.DrawString(rd[i], look.Tiny, tb, rx, ry + i * 16f);
+
+            // a zoom ladder on the left edge
+            float gy0 = 160f, gh = 190f;
+            using (Pen gp = new Pen(Color.FromArgb((int)(150 * zr), pale), 1f))
+            using (SolidBrush gb = new SolidBrush(Color.FromArgb((int)(220 * zr), pale)))
+            {
+                g.DrawLine(gp, 12f, gy0, 12f, gy0 + gh);
+                for (int z = 1; z <= 4; z++)
+                {
+                    float yy = gy0 + gh - (z - 1) / 3f * gh;
+                    g.DrawLine(gp, 12f, yy, 20f, yy);
+                    g.DrawString(z + "X", look.Tiny, gb, 20f, yy - 7f);
+                }
+                float my = gy0 + gh - (float)Math.Max(0.0, Math.Min(1.0, (camZ - 1f) / 3f)) * gh;
+                g.FillPolygon(gb, new[] { new PointF(1f, my - 5f), new PointF(10f, my), new PointF(1f, my + 5f) });
+            }
+        }
+
+        // The number the camera is looking at between threats: a tracking box and a short file on it.
+        void DrawScanCard(Graphics g, double t, float ms)
+        {
+            if (scanSubject < 0 || scanSubject >= subjects.Count || incidents.Count > 0) return;
+            float zf = LensAmount();
+            if (zf < 0.6f) return;
+            float fade = Smooth((zf - 0.6f) / 0.4f);
+            Subject s = subjects[scanSubject];
+            PointF p = S(s.X, s.Y);
+            double el = (DateTime.UtcNow - scanStart).TotalSeconds;
+            Color c = theme.ClassColors[s.Cat];
+            Color box = Color.FromArgb((int)(255 * fade), c);
+
+            // the box closes on the subject
+            float h = (16f + 34f * (1f - Smooth((float)(el / 3.0))) + (float)Math.Sin(t * 5.0) * 1.5f) * Math.Max(1f, ms * 0.8f);
+            DrawBrackets(g, box, p.X, p.Y, h);
+
+            float w = 290f, ch = 92f;
+            bool leftSide = p.X > Width * 0.55f;
+            float x = leftSide ? p.X - 40f - w : p.X + 40f, y = p.Y - ch / 2f - 22f;
+            x = Math.Max(8f, Math.Min(Width - w - 8f, x)); y = Math.Max(108f, Math.Min(Height - ch - 8f, y));
+            RectangleF r = new RectangleF(x, y, w, ch);
+
+            // the facial match works up to its result
+            float prog = (float)Math.Max(0.0, Math.Min(1.0, (el - 0.9) / 3.2));
+            bool done = prog >= 1f;
+            string match = prog <= 0f ? "IDENTIFYING..." : "FACIAL MATCH " + (scanMatch * prog).ToString("0.0", CultureInfo.InvariantCulture) + "%" + (done ? "  RECORD LINKED" : "");
+
+            using (Pen lead = new Pen(Color.FromArgb((int)(150 * fade), c), 1f))
+                g.DrawLine(lead, p.X, p.Y, leftSide ? r.Right : r.X, r.Y + r.Height / 2f);
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb((int)(205 * fade), 0, 0, 0)))
+                g.FillRectangle(bg, r);
+            using (Pen edge = new Pen(Color.FromArgb((int)(220 * fade), c), 1.5f))
+                g.DrawRectangle(edge, r.X, r.Y, r.Width, r.Height);
+            using (SolidBrush head = new SolidBrush(Color.FromArgb((int)(255 * fade), c)))
+            {
+                g.DrawString("SUBJECT " + s.Name, look.Tiny, head, r.X + 10f, r.Y + 7f);
+                string st = theme.StateNames[s.Cat];
+                SizeF ss = g.MeasureString(st, look.Tiny);
+                g.DrawString(st, look.Tiny, head, r.Right - ss.Width - 10f, r.Y + 7f);
+            }
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(235 * fade), Theme.Pale)))
+            {
+                g.DrawString("NEAR " + scanPlace + "   CAM " + scanCam.ToString("00"), look.Tiny, b, r.X + 10f, r.Y + 25f);
+                g.DrawString(match, look.Tiny, b, r.X + 10f, r.Y + 41f);
+                g.DrawString(done ? "ASSOCIATES " + scanAssoc + "   " + scanPattern : "CROSS-REFERENCING RECORDS", look.Tiny, b, r.X + 10f, r.Y + 58f);
+            }
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb((int)(255 * fade), c)))
+            {
+                g.FillRectangle(fill, r.X + 10f, r.Bottom - 14f, (r.Width - 20f) * Math.Max(0.02f, prog), 5f);
+            }
+            using (Pen track = new Pen(Color.FromArgb((int)(120 * fade), c), 1f))
+                g.DrawRectangle(track, r.X + 10f, r.Bottom - 14f, r.Width - 20f, 5f);
+        }
+
+        // ------------------------------------------------------------------ threats on the map
+
         // Rings round a new threat, the Machine weighing up the assets, the net closing in, the all clear.
-        void DrawIncidentUnder(Graphics g, Incident inc, double t)
+        void DrawIncidentUnder(Graphics g, Incident inc, double t, float ms)
         {
             Subject s = subjects[inc.Subject];
+            PointF c0 = S(s.X, s.Y);
             double el = (DateTime.UtcNow - inc.StageStart).TotalSeconds;
             if (inc.Stage == 0)
             {
                 for (int k = 0; k < 3; k++)
                 {
-                    float r = (float)((el * 80.0 + k * 45.0) % 135.0);
-                    using (Pen p = new Pen(Color.FromArgb((int)(180 * (1.0 - r / 135.0)), Theme.Red), 2f))
-                        g.DrawEllipse(p, s.X - r, s.Y - r, r * 2f, r * 2f);
+                    float f = (float)((el * 80.0 + k * 45.0) % 135.0);
+                    float r = f * ms;
+                    using (Pen p = new Pen(Color.FromArgb((int)(180 * (1.0 - f / 135.0)), Theme.Red), 2f))
+                        g.DrawEllipse(p, c0.X - r, c0.Y - r, r * 2f, r * 2f);
                 }
                 // the Machine locks on: long cross hairs through the threat
-                float len = (float)Math.Min(1.0, el / 0.8) * 90f;
+                float len = (float)Math.Min(1.0, el / 0.8) * 90f * ms;
                 using (Pen cross = new Pen(Color.FromArgb(170, Theme.Red), 1f))
                 {
-                    g.DrawLine(cross, s.X - len, s.Y, s.X + len, s.Y);
-                    g.DrawLine(cross, s.X, s.Y - len, s.X, s.Y + len);
+                    g.DrawLine(cross, c0.X - len, c0.Y, c0.X + len, c0.Y);
+                    g.DrawLine(cross, c0.X, c0.Y - len, c0.X, c0.Y + len);
                 }
             }
             else if (inc.Stage == 1)
             {
+                float a = 24f * ms;
                 using (Pen p = new Pen(Color.FromArgb(200, Theme.Amber), 2f))
                 {
-                    g.DrawArc(p, s.X - 24f, s.Y - 24f, 48f, 48f, (float)(t * 200 % 360), 90f);
-                    g.DrawArc(p, s.X - 24f, s.Y - 24f, 48f, 48f, (float)(t * 200 % 360) + 180f, 90f);
+                    g.DrawArc(p, c0.X - a, c0.Y - a, a * 2f, a * 2f, (float)(t * 200 % 360), 90f);
+                    g.DrawArc(p, c0.X - a, c0.Y - a, a * 2f, a * 2f, (float)(t * 200 % 360) + 180f, 90f);
                 }
                 // the assets being weighed up, with how far each one is
                 using (Pen dash = new Pen(Color.FromArgb(140, Theme.Blue), 1.2f))
@@ -889,32 +1358,33 @@ namespace Lock
                     foreach (int ci in inc.Candidates)
                     {
                         Subject c = subjects[ci];
-                        g.DrawLine(dash, s.X, s.Y, c.X, c.Y);
-                        g.DrawString(Km(Gap(s.X, s.Y, c.X, c.Y)).ToString("0") + " KM", look.Tiny, tb, (s.X + c.X) / 2f + 4f, (s.Y + c.Y) / 2f - 14f);
+                        PointF pc = S(c.X, c.Y);
+                        g.DrawLine(dash, c0, pc);
+                        g.DrawString(Km(Gap(s.X, s.Y, c.X, c.Y)).ToString("0") + " KM", look.Tiny, tb, (c0.X + pc.X) / 2f + 4f, (c0.Y + pc.Y) / 2f - 14f);
                     }
                 }
             }
             else if (inc.Stage == 3)
             {
                 // the net closes: rings shrink onto the threat and a reticle locks on
-                float r = 52f - 44f * inc.Pct;
+                float r = (52f - 44f * inc.Pct) * ms;
                 using (Pen p = new Pen(Color.FromArgb(210, Theme.Blue), 2f))
                 {
-                    g.DrawEllipse(p, s.X - r, s.Y - r, r * 2f, r * 2f);
-                    g.DrawEllipse(p, s.X - r * 0.6f, s.Y - r * 0.6f, r * 1.2f, r * 1.2f);
+                    g.DrawEllipse(p, c0.X - r, c0.Y - r, r * 2f, r * 2f);
+                    g.DrawEllipse(p, c0.X - r * 0.6f, c0.Y - r * 0.6f, r * 1.2f, r * 1.2f);
                 }
                 using (Pen cross = new Pen(Color.FromArgb(220, Color.White), 1.5f))
                 {
                     float o = r + 8f;
-                    g.DrawLine(cross, s.X - o, s.Y, s.X - o + 10f, s.Y); g.DrawLine(cross, s.X + o, s.Y, s.X + o - 10f, s.Y);
-                    g.DrawLine(cross, s.X, s.Y - o, s.X, s.Y - o + 10f); g.DrawLine(cross, s.X, s.Y + o, s.X, s.Y + o - 10f);
+                    g.DrawLine(cross, c0.X - o, c0.Y, c0.X - o + 10f, c0.Y); g.DrawLine(cross, c0.X + o, c0.Y, c0.X + o - 10f, c0.Y);
+                    g.DrawLine(cross, c0.X, c0.Y - o, c0.X, c0.Y - o + 10f); g.DrawLine(cross, c0.X, c0.Y + o, c0.X, c0.Y + o - 10f);
                 }
             }
             else if (inc.Stage == 4)
             {
-                float r = (float)(el * 40.0);
+                float r = (float)(el * 40.0) * ms;
                 using (Pen p = new Pen(Color.FromArgb((int)Math.Max(0, 220 - el * 50), Theme.Green), 2f))
-                    g.DrawEllipse(p, s.X - r, s.Y - r, r * 2f, r * 2f);
+                    g.DrawEllipse(p, c0.X - r, c0.Y - r, r * 2f, r * 2f);
             }
         }
 
@@ -926,16 +1396,19 @@ namespace Lock
             {
                 int full = (int)Math.Floor(Math.Min(upTo, path.Count - 1));
                 for (int i = 0; i < full && i + 1 < path.Count; i++)
-                    g.DrawLine(p, subjects[path[i]].X, subjects[path[i]].Y, subjects[path[i + 1]].X, subjects[path[i + 1]].Y);
+                {
+                    PointF a = S(subjects[path[i]].X, subjects[path[i]].Y), b = S(subjects[path[i + 1]].X, subjects[path[i + 1]].Y);
+                    if (!SegOff(a, b)) g.DrawLine(p, a, b);
+                }
                 if (full + 1 < path.Count)
                 {
                     PointF head = OnPath(path, upTo);
-                    g.DrawLine(p, subjects[path[full]].X, subjects[path[full]].Y, head.X, head.Y);
+                    g.DrawLine(p, S(subjects[path[full]].X, subjects[path[full]].Y), S(head.X, head.Y));
                 }
             }
         }
 
-        void DrawAgent(Graphics g, Agent a, double t)
+        void DrawAgent(Graphics g, Agent a, double t, float ms)
         {
             Color c = Theme.Blue;
             // the way it has come, and the way still to go
@@ -945,30 +1418,38 @@ namespace Lock
                 ahead.DashStyle = DashStyle.Dot;
                 int from = (int)Math.Ceiling(a.T);
                 for (int i = Math.Max(0, from); i + 1 < a.Path.Count; i++)
-                    g.DrawLine(ahead, subjects[a.Path[i]].X, subjects[a.Path[i]].Y, subjects[a.Path[i + 1]].X, subjects[a.Path[i + 1]].Y);
+                {
+                    PointF pa = S(subjects[a.Path[i]].X, subjects[a.Path[i]].Y), pb = S(subjects[a.Path[i + 1]].X, subjects[a.Path[i + 1]].Y);
+                    if (!SegOff(pa, pb)) g.DrawLine(ahead, pa, pb);
+                }
             }
-            PointF p = OnPath(a.Path, a.T);
-            using (SolidBrush glow = new SolidBrush(Color.FromArgb(60, c))) g.FillEllipse(glow, p.X - 13f, p.Y - 13f, 26f, 26f);
-            PointF[] diamond = { new PointF(p.X, p.Y - 7f), new PointF(p.X + 7f, p.Y), new PointF(p.X, p.Y + 7f), new PointF(p.X - 7f, p.Y) };
+            PointF w = OnPath(a.Path, a.T);
+            PointF p = S(w.X, w.Y);
+            if (p.X < -80 || p.X > Width + 80 || p.Y < -80 || p.Y > Height + 80) return;
+            float d = 7f * ms;
+            using (SolidBrush glow = new SolidBrush(Color.FromArgb(60, c))) g.FillEllipse(glow, p.X - d * 1.85f, p.Y - d * 1.85f, d * 3.7f, d * 3.7f);
+            PointF[] diamond = { new PointF(p.X, p.Y - d), new PointF(p.X + d, p.Y), new PointF(p.X, p.Y + d), new PointF(p.X - d, p.Y) };
             using (SolidBrush fill = new SolidBrush(c)) g.FillPolygon(fill, diamond);
             using (Pen edge = new Pen(Color.White, 1.5f)) g.DrawPolygon(edge, diamond);
             string label = a.Label + (a.Returning ? "  RETURNING" : a.Arrived ? "  ON SITE" : "  ETA " + EtaText(a));
             SizeF ls = g.MeasureString(label, look.Tiny);
             using (SolidBrush strip = new SolidBrush(Color.FromArgb(160, 0, 0, 0)))
-                g.FillRectangle(strip, p.X + 11f, p.Y - 8f, ls.Width - 2f, 15f);
+                g.FillRectangle(strip, p.X + d + 4f, p.Y - 8f, ls.Width - 2f, 15f);
             using (SolidBrush b = new SolidBrush(Color.FromArgb(240, 170, 210, 255)))
-                g.DrawString(label, look.Tiny, b, p.X + 12f, p.Y - 8f);
+                g.DrawString(label, look.Tiny, b, p.X + d + 5f, p.Y - 8f);
         }
 
         // A card by each threat: what it is, where, how sure the Machine is and how the response is going.
         void DrawIncidentCard(Graphics g, Incident inc, List<RectangleF> placed)
         {
             Subject s = subjects[inc.Subject];
+            PointF sp = S(s.X, s.Y);
             Color sc = StageColor(inc.Stage);
             float w = 290f, h = 92f;
-            bool leftSide = s.X > gx0 + (gx1 - gx0) * 0.55f;
-            float x = leftSide ? s.X - 34f - w : s.X + 34f, y = s.Y - h / 2f - 22f;
-            x = Math.Max(gx0 + 4f, Math.Min(gx1 - w - 4f, x));
+            float mx0 = Math.Max(0f, gx0), mx1 = Math.Min(Width, gx1);
+            bool leftSide = sp.X > mx0 + (mx1 - mx0) * 0.55f;
+            float x = leftSide ? sp.X - 34f - w : sp.X + 34f, y = sp.Y - h / 2f - 22f;
+            x = Math.Max(mx0 + 4f, Math.Min(mx1 - w - 4f, x));
             y = Math.Max(108f, Math.Min(mapBottom - h, y));
             RectangleF r = new RectangleF(x, y, w, h);
             for (int guard = 0; guard < 6; guard++)
@@ -1002,7 +1483,7 @@ namespace Lock
             else overall = 1f;
 
             using (Pen lead = new Pen(Color.FromArgb(150, sc), 1f))
-                g.DrawLine(lead, s.X, s.Y, leftSide ? r.Right : r.X, r.Y + r.Height / 2f);
+                g.DrawLine(lead, sp.X, sp.Y, leftSide ? r.Right : r.X, r.Y + r.Height / 2f);
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(205, 0, 0, 0)))
                 g.FillRectangle(bg, r);
             using (Pen edge = new Pen(Color.FromArgb(220, sc), 1.5f))
