@@ -99,40 +99,6 @@ namespace HackerLock
     {
         public RegistryScene(SaverForm form) : base(form) { }
 
-        // a scope: a sweep goes round and the numbers that matter light up as it passes them
-        void Radar(Graphics g, RectangleF a, DateTime utc)
-        {
-            float rad = Math.Min(a.Width, a.Height) / 2f - 4f, cx = a.X + a.Width / 2f, cy = a.Y + a.Height / 2f;
-            double t = (utc - Globe.T0).TotalSeconds;
-            float sweep = (float)(t * 1.1 % (2 * Math.PI));
-            using (Pen rp = new Pen(Color.FromArgb(70, 120, 255, 190), 1f))
-            {
-                for (int i = 1; i <= 4; i++) g.DrawEllipse(rp, cx - rad * i / 4f, cy - rad * i / 4f, rad * i / 2f, rad * i / 2f);
-                g.DrawLine(rp, cx - rad, cy, cx + rad, cy); g.DrawLine(rp, cx, cy - rad, cx, cy + rad);
-            }
-            for (int k = 0; k < 30; k++)
-            {
-                float ang = sweep - k * 0.03f;
-                using (Pen sp = new Pen(Color.FromArgb(Math.Max(0, 120 - k * 4), 120, 255, 190), 2f)) g.DrawLine(sp, cx, cy, cx + (float)Math.Cos(ang) * rad, cy + (float)Math.Sin(ang) * rad);
-            }
-            foreach (WMark m in gl.Marks)
-            {
-                float ang = Hash(m.Id, 1, 7) * 6.2832f, d = 0.2f + 0.78f * Hash(m.Id, 2, 7);
-                if (m.Moving) { ang += (float)(t * 0.05); }
-                float since = ((sweep - ang) % 6.2832f + 6.2832f) % 6.2832f;
-                int al = Math.Max(0, Math.Min(255, (int)(255 * Math.Max(0.15f, 1f - since / 5f))));
-                Color c = m.Cat == 2 ? Pal.Red : utc < m.TrackUntil ? Color.White : Pal.Yellow;
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(al, c))) g.FillEllipse(b, cx + (float)Math.Cos(ang) * rad * d - 3f, cy + (float)Math.Sin(ang) * rad * d - 3f, 6f, 6f);
-            }
-            foreach (Unit u in gl.Units)
-            {
-                float ang = Hash(u.Id, 3, 9) * 6.2832f, d = 0.15f + 0.8f * Hash(u.Id, 4, 9);
-                float since = ((sweep - ang) % 6.2832f + 6.2832f) % 6.2832f;
-                int al = Math.Max(0, Math.Min(255, (int)(255 * Math.Max(0.15f, 1f - since / 5f))));
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(al, Pal.Blue))) g.FillRectangle(b, cx + (float)Math.Cos(ang) * rad * d - 2.5f, cy + (float)Math.Sin(ang) * rad * d - 2.5f, 5f, 5f);
-            }
-        }
-
         // how busy each part of the world is over the last 24 hours (the last column is now)
         void Heat(Graphics g, RectangleF r, DateTime utc)
         {
@@ -189,29 +155,32 @@ namespace HackerLock
                 }
             }
 
-            int relevant = 0, threat = 0, tracked = 0;
-            foreach (WMark m in gl.Marks) { if (m.Cat == 2) threat++; else relevant++; if (utc < m.TrackUntil) tracked++; }
+            // what the Machine already owns, counting up all the time
             RectangleF r = new RectangleF(40f, 460f, 620f, 250f);
-            Panel(g, r, "WHO MATTERS");
-            string[] nm = { "RELEVANT", "TRACKING NOW", "THREAT", "ASSET" };
-            int[] vals = { relevant, tracked, threat, gl.Units.Count };
-            Color[] cc = { Pal.Yellow, Color.White, Pal.Red, Pal.Blue };
-            for (int i = 0; i < 4; i++)
+            Panel(g, r, "SYSTEMS UNDER MY CONTROL");
+            string[] nm = { "HANDSETS ROOTED", "CAMERAS HIJACKED", "VEHICLES COMPROMISED", "TRAFFIC SIGNALS OVERRIDDEN", "BUILDINGS ACCESSED", "ENCRYPTED CHANNELS READ" };
+            double[] baseV = { 3114872, 1908331, 412907, 902114, 88231, 5120344 };
+            double[] rate = { 41, 23, 5, 11, 1.2, 64 };
+            double t0 = (utc - Globe.T0).TotalSeconds;
+            Color[] cc = { Pal.Green, Pal.Green, Pal.Yellow, Pal.Green, Pal.Yellow, Pal.Pale };
+            for (int i = 0; i < 6; i++)
             {
-                float y = r.Y + 44f + i * 46f;
+                float y = r.Y + 38f + i * 34f;
+                long v = (long)(baseV[i] + rate[i] * t0 + Math.Sin(t0 * 0.7 + i) * rate[i] * 3.0);
                 using (SolidBrush b = new SolidBrush(cc[i]))
                 {
                     g.DrawString(nm[i], look.Small, b, r.X + 20f, y);
-                    g.FillRectangle(b, r.X + 170f, y + 4f, Math.Max(2f, Math.Min(110f, vals[i] * 7f)), 12f);
-                    g.DrawString(vals[i].ToString("N0", ci), look.Small, b, r.X + 300f, y);
+                    string val = v.ToString("N0", ci);
+                    SizeF sz = g.MeasureString(val, look.Small);
+                    g.DrawString(val, look.Small, b, r.Right - sz.Width - 20f, y);
+                    g.FillRectangle(b, r.X + 20f, y + 22f, (r.Width - 40f) * (float)Math.Min(1.0, 0.35 + 0.6 * (v % 977) / 977.0), 2f);
                 }
             }
-            Radar(g, new RectangleF(r.X + 350f, r.Y + 34f, 250f, 205f), utc);
 
             RectangleF p = new RectangleF(40f, 730f, 620f, 320f);
             float sum = 0f;
             foreach (float v in gl.RiskVal) sum += v;
-            Panel(g, p, "PREDICTED VIOLENT EVENTS, NEXT HOUR, WORLDWIDE:  " + ((int)(sum * 2.2f)));
+            Panel(g, p, "LIVE INTRUSIONS BY CITY  //  " + ((int)(sum * 410f)) + " SESSIONS");
             for (int i = 0; i < gl.RiskCity.Length; i++)
             {
                 float y = p.Y + 36f + i * 34f;
@@ -223,17 +192,17 @@ namespace HackerLock
                     g.DrawString(name.Length > 24 ? name.Substring(0, 24) : name, look.Small, b, p.X + 24f, y);
                     g.DrawRectangle(Pens.DimGray, p.X + 280f, y + 3f, 230f, 12f);
                     g.FillRectangle(b, p.X + 281f, y + 4f, 228f * risk / 100f, 11f);
-                    g.DrawString(((int)risk) + "%", look.Small, b, p.X + 530f, y);
+                    g.DrawString(((int)(risk * 41f)).ToString("N0", ci), look.Small, b, p.X + 520f, y);
                 }
             }
 
             RectangleF rel = new RectangleF(700f, 100f, W - 740f, 372f);
-            Panel(g, rel, "RELEVANT NUMBERS NOW  //  " + gl.Marks.Count);
+            Panel(g, rel, "TARGET QUEUE  //  " + gl.Marks.Count);
             using (SolidBrush hd = new SolidBrush(Pal.Muted))
             {
                 g.DrawString("SUBJECT", look.Tiny, hd, rel.X + 14f, rel.Y + 34f);
                 g.DrawString("NUMBER", look.Tiny, hd, rel.X + 150f, rel.Y + 34f);
-                g.DrawString("ROLE", look.Tiny, hd, rel.X + 290f, rel.Y + 34f);
+                g.DrawString("STATUS", look.Tiny, hd, rel.X + 290f, rel.Y + 34f);
                 g.DrawString("LAST SEEN", look.Tiny, hd, rel.X + 520f, rel.Y + 34f);
                 g.DrawString("FLAGGED", look.Tiny, hd, rel.Right - 250f, rel.Y + 34f);
                 g.DrawString("SCORE", look.Tiny, hd, rel.Right - 100f, rel.Y + 34f);
@@ -249,7 +218,7 @@ namespace HackerLock
                 {
                     g.DrawString(mk.Label, look.Small, b, rel.X + 14f, y);
                     g.DrawString(mk.Number, look.Small, b, rel.X + 150f, y);
-                    g.DrawString(mk.Role, look.Small, b, rel.X + 290f, y);
+                    g.DrawString(mk.Score >= 85 ? "OWNED" : mk.Score >= 70 ? "BREACHING" : "QUEUED", look.Small, b, rel.X + 290f, y);
                     string wh = mk.Moving ? "IN TRANSIT TO " + gl.Name(mk.To) : mk.Where;
                     g.DrawString(wh.Length > 36 ? wh.Substring(0, 36) : wh, look.Small, b, rel.X + 520f, y);
                     g.DrawString(ago + " S AGO", look.Small, b, rel.Right - 250f, y);
@@ -354,21 +323,37 @@ namespace HackerLock
             Chart(g, new RectangleF(40f, 640f, 900f, 130f), "SPEED KM/H", sp, Pal.Amber, "");
 
             RectangleF h = new RectangleF(980f, 100f, W - 1020f, 250f);
-            Panel(g, h, "FOLLOWED TODAY  //  " + w.Followed);
-            for (int i = 0; i < w.SubHistory.Count && i < 7; i++)
+            Panel(g, h, "SYSTEMS UNDER MY CONTROL" + (s == null ? "" : "  //  " + s.Label));
+            if (s != null)
             {
-                string line = w.SubHistory[i];
-                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString(line.Length > 92 ? line.Substring(0, 92) : line, look.Small, b, h.X + 14f, h.Y + 36f + i * 26f);
+                int n = Math.Min(s.Hacks.Count, 7);
+                for (int i = 0; i < n; i++)
+                {
+                    Hack hk = s.Hacks[s.Hacks.Count - n + i];
+                    float ry = h.Y + 36f + i * 29f;
+                    bool owned = hk.State == 2;
+                    using (SolidBrush b = new SolidBrush(owned ? Pal.Green : Pal.Amber))
+                    {
+                        g.DrawString(hk.Name, look.Small, b, h.X + 14f, ry);
+                        g.DrawString(owned ? "OWNED  " + hk.Detail : "BREAKING IN " + (int)(hk.Pct(now) * 100f) + "%", look.Small, b, h.X + 240f, ry);
+                    }
+                }
             }
             RectangleF sg = new RectangleF(980f, 370f, W - 1020f, 250f);
-            Panel(g, sg, "CAMERA MATCHES  //  " + w.Cams.Count + " CAMERAS ONLINE");
+            Panel(g, sg, "CAMERAS HIJACKED  //  " + w.Cams.Count + " CAMERAS ONLINE");
             for (int i = 0; i < w.Sightings.Count && i < 8; i++)
             {
                 Sighting s0 = w.Sightings[i];
                 string line = s0.At.ToString("HH:mm:ss") + "  CAM " + s0.CamId.ToString("00") + "  " + s0.Subject + "  " + s0.Match.ToString("0.0", ci) + "%  " + s0.Where;
                 using (SolidBrush b = new SolidBrush(Pal.Yellow)) g.DrawString(line.Length > 96 ? line.Substring(0, 96) : line, look.Small, b, sg.X + 14f, sg.Y + 36f + i * 26f);
             }
-            Chart(g, new RectangleF(980f, 640f, W - 1020f, 130f), Globe.SerNames[1], gl.Ser[1], Color.FromArgb(110, 230, 255), "");
+            RectangleF hist = new RectangleF(980f, 640f, W - 1020f, 130f);
+            Panel(g, hist, "FOLLOWED TODAY  //  " + w.Followed);
+            for (int i = 0; i < w.SubHistory.Count && i < 3; i++)
+            {
+                string line = w.SubHistory[i];
+                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString(line.Length > 92 ? line.Substring(0, 92) : line, look.Small, b, hist.X + 14f, hist.Y + 36f + i * 26f);
+            }
             f.DrawFeed(g, w.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 40, 790, W - 80, 11);
             f.DrawHud(g);
             f.DrawBanner(g);
