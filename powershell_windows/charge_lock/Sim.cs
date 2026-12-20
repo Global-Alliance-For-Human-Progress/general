@@ -68,6 +68,7 @@ namespace ChargeLock
         public float WaitedMin;           // how long it waited for a connector, in minutes
         public float Px, Py, Tx, Ty, Move;   // moving between two places at a station: from, to, how far (0..1)
         public int Paint;
+        public bool Net;                  // a driver of the rest of the network: only seen at a charge point, never on the streets
     }
 
     // one connector (a plug) at a charging station
@@ -89,6 +90,10 @@ namespace ChargeLock
         public string Id, Name, Title;
         public float X, Y;
         public int Cap, Node;
+        public bool Gen;                  // made up to fill the network (the real stations come from the map)
+        public float Pop = 1f;            // how busy this place is compared with the others
+        public int VQ;                    // drivers of the network waiting for a connector here
+        public int QN { get { return Queue.Count + VQ; } }
         public Conn[] Cn;
         public readonly List<Car> Queue = new List<Car>();
         public int Reserved;              // cars on their way here
@@ -120,6 +125,7 @@ namespace ChargeLock
 
     partial class Sim
     {
+        public const int ChargePoints = 23599, FleetDrivers = 309846;   // every charge point and every driver of the network
         public const float TS = 1.5f;     // streets: cars run a little faster than real time
         public readonly City City;
         public readonly RoadGraph G;
@@ -183,7 +189,7 @@ namespace ChargeLock
             warming = true;
             DateTime v = DateTime.UtcNow;
             last = v; nextSecond = v; nextFault = v.AddSeconds(8); nextStream = v; nextFeed = v.AddSeconds(2); nextFeedLine = v;
-            double dtw = Math.Max(0.25, WarmSeconds / Speed / 9000.0);
+            double dtw = Math.Max(0.8, WarmSeconds / Speed / 9000.0);   // coarse steps: a network of this size has to be run through its day quickly
             int steps = (int)Math.Ceiling(WarmSeconds / Speed / dtw);
             for (int i = 0; i < steps; i++) { v = v.AddMilliseconds(dtw * 1000.0); Step(v, (float)dtw); }
             warming = false;
@@ -215,26 +221,44 @@ namespace ChargeLock
                 s.X = c.X; s.Y = c.Y; s.Cap = Math.Max(1, Math.Min(40, c.Cap)); s.Name = c.Name ?? "";
                 list.Add(s);
             }
-            // a city with few charging stations on the map gets some more, at random corners of the street network
-            int extra = Math.Max(0, 24 - list.Count);
-            for (int i = 0; i < extra && G.CarNodes.Count > 0; i++)
-            {
-                int n = G.CarNodes[rnd.Next(G.CarNodes.Count)];
-                Site s = new Site();
-                s.X = G.NX[n]; s.Y = G.NY[n]; s.Cap = new[] { 2, 2, 2, 4, 6, 8, 12 }[rnd.Next(7)]; s.Name = Brands[rnd.Next(Brands.Length)];
-                list.Add(s);
-            }
             List<Site> ok = new List<Site>();
+            int have = 0;
             foreach (Site s in list)
             {
                 s.Node = G.Nearest(s.X, s.Y, 1, true);
                 if (s.Node < 0) continue;
+                ok.Add(s); have += s.Cap;
+            }
+            // The rest of the network: public charge points all over the city, in small groups on the streets and in
+            // bigger ones at car parks and hubs, until the whole network has exactly ChargePoints charge points.
+            int[] sizes = { 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4, 4, 6, 6, 8, 8, 12, 16, 24, 40 };
+            int need = ChargePoints - have;
+            for (int guard = 0; need > 0 && G.CarNodes.Count > 0 && guard < 40000; guard++)
+            {
+                int n;
+                if (rnd.Next(100) < 80 && City.Buildings.Count > 0)
+                {
+                    Poly bl = City.Buildings[rnd.Next(City.Buildings.Count)];
+                    n = G.Nearest(bl.Cx, bl.Cy, 1, true);
+                    if (n < 0) continue;
+                }
+                else n = G.CarNodes[rnd.Next(G.CarNodes.Count)];
+                Site s = new Site();
+                s.Gen = true; s.Node = n;
+                s.X = G.NX[n] + (float)(rnd.NextDouble() * 28.0 - 14.0); s.Y = G.NY[n] + (float)(rnd.NextDouble() * 28.0 - 14.0);
+                s.Cap = Math.Min(need, sizes[rnd.Next(sizes.Length)]);
+                s.Name = rnd.Next(100) < 30 ? "" : Brands[rnd.Next(Brands.Length)];
+                s.Pop = 0.4f + 1.3f * (float)Math.Pow(rnd.NextDouble(), 1.5);
+                ok.Add(s); need -= s.Cap;
+            }
+            for (int i = 0; i < ok.Count; i++)
+            {
+                Site s = ok[i];
                 string place = City.NearestPlace(s.X, s.Y), street = G.StreetAt(s.Node);
                 string where = street.Length > 0 ? street : place;
                 s.Title = s.Name.Length == 0 ? where : s.Name.ToUpperInvariant() + (s.Name.Length <= 14 ? " " + where : "");
-                s.Id = Code + "-" + (1000 + (ok.Count * 7919 + 13) % 9000);
+                s.Id = Code + "-" + (10000 + (i * 7919 + 13) % 90000);
                 MakeConnectors(s);
-                ok.Add(s);
             }
             Sites = ok.ToArray();
         }
@@ -247,7 +271,8 @@ namespace ChargeLock
             for (int j = 0; j < n; j++)
             {
                 Conn c = new Conn();
-                if (n >= 13) { c.Dc = j % 4 == 0; c.MaxKw = c.Dc ? 150f : 22f; }
+                if (s.Gen) { c.Dc = n >= 4 && j % 8 == 0; c.MaxKw = c.Dc ? (n >= 12 ? 150f : 50f) : 22f; }
+                else if (n >= 13) { c.Dc = j % 4 == 0; c.MaxKw = c.Dc ? 150f : 22f; }
                 else if (n >= 6) { c.Dc = j < n / 2; c.MaxKw = c.Dc ? 150f : 22f; }
                 else if (n >= 3) { c.Dc = true; c.MaxKw = 50f; }
                 else { c.Dc = false; c.MaxKw = 22f; }
@@ -288,7 +313,7 @@ namespace ChargeLock
         {
             int conns = 0;
             foreach (Site s in Sites) conns += s.Cn.Length;
-            int nCars = Math.Max(300, Math.Min(900, (int)(conns * 2.0) + 150));
+            int nCars = 1400;   // the drivers you see on the streets: a sample of the whole fleet
             Cars = new Car[nCars];
             for (int i = 0; i < nCars; i++) Cars[i] = NewCar();
         }
@@ -426,6 +451,7 @@ namespace ChargeLock
             double dSim = dt * Speed;
             SimSec += dSim;
             RollHour();
+            rhoNow = Rho(Hour);
 
             foreach (Car m in Cars) MoveCar(m, dt, dSim);
             StepSites(now, dt, dSim);
@@ -465,6 +491,56 @@ namespace ChargeLock
             return lim * curve;
         }
 
+        // ------------------------------------------------------------------ the rest of the network
+
+        // Every charge point has drivers, not only the ones on the streets of the map: at each station other drivers of
+        // the network arrive so that about the share of its connectors that the hour calls for is in use. They plug in,
+        // charge along the same curve and leave. At a full station a few of them wait.
+        void StepNet(Site s, int si, double dSim, int slot)
+        {
+            int n = s.Cn.Length, busy = 0, free = 0;
+            for (int j = 0; j < n; j++) { Conn c = s.Cn[j]; if (c.Car != null) busy++; else if (c.State == 0) free++; }
+            double want = Math.Min(0.97, rhoNow * s.Pop * (1.0 + 0.12 * Math.Sin(SimSec * 0.0009 + si * 1.7)));
+            double tgt = want * n;
+            if (free == 0)
+            {
+                if (s.VQ < 3 && want > 0.9 && rnd.NextDouble() < dSim / 900.0) s.VQ++;
+            }
+            else if (s.VQ > 0 && s.Queue.Count == 0)
+            {
+                s.VQ--;
+                StartNet(s, si, slot, 3.0 + rnd.NextDouble() * 15.0);
+                return;
+            }
+            if (s.VQ > 0 && rnd.NextDouble() < dSim / 1200.0) { s.VQ--; HrGaveUp[slot]++; }
+            if (free > 0 && s.VQ == 0 && s.Queue.Count == 0 && busy < tgt && rnd.NextDouble() < Math.Min(1.0, (tgt - busy) * dSim / 200.0))
+                StartNet(s, si, slot, 0.0);
+        }
+
+        void StartNet(Site s, int si, int slot, double waitedMin)
+        {
+            int pick = -1, nf = 0;
+            for (int j = 0; j < s.Cn.Length; j++)
+            {
+                Conn c = s.Cn[j];
+                if (c.State == 0 && c.Car == null) { nf++; if (rnd.Next(nf) == 0) pick = j; }
+            }
+            if (pick < 0) return;
+            Car m = new Car();
+            m.Net = true; m.State = 6;
+            m.Id = rnd.Next(1000, 9999);
+            m.Plate = PlatePrefix + " " + rnd.Next(100000, 999999);
+            m.Paint = rnd.Next(6);
+            Profile(m);
+            Conn cn = s.Cn[pick];
+            // a fast charger gets the drivers that can take it and need it
+            m.Soc = cn.Dc ? 0.06f + (float)rnd.NextDouble() * 0.32f : 0.1f + (float)rnd.NextDouble() * 0.55f;
+            m.ArrivedAt = SimSec - waitedMin * 60.0;
+            m.X = s.X - s.Hw - 4f; m.Y = s.Y;
+            HrArr[slot]++;
+            Plug(m, s, si, pick);
+        }
+
         void StepSites(DateTime now, float dt, double dSim)
         {
             double dh = dSim / 3600.0;
@@ -472,6 +548,7 @@ namespace ChargeLock
             for (int si = 0; si < Sites.Length; si++)
             {
                 Site s = Sites[si];
+                StepNet(s, si, dSim, slot);
                 // connectors that were out of service come back
                 for (int cj = 0; cj < s.Cn.Length; cj++)
                 {
@@ -479,8 +556,9 @@ namespace ChargeLock
                     if (c.State == 2 && SimSec >= c.FaultUntil)
                     {
                         c.State = 0; c.FaultKind = "";
-                        AddFeed("[OK] " + s.Id + "*" + (cj + 1) + " " + Clip(s.Title, 26) + " BACK IN SERVICE");
-                        AddStream("[OCPP] <- StatusNotification " + s.Id + "*" + (cj + 1) + " Available");
+                        if (!s.Gen) AddFeed("[OK] " + s.Id + "*" + (cj + 1) + " " + Clip(s.Title, 26) + " BACK IN SERVICE");
+                        else FeedLine("[OK] " + s.Id + "*" + (cj + 1) + " " + Clip(s.Title, 26) + " BACK IN SERVICE", 0.1);
+                        if (!s.Gen || rnd.Next(6) == 0) AddStream("[OCPP] <- StatusNotification " + s.Id + "*" + (cj + 1) + " Available");
                     }
                 }
                 // cars pulling into their bay
@@ -495,9 +573,9 @@ namespace ChargeLock
                     {
                         m.State = 4; m.SessStart = SimSec; m.Frozen = true;
                         RecordStart(s, m, slot);
-                        Pulses.Add(MakePulse(si, 0));
-                        AddStream("[OCPP] <- StartTransaction " + s.Id + "*" + (cj + 1) + " idTag RFID-" + rnd.Next(0x100000, 0xFFFFFF).ToString("X6") + " meterStart " + rnd.Next(1000, 90000));
-                        FeedLine("[OK] " + m.Plate + " PLUGGED IN AT " + Clip(s.Title, 26) + " *" + (cj + 1) + "  " + (int)Math.Round(m.Soc * 100f) + "% " + (c.Dc ? "DC" : "AC"), 0.5);
+                        if (!m.Net || rnd.Next(12) == 0) Pulses.Add(MakePulse(si, 0));
+                        if (!m.Net || rnd.Next(12) == 0) AddStream("[OCPP] <- StartTransaction " + s.Id + "*" + (cj + 1) + " idTag RFID-" + rnd.Next(0x100000, 0xFFFFFF).ToString("X6") + " meterStart " + rnd.Next(1000, 90000));
+                        FeedLine("[OK] " + m.Plate + " PLUGGED IN AT " + Clip(s.Title, 26) + " *" + (cj + 1) + "  " + (int)Math.Round(m.Soc * 100f) + "% " + (c.Dc ? "DC" : "AC"), m.Net ? 0.04 : 0.5);
                     }
                 }
                 // the line of waiting cars
@@ -590,7 +668,7 @@ namespace ChargeLock
         }
 
         // cars that have finished and drive out of the bay back to the street
-        readonly List<Car> leaving = new List<Car>();
+        public readonly List<Car> leaving = new List<Car>();
 
         void StepLeaving(float dt)
         {
@@ -602,6 +680,7 @@ namespace ChargeLock
                 if (m.Move >= 1f)
                 {
                     leaving.RemoveAt(i);
+                    if (m.Net) { m.State = 6; m.Site = -1; continue; }
                     m.State = 0; m.Site = -1; m.Conn = -1; m.Frozen = false; m.Arrived = false; m.Path = null; m.Cur = 0f; m.Wait = 0f;
                     int next = PickCar(m.A, -1);
                     SetSegment(m, m.A, next < 0 ? m.A : next, true);
@@ -641,13 +720,13 @@ namespace ChargeLock
             c.Car = null; c.Kw = 0f; c.Demand = 0f;
             if (c.State == 1) c.State = 0;
             int cj = Array.IndexOf(s.Cn, c);
-            AddStream("[OCPP] <- StopTransaction " + s.Id + "*" + (cj + 1) + " " + m.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh meterStop " + rnd.Next(1000, 90000));
+            if (!m.Net || rnd.Next(12) == 0) AddStream("[OCPP] <- StopTransaction " + s.Id + "*" + (cj + 1) + " " + m.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh meterStop " + rnd.Next(1000, 90000));
             msgAcc += 2;
-            Pulses.Add(MakePulse(si, 1));
+            if (!m.Net || rnd.Next(12) == 0) Pulses.Add(MakePulse(si, 1));
             if (done)
             {
                 RecordDone(s, m, c);
-                FeedLine("[OK] " + m.Plate + " DONE AT " + Clip(s.Title, 26) + ": " + m.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " KWH, " + (int)Math.Round(m.Soc * 100f) + "%", 0.5);
+                FeedLine("[OK] " + m.Plate + " DONE AT " + Clip(s.Title, 26) + ": " + m.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " KWH, " + (int)Math.Round(m.Soc * 100f) + "%", m.Net ? 0.04 : 0.5);
             }
             else m.Avoid = si;
             // it drives out of the bay to the nearest street corner
@@ -661,6 +740,7 @@ namespace ChargeLock
         // ------------------------------------------------------------------ drivers whose battery is low look for a station
 
         int seekCursor;
+        double rhoNow;
 
         void StepSeekers()
         {
@@ -745,8 +825,13 @@ namespace ChargeLock
 
         void StepFaults(DateTime now)
         {
-            if (now < nextFault) return;
-            nextFault = now.AddSeconds(14 + rnd.NextDouble() * 26);
+            if ((now - nextFault).TotalSeconds > 3.0) nextFault = now;
+            for (int rep = 0; rep < 8 && now >= nextFault; rep++) StepFault1(now);
+        }
+
+        void StepFault1(DateTime now)
+        {
+            nextFault = nextFault.AddMilliseconds(120.0 + rnd.NextDouble() * 380.0);   // a network of this size always has a few hundred out of service
             if (Sites.Length == 0) return;
             for (int tries = 0; tries < 10; tries++)
             {
@@ -763,9 +848,8 @@ namespace ChargeLock
                 s.FaultTimes.Add(SimSec);
                 FaultRec fr = new FaultRec(); fr.T = SimSec; fr.Site = si; fr.Conn = j; fr.Kind = kind;
                 Faults.Add(fr); while (Faults.Count > 80) Faults.RemoveAt(0);
-                AddFeed("[FAULT] " + s.Id + "*" + (j + 1) + " " + Clip(s.Title, 26) + ": " + kind);
-                AddStream("[OCPP] <- StatusNotification " + s.Id + "*" + (j + 1) + " Faulted " + kind.Replace(' ', '_'));
-                AddStream("[OCPP] -> Reset " + s.Id + " Soft");
+                FeedLine("[FAULT] " + s.Id + "*" + (j + 1) + " " + Clip(s.Title, 26) + ": " + kind, 0.12);
+                if (rnd.Next(4) == 0) { AddStream("[OCPP] <- StatusNotification " + s.Id + "*" + (j + 1) + " Faulted " + kind.Replace(' ', '_')); AddStream("[OCPP] -> Reset " + s.Id + " Soft"); }
                 msgAcc += 2;
                 return;
             }

@@ -120,6 +120,9 @@ namespace ChargeLock
                 if (m.Site != si || m.State < 2) continue;
                 DrawHubCar(g, m, st, kk, h, t);
             }
+            // the drivers of the rest of the network: in the bays and driving out
+            foreach (Conn cn in st.Cn) if (cn.Car != null && cn.Car.Net) DrawHubCar(g, cn.Car, st, kk, h, t);
+            for (int li = 0; li < s.leaving.Count; li++) { Car m = s.leaving[li]; if (m.Net && m.Site == si) DrawHubCar(g, m, st, kk, h, t); }
             // the line of waiting cars
             if (st.Queue.Count > 0)
             {
@@ -263,11 +266,12 @@ namespace ChargeLock
             switch (cur.Kind)
             {
                 case VAll:
-                    ln.Add("STATIONS ONLINE   " + s.StationsOnline + " OF " + s.Sites.Length); cl.Add(Pal.Pale);
-                    ln.Add("CHARGING NOW      " + s.ChargingNow + " OF " + s.ConnTotal + " CONNECTORS"); cl.Add(Pal.Charging);
+                    ln.Add("STATIONS ONLINE   " + N0(s.StationsOnline) + " OF " + N0(s.Sites.Length)); cl.Add(Pal.Pale);
+                    ln.Add("CHARGING NOW      " + N0(s.ChargingNow) + " OF " + N0(s.ConnTotal) + " CHARGE POINTS"); cl.Add(Pal.Charging);
                     ln.Add("POWER             " + (s.ChargeKw / 1000.0).ToString("0.00", ci) + " MW  (AC " + (s.AcKw / 1000.0).ToString("0.00", ci) + ", DC " + (s.DcKw / 1000.0).ToString("0.00", ci) + ")"); cl.Add(Pal.Plugging);
-                    ln.Add("DRIVERS ON THE WAY " + s.Enroute); cl.Add(Pal.Cyan);
-                    ln.Add("WAITING / FAULTS  " + s.QueuedNow + " / " + s.FaultsNow); cl.Add(s.QueuedNow > 3 ? Pal.Queued : Pal.Pale);
+                    ln.Add("DRIVERS           " + N0(Sim.FleetDrivers) + "  (" + N0(s.DrivingNow) + " ON THE ROAD)"); cl.Add(Pal.Pale);
+                    ln.Add("ON THE WAY        " + N0(s.Enroute) + " DRIVERS TO A STATION"); cl.Add(Pal.Cyan);
+                    ln.Add("WAITING / FAULTS  " + N0(s.QueuedNow) + " / " + N0(s.FaultsNow)); cl.Add(s.QueuedNow > 3 ? Pal.Queued : Pal.Pale);
                     chart = s.sKw; chartCol = Pal.Charging; chartLabel = "CHARGING POWER, MW"; cfmt = "0.00";
                     break;
                 case VDistrict:
@@ -293,7 +297,7 @@ namespace ChargeLock
                         ln.Add("CONNECTORS        " + st.Busy + " / " + st.Cn.Length + " IN USE (" + st.Faults + " FAULT)"); cl.Add(Pal.Charging);
                         ln.Add("POWER             " + N0(st.LoadKw) + " KW  (LIMIT " + N0(st.LimitKw) + ")"); cl.Add(Pal.Plugging);
                         ln.Add("LOAD MANAGEMENT   " + (st.Throttling ? "HOLDING BACK TO " + (int)(st.Fac * 100f) + "%" : "FULL POWER")); cl.Add(st.Throttling ? Pal.Violet : Pal.Free);
-                        ln.Add("WAITING           " + st.Queue.Count + " DRIVERS"); cl.Add(st.Queue.Count > 0 ? Pal.Queued : Pal.Muted);
+                        ln.Add("WAITING           " + st.QN + " DRIVERS"); cl.Add(st.QN > 0 ? Pal.Queued : Pal.Muted);
                         ln.Add("DELIVERED 24 H    " + N0(st.Kwh24) + " KWH, " + st.Sessions24 + " SESSIONS"); cl.Add(Pal.Pale);
                         chart = st.Hist; chartCol = Pal.Charging; chartLabel = "STATION POWER, KW";
                         curveCard = true;
@@ -323,7 +327,7 @@ namespace ChargeLock
                         ln.Add("NEXT ONE ARRIVES IN   " + (heading > 0 ? (int)Math.Ceiling(minEta) + " MIN" : "-")); cl.Add(Pal.Pale);
                         ln.Add("THEIR BATTERY (AVG)   " + (heading > 0 ? (int)Math.Round(soc / heading * 100.0) + "%" : "-")); cl.Add(Pal.Pale);
                         ln.Add("CONNECTORS FREE       " + (st.Cn.Length - st.Busy - st.Faults) + " OF " + st.Cn.Length); cl.Add(Pal.Free);
-                        ln.Add("WAITING IN THE LINE   " + st.Queue.Count); cl.Add(st.Queue.Count > 0 ? Pal.Queued : Pal.Muted);
+                        ln.Add("WAITING IN THE LINE   " + st.QN); cl.Add(st.QN > 0 ? Pal.Queued : Pal.Muted);
                         chart = s.sOnWay; chartCol = Pal.Cyan; chartLabel = "DRIVERS ON THE WAY, ALL STATIONS";
                     }
                     break;
@@ -416,7 +420,7 @@ namespace ChargeLock
             g.FillRectangle(Ink.B(Pal.Queued), lx, ly + 23f, 9f, 9f);
             Ink.T(g, "WAITING " + s.QueuedNow, look.Lab, Pal.Pale, lx + 13f, ly + 20f);
             g.FillRectangle(Ink.B(Pal.Cyan), lx + r.Width / 4f, ly + 23f, 9f, 9f);
-            Ink.T(g, "ON THE WAY " + s.Enroute, look.Lab, Pal.Pale, lx + r.Width / 4f + 13f, ly + 20f);
+            Ink.T(g, "ON THE WAY " + N0(s.Enroute), look.Lab, Pal.Pale, lx + r.Width / 4f + 13f, ly + 20f);
             Ink.T(g, "DC " + s.DcCharging + "  AC " + s.AcCharging, look.Lab, Pal.Muted, lx + r.Width / 2f + 13f, ly + 20f);
             Ink.T(g, (s.ChargeKw / 1000.0).ToString("0.00", ci) + " MW", look.Tiny, Pal.Plugging, r.X, y + 152f);
             Ink.T(g, s.PerMin.ToString("0.0", ci) + " SESSIONS/MIN", look.Tiny, Pal.Pale, r.X + 100f, y + 152f);
