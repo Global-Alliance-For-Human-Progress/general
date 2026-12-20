@@ -93,6 +93,8 @@ namespace HackerLock
         public readonly List<float[]> Pulses = new List<float[]>();   // x, y, start seconds, tone
         public WIncident Cur;
         public WSearch Search;
+        public WMark FoundMark;
+        public DateTime FoundAt = DateTime.MinValue;
         public double DeviceBase, DeviceDrift;
         public long Analyzed;
         public int Resolved, NumbersToday;
@@ -136,7 +138,7 @@ namespace HackerLock
             for (int i = 0; i < RiskCity.Length; i++) { RiskCity[i] = PickDistinctRisk(); RiskVal[i] = 10f + (float)rnd.NextDouble() * 50f; }
 
             DateTime now = DateTime.UtcNow;
-            last = now; nextMark = now; nextIncident = now.AddSeconds(40); nextLine = now; nextStream = now; nextSecond = now; nextSearch = now.AddSeconds(25); nextPulse = now;
+            last = now; nextMark = now; nextIncident = now.AddSeconds(22); nextLine = now; nextStream = now; nextSecond = now; nextSearch = now.AddSeconds(25); nextPulse = now;
             Analyzed = 4800000000L + rnd.Next(0, 900000);
             Resolved = rnd.Next(300, 900); NumbersToday = rnd.Next(800, 4000);
             for (int i = 0; i < 8; i++) Feed.Add(Ambient());
@@ -387,7 +389,7 @@ namespace HackerLock
                 {
                     Pulses.Add(new float[] { s.Mark.X, s.Mark.Y, (float)(now - T0).TotalSeconds, 4 });
                     Sight(s.Mark, now, false);
-                    s.Mark.TrackUntil = now.AddSeconds(30); s.Mark.Score = Math.Min(99, s.Mark.Score + 12);
+                    FoundMark = s.Mark; FoundAt = now; s.Mark.TrackUntil = now.AddSeconds(30); s.Mark.Score = Math.Min(99, s.Mark.Score + 12);
                     AddFeed("[SYS] " + s.Mark.Label + " LOCATED IN " + Name(s.Mark.City) + ". TRACKING");
                     Search = null;
                     nextSearch = now.AddSeconds(60 + rnd.Next(90));
@@ -486,7 +488,7 @@ namespace HackerLock
                     Resolved++;
                     FinishMark(inc);
                     Cur = null;
-                    nextIncident = now.AddSeconds(rnd.Next(180, 360));
+                    nextIncident = now.AddSeconds(rnd.Next(40, 90));
                 }
                 return;
             }
@@ -523,7 +525,7 @@ namespace HackerLock
                 foreach (Unit u in inc.Agents) u.Busy = false;
                 FinishMark(inc);
                 Cur = null;
-                nextIncident = now.AddSeconds(rnd.Next(180, 360));
+                nextIncident = now.AddSeconds(rnd.Next(40, 90));
             }
         }
 
