@@ -101,7 +101,7 @@ namespace ChargeLock
         {
             string path = Path.Combine(dir, name);
             Stream raw = null;
-            if (File.Exists(path + ".gz")) raw = new GZipStream(File.OpenRead(path + ".gz"), CompressionMode.Decompress);
+            if (File.Exists(path + ".gz") && new FileInfo(path + ".gz").Length > 20) raw = new GZipStream(File.OpenRead(path + ".gz"), CompressionMode.Decompress);
             else if (File.Exists(path)) raw = File.OpenRead(path);
             if (raw == null) yield break;
             using (StreamReader r = new StreamReader(raw, Encoding.UTF8))

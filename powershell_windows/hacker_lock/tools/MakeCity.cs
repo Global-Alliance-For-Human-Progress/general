@@ -158,14 +158,16 @@ static class MakeCity
         bool big = false;
         foreach (double[] t in towns) if (t[3] == 1 && t[2] < 3000) big = true;
         if (big) { halfW = 4200; return; }
-        List<double[]> pick = new List<double[]>();
-        foreach (double[] t in towns) { if (t[2] < 1500) continue; if (pick.Count < 2) pick.Add(t); }
-        double sx = 0, sy = 0;
-        foreach (double[] t in pick) { sx += t[0]; sy += t[1]; }
-        double cx = sx / (pick.Count + 1), cy = sy / (pick.Count + 1);
-        halfW = 4500;
-        foreach (double[] t in pick) halfW = Math.Max(halfW, Math.Sqrt((t[0] - cx) * (t[0] - cx) + (t[1] - cy) * (t[1] - cy)) + 2300);
-        halfW = Math.Max(halfW, Math.Sqrt(cx * cx + cy * cy) + 2300);
+        // a small town: the view takes in the nearest other town too, and no more than that
+        double cx = 0, cy = 0;
+        halfW = 2600;
+        foreach (double[] t in towns)
+        {
+            if (t[2] < 1000) continue;
+            cx = t[0] / 2; cy = t[1] / 2;
+            halfW = Math.Max(2600, t[2] / 2 + 1700);
+            break;
+        }
         halfW = Math.Min(halfW, 9000);
         cLat = lat + cy / 110574.0; cLon = lon + cx / (cosLat * 111320.0);
     }
