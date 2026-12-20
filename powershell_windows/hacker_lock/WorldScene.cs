@@ -1,11 +1,13 @@
 // Display 1: the world and everyone on it. A globe turns slowly, lit by the people on it (8.2 billion). The
-// Machine picks a town, the globe turns to it and the view dives down to a satellite picture of it (SatScene),
-// where people are picked out, tracked, broken into and classified. After a while the view pulls back out to
-// the globe and it goes somewhere else.
+// Machine picks one person (on foot, in a car) or one aircraft. The globe turns to them and zooms in until
+// it is almost flat, then the flat map takes over in a short cross fade and the camera keeps zooming down
+// through the world map, the region and the city to the street (SatScene). It follows them for a while
+// while their phone is broken into, then goes back up the same way and the globe turns on.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 
 namespace HackerLock
@@ -17,44 +19,51 @@ namespace HackerLock
         Watch w { get { return g.Local; } }
         readonly WorldData W;
         readonly Look look;
-        SatScene home;
-        DateTime leaveAt = DateTime.MaxValue;     // when to leave the town and go back up to the globe
-        int targetIdx = -1, nextCat = -1;          // the place on the globe that has been picked, and its entry in the list of cities
+        SatScene sat;
         readonly int Wd, Ht;
         readonly GlobeRender gr;
         readonly float cx, cy, R;
-        const float ZMax = 7f;
+        const float ZMax = 3.0f;           // how far the globe is zoomed when the flat map takes over
 
         double spin;
         float gz = 1f, gzWant = 1f;
-        int focusCity = -1;
-        int mode;                           // 0 the globe, 2 the map, following someone
-        int phase;                          // on the globe: 0 turning, 1 choosing, 2 diving in
-        DateTime phaseStart = DateTime.UtcNow, flashStart = DateTime.MinValue, last = DateTime.UtcNow, endedAt = DateTime.MinValue;
-        readonly List<int> cand = new List<int>();
+        double focLat, focLon;
+        bool focusOn;
+        int mode;                           // 0 the globe, 1 the flat map fades in, 2 the flat map, 3 it fades out
+        int phase;                          // on the globe: 0 turning, 1 choosing, 2 zooming in, 3 coming back out
+        DateTime phaseStart = DateTime.UtcNow, modeStart = DateTime.UtcNow, last = DateTime.UtcNow;
         PointF pivot;
-            readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
+        readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
+
+        // the choosing
+        readonly List<double[]> candPos = new List<double[]>();     // lat, lon
+        readonly List<string> candName = new List<string>();
+        readonly List<float> candZoom = new List<float>();
+        readonly List<int> deck = new List<int>();                  // the cities not visited yet in this round
+        double TurnSecs = 7.0, PerCity = 0.95;
+        int subjKind, nextCat = -1;
+        double planeLat, planeLon, planeBearing;
+        string planeFrom = "", planeTo = "", subjName = "";
+
+        Bitmap fb;                           // the flat map drawn on its own, to fade it over the globe
+        Graphics fg;
 
         public WorldScene(SaverForm form)
         {
             f = form; g = form.Globe; W = g.W; look = form.Look; Wd = form.W; Ht = form.H;
-            home = new SatScene(form, g.Local);
-            targetIdx = g.HomeIdx;
             R = Math.Min(Ht * 0.40f, Wd * 0.25f);
             cx = Wd / 2f; cy = Ht / 2f + 10f;
             gr = new GlobeRender(W, (int)R, 24f);
             spin = 0.4;
             pivot = new PointF(cx, cy);
-            phaseStart = DateTime.UtcNow.AddSeconds(-3);   // the first person is picked after a few seconds
+            phaseStart = DateTime.UtcNow.AddSeconds(-3);   // the first one is picked after a few seconds
         }
 
         // ------------------------------------------------------------------ what happens when
 
         static double Wrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 
-        double TurnSecs = 7.0, PerCity = 0.95;   // how long the globe turns before choosing, and how long each town is looked at (different every time)
-        readonly List<int> deck = new List<int>();   // the cities not visited yet in this round
-        readonly List<float> candZoom = new List<float>();
+        float Ppm0 { get { return ZMax * R / 6371000f; } }   // pixels a metre at the middle of the globe when it is zoomed all the way
 
         public override void Step()
         {
@@ -62,14 +71,32 @@ namespace HackerLock
             float dt = (float)Math.Min(0.1, (now - last).TotalSeconds);
             last = now;
 
+            if (sat != null) sat.Step();
+
+            if (mode == 1)
+            {
+                // the flat map fades in over the globe, both at the same scale and standing still
+                if ((now - modeStart).TotalSeconds >= 1.0) { mode = 2; sat.StartDescent(); }
+                return;
+            }
             if (mode == 2)
             {
-                home.Step();
-                // after a while the view goes back up to the globe
-                if (now >= leaveAt)
+                if (sat.Done)
                 {
-                    mode = 0; phase = 0; phaseStart = now; flashStart = now; gz = 2.5f; gzWant = 1f; focusCity = -1; TurnSecs = 3.0 + rnd.NextDouble() * 9.0;
-                    g.Board.Watching = false;
+                    // back at the globe's scale: the flat map fades out
+                    mode = 3; modeStart = now;
+                    focLat = sat.CurLat; focLon = sat.CurLon;
+                    spin = focLon * Math.PI / 180.0;
+                }
+                return;
+            }
+            if (mode == 3)
+            {
+                if ((now - modeStart).TotalSeconds >= 1.0)
+                {
+                    sat.Dispose(); sat = null;
+                    mode = 0; phase = 3; phaseStart = now; gz = ZMax; gzWant = 1f;
+                    g.Board.Clear();
                 }
                 return;
             }
@@ -77,38 +104,56 @@ namespace HackerLock
             double el = (now - phaseStart).TotalSeconds;
             if (phase == 0)
             {
-                focusCity = -1; gzWant = 1f;
+                focusOn = false; gzWant = 1f;
                 if (el > TurnSecs) StartChoosing(now);
             }
             else if (phase == 1)
             {
-                // the Machine runs through the faces of people in one town after another, and settles on one
-                int k = Math.Min(cand.Count - 1, (int)(el / PerCity));
-                focusCity = cand[k]; gzWant = candZoom[k];
-                if (el > cand.Count * PerCity) { phase = 2; phaseStart = now; focusCity = targetIdx; }
+                // the Machine looks at places one after another, some close and some from afar, and settles on one
+                int k = Math.Min(candPos.Count - 1, (int)(el / PerCity));
+                focLat = candPos[k][0]; focLon = candPos[k][1]; focusOn = true; gzWant = candZoom[k];
+                if (el > candPos.Count * PerCity) { phase = 2; phaseStart = now; gzWant = ZMax; }
+            }
+            else if (phase == 2)
+            {
+                focLat = candPos[candPos.Count - 1][0]; focLon = candPos[candPos.Count - 1][1]; focusOn = true; gzWant = ZMax;
+                // the map pictures for the whole zoom are painted while the globe zooms in
+                if (sat == null)
+                {
+                    if (subjKind == 2) MakeSat(now);
+                    else if (g.LoadDone || !g.Loading)
+                    {
+                        if (g.Loading && !g.Commit()) { phase = 0; phaseStart = now; }
+                        else MakeSat(now);
+                    }
+                }
+                if (sat != null && sat.Phase >= 1 && gz > ZMax * 0.97f)
+                {
+                    mode = 1; modeStart = now; gz = ZMax;
+                }
             }
             else
             {
-                focusCity = targetIdx; gzWant = ZMax;
-                if (gz > ZMax * 0.93f && (g.LoadDone || !g.Loading))
-                {
-                    // the streets of the town are ready: swap to them and start following someone
-                    if (g.Loading)
-                    {
-                        if (g.Commit()) { if (home != null) home.Dispose(); home = new SatScene(f, g.Local); }
-                    }
-                    mode = 2; flashStart = now; leaveAt = now.AddSeconds(60 + rnd.NextDouble() * 80);
-                }
+                // coming back out after the flat map has gone
+                gzWant = 1f;
+                if (gz < 1.12f) { phase = 0; phaseStart = now; TurnSecs = 3.0 + rnd.NextDouble() * 9.0; focusOn = false; }
             }
 
-            // the globe turns slowly by itself, or turns to face a town; the zoom eases in and out
-            if (focusCity >= 0)
+            // the globe turns slowly by itself, or turns to face the place; the zoom eases in and out
+            if (focusOn)
             {
-                double diff = Wrap(W.Cities[focusCity].Lon * Math.PI / 180.0 - spin);
+                double diff = Wrap(focLon * Math.PI / 180.0 - spin);
                 spin += diff * Math.Min(1.0, dt * (phase == 1 ? 3.5 : 1.5));
             }
             else spin += dt * 0.04;
-            gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * (phase == 1 ? 2.8 : 1.3)));
+            gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * (phase == 1 ? 2.8 : phase == 2 ? 1.1 : 1.2)));
+        }
+
+        void MakeSat(DateTime now)
+        {
+            sat = new SatScene(f, g, w, subjKind, Ppm0, planeLat, planeLon, planeBearing, planeFrom, planeTo);
+            // the globe turns to exactly where the camera will come down
+            candPos[candPos.Count - 1][0] = sat.SubjectLat; candPos[candPos.Count - 1][1] = sat.SubjectLon;
         }
 
         // the next city: every city is visited once before any comes round again, and never the same one twice in a row
@@ -124,29 +169,67 @@ namespace HackerLock
             return c;
         }
 
+        // an aircraft somewhere along a long flight between two big cities
+        void ChoosePlane()
+        {
+            WCity a = W.Cities[0], b = W.Cities[1];
+            for (int tries = 0; tries < 200; tries++)
+            {
+                WCity x = W.Cities[rnd.Next(60)], y = W.Cities[rnd.Next(60)];
+                if (x == y || x.Home || y.Home) continue;
+                double km = Globe.Km(x, y);
+                if (km < 1200 || km > 7500) continue;
+                a = x; b = y; break;
+            }
+            double la1 = a.Lat * Math.PI / 180, lo1 = a.Lon * Math.PI / 180, la2 = b.Lat * Math.PI / 180, lo2 = b.Lon * Math.PI / 180;
+            double x1 = Math.Cos(la1) * Math.Cos(lo1), y1 = Math.Cos(la1) * Math.Sin(lo1), z1 = Math.Sin(la1);
+            double x2 = Math.Cos(la2) * Math.Cos(lo2), y2 = Math.Cos(la2) * Math.Sin(lo2), z2 = Math.Sin(la2);
+            double om = Math.Acos(Math.Max(-1, Math.Min(1, x1 * x2 + y1 * y2 + z1 * z2)));
+            double t0 = 0.25 + rnd.NextDouble() * 0.5;
+            double k1 = Math.Sin((1 - t0) * om) / Math.Sin(om), k2 = Math.Sin(t0 * om) / Math.Sin(om);
+            double px = k1 * x1 + k2 * x2, py = k1 * y1 + k2 * y2, pz = k1 * z1 + k2 * z2;
+            double plat = Math.Atan2(pz, Math.Sqrt(px * px + py * py)), plon = Math.Atan2(py, px);
+            double dl = lo2 - plon;
+            double brg = Math.Atan2(Math.Sin(dl) * Math.Cos(la2), Math.Cos(plat) * Math.Sin(la2) - Math.Sin(plat) * Math.Cos(la2) * Math.Cos(dl));
+            planeLat = plat * 180 / Math.PI; planeLon = plon * 180 / Math.PI; planeBearing = (brg * 180 / Math.PI + 360) % 360;
+            planeFrom = a.Name.ToUpperInvariant(); planeTo = b.Name.ToUpperInvariant();
+        }
+
         void StartChoosing(DateTime now)
         {
             phase = 1; phaseStart = now;
-            cand.Clear(); candZoom.Clear();
-            int looks = 3 + rnd.Next(6);
+            g.Board.Clear();
+            candPos.Clear(); candName.Clear(); candZoom.Clear();
+            int looks = 3 + rnd.Next(5);
             PerCity = 0.7 + rnd.NextDouble() * 1.1;
             for (int i = 0; i < looks; i++)
             {
-                cand.Add(g.PickCity());
-                // some towns are looked at close up, some from afar
-                candZoom.Add(rnd.Next(100) < 55 ? 1.8f + (float)rnd.NextDouble() * 2.2f : 1f);
+                int ci = g.PickCity();
+                candPos.Add(new double[] { W.Cities[ci].Lat, W.Cities[ci].Lon }); candName.Add(g.Name(ci));
+                // some places are looked at close up, some from afar
+                candZoom.Add(rnd.Next(100) < 55 ? 1.6f + (float)rnd.NextDouble() * 1.4f : 1f);
             }
-            // the town to follow someone in
-            if (g.Catalog.Count > 1)
+            // who: someone on foot, someone in a car, or an aircraft
+            double r = rnd.NextDouble();
+            subjKind = g.Catalog.Count > 1 ? (r < 0.34 ? 0 : r < 0.68 ? 1 : 2) : 2;
+            string forceKind = Environment.GetEnvironmentVariable("HL_KIND");   // test only
+            if (forceKind != null) subjKind = int.Parse(forceKind, CultureInfo.InvariantCulture);
+            if (subjKind == 2)
+            {
+                ChoosePlane();
+                candPos.Add(new double[] { planeLat, planeLon }); candName.Add("AIRCRAFT");
+            }
+            else
             {
                 nextCat = NextCity();
                 string forced = Environment.GetEnvironmentVariable("HL_CITY");   // test only
                 if (forced != null) for (int i = 0; i < g.Catalog.Count; i++) if (g.Catalog[i].Slug == forced) nextCat = i;
                 g.BeginLoad(nextCat);
-                targetIdx = g.CatalogIdx[nextCat];
+                WCity wc = W.Cities[g.CatalogIdx[nextCat]];
+                candPos.Add(new double[] { wc.Lat, wc.Lon }); candName.Add(g.Name(g.CatalogIdx[nextCat]));
             }
-            else targetIdx = g.HomeIdx;
-            cand.Add(targetIdx); candZoom.Add(1f);
+            candZoom.Add(1f);
+            subjName = candName[candName.Count - 1];
         }
 
         // ------------------------------------------------------------------ drawing
@@ -172,33 +255,40 @@ namespace HackerLock
 
         public override void Draw(Graphics gx)
         {
-            if (mode == 2) { home.Draw(gx); DrawFlash(gx); return; }
             gx.CompositingMode = CompositingMode.SourceOver;
+            if (mode == 2) { sat.Draw(gx); return; }
             DrawGlobe(gx);
-            DrawFlash(gx);
-        }
-
-        void DrawFlash(Graphics gx)
-        {
-            double age = (DateTime.UtcNow - flashStart).TotalSeconds;
-            if (age < 0 || age > 0.7) return;
-            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(210 * (1.0 - age / 0.7)), 215, 235, 255))) gx.FillRectangle(b, 0, 0, Wd, Ht);
-            Random n = new Random((int)(age * 1000));
-            using (SolidBrush line = new SolidBrush(Color.FromArgb(120, 255, 255, 255)))
-                for (int i = 0; i < 18; i++) gx.FillRectangle(line, 0, n.Next(Ht), Wd, 1 + n.Next(3));
+            if (mode == 1 || mode == 3)
+            {
+                // the flat map over the globe, fading in (or out)
+                double a = Math.Min(1.0, (DateTime.UtcNow - modeStart).TotalSeconds / 1.0);
+                float alpha = (float)Smooth((float)(mode == 1 ? a : 1.0 - a));
+                if (fb == null) { fb = new Bitmap(Wd, Ht, PixelFormat.Format32bppPArgb); fg = Graphics.FromImage(fb); fg.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit; }
+                sat.Draw(fg);
+                ColorMatrix cm = new ColorMatrix();
+                cm.Matrix33 = Math.Max(0f, Math.Min(1f, alpha));
+                using (ImageAttributes ia = new ImageAttributes())
+                {
+                    ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+                    GraphicsState st = gx.Save();
+                    gx.InterpolationMode = InterpolationMode.NearestNeighbor; gx.PixelOffsetMode = PixelOffsetMode.HighSpeed; gx.SmoothingMode = SmoothingMode.None;
+                    gx.DrawImage(fb, new Rectangle(0, 0, Wd, Ht), 0, 0, Wd, Ht, GraphicsUnit.Pixel, ia);
+                    gx.Restore(st);
+                }
+            }
         }
 
         void DrawGlobe(Graphics gx)
         {
             gx.Clear(Color.Black);
-            // the globe zooms about the town it is facing
-            if (focusCity >= 0 && (phase == 2 || (phase == 1 && gz > 1.02f)))
+            // the globe zooms about the place it is facing
+            if (focusOn && (phase >= 2 || mode != 0 || (phase == 1 && gz > 1.02f)))
             {
-                float vx, vy, vz; WCity fc = W.Cities[focusCity];
-                gr.Project(fc.Lat, fc.Lon, spin, out vx, out vy, out vz);
+                float vx, vy, vz;
+                gr.Project(focLat, focLon, spin, out vx, out vy, out vz);
                 pivot = new PointF(cx + vx * R, cy - vy * R);
             }
-            else pivot = new PointF(cx, cy);
+            else if (!(phase == 3 && gz > 1.02f)) pivot = new PointF(cx, cy);
             gr.Render(spin);
             PointF gc = Zoom(new PointF(cx, cy));
             float gR = R * gz;
@@ -229,15 +319,15 @@ namespace HackerLock
                 using (Pen pen = new Pen(Color.FromArgb((int)(170 * fade), 110, 240, 215), 1.1f)) gx.DrawEllipse(pen, p.X - r, p.Y - r, r * 2f, r * 2f);
             }
 
-            if (phase == 1) DrawChoosing(gx, ms);
-            else if (phase == 2) DrawLock(gx, ms);
+            if (phase == 1 && mode == 0) DrawChoosing(gx, ms);
+            else if (phase == 2 || mode != 0) DrawLock(gx, ms);
 
             f.DrawLockBox(gx);
             f.DrawFeed(gx, g.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, Ht - 36 - (10 * 19 + 50), 760, 10);
             DrawPopulation(gx);
             DrawStatus(gx);
             f.DrawHud(gx);
-            if (gz > 2f) DrawViewfinder(gx);
+            if (gz > 1.8f) DrawViewfinder(gx);
         }
 
         static void Brackets(Graphics gx, Color col, float x, float y, float h)
@@ -252,15 +342,14 @@ namespace HackerLock
             }
         }
 
-        // the Machine going through the faces in one town after another
+        // the Machine going through places one after another
         void DrawChoosing(Graphics gx, float ms)
         {
             double el = (DateTime.UtcNow - phaseStart).TotalSeconds;
-            int k = Math.Min(cand.Count - 1, (int)(el / PerCity));
-            WCity c = W.Cities[cand[k]];
+            int k = Math.Min(candPos.Count - 1, (int)(el / PerCity));
             PointF p;
-            bool vis = Pt(c.Lat, c.Lon, out p);
-            bool lastOne = k == cand.Count - 1;
+            bool vis = Pt(candPos[k][0], candPos[k][1], out p);
+            bool lastOne = k == candPos.Count - 1;
             float t = (float)((el / PerCity) - k);
             if (vis)
             {
@@ -268,10 +357,7 @@ namespace HackerLock
                 Color col = lastOne ? Pal.Red : Pal.Yellow;
                 Brackets(gx, col, p.X, p.Y, h);
                 using (SolidBrush b = new SolidBrush(col))
-                {
-                    long faces = (long)(c.Pop * 1000.0 * (0.8 + rnd.NextDouble() * 0.4));
-                    gx.DrawString((lastOne ? "SUBJECT LOCATED  " : "SCANNING FACES  ") + g.Name(cand[k]) + (lastOne ? "" : "  " + faces.ToString("N0", CultureInfo.InvariantCulture)), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
-                }
+                    gx.DrawString((lastOne ? (subjKind == 2 ? "SUBJECT LOCATED  AIRCRAFT" : "SUBJECT LOCATED  " + candName[k]) : "SCANNING  " + candName[k]), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
             }
             float bw = 520f, bx = Wd / 2f - bw / 2f, by = 160f;
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) gx.FillRectangle(bg, bx, by, bw, 62f);
@@ -280,24 +366,25 @@ namespace HackerLock
             {
                 gx.DrawString(lastOne ? "SUBJECT SELECTED" : "SELECTING A SUBJECT FROM 8.2 BILLION", look.Tiny, b, bx + 14f, by + 8f);
                 gx.DrawString("RELEVANCE SCORES CALCULATED  " + ((long)(el * 41000000)).ToString("N0", CultureInfo.InvariantCulture), look.Tiny, b, bx + 14f, by + 28f);
-                gx.FillRectangle(b, bx + 14f, by + 48f, (bw - 28f) * (float)Math.Min(1.0, el / (cand.Count * PerCity)), 5f);
+                gx.FillRectangle(b, bx + 14f, by + 48f, (bw - 28f) * (float)Math.Min(1.0, el / (candPos.Count * PerCity)), 5f);
             }
         }
 
-        // the town the subject is in, as the view dives
+        // the place the subject is, as the view zooms in
         void DrawLock(Graphics gx, float ms)
         {
-            WCity c = W.Cities[targetIdx];
             PointF p;
-            if (!Pt(c.Lat, c.Lon, out p)) return;
+            if (!Pt(focLat, focLon, out p)) return;
             float h = (14f + 16f * (float)Math.Abs(Math.Sin(DateTime.UtcNow.Ticks * 4e-8))) * ms;
             Brackets(gx, Pal.Red, p.X, p.Y, h);
-            using (SolidBrush b = new SolidBrush(Pal.Red)) gx.DrawString("SUBJECT  " + g.Name(targetIdx), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
+            using (SolidBrush b = new SolidBrush(Pal.Red)) gx.DrawString("SUBJECT  " + (subjKind == 2 ? "AIRCRAFT" : subjName), look.Tiny, b, p.X + h + 6f, p.Y - 7f);
+            if (phase == 2 && mode == 0 && (sat == null || !sat.Ready))
+                using (SolidBrush b = new SolidBrush(Pal.Green)) gx.DrawString("ACQUIRING IMAGERY...", look.Tiny, b, cx - 60f, Ht - 150f);
         }
 
         void DrawViewfinder(Graphics gx)
         {
-            float zf = Smooth((gz - 2f) / 4f);
+            float zf = Smooth((gz - 1.8f) / 1.2f);
             float inset = 26f + (1f - zf) * 60f, len = 54f;
             using (Pen vf = new Pen(Color.FromArgb((int)(200 * zf), Pal.Pale), 2f))
             {
@@ -306,9 +393,6 @@ namespace HackerLock
                 gx.DrawLines(vf, new[] { new PointF(inset, Ht - inset - len), new PointF(inset, Ht - inset), new PointF(inset + len, Ht - inset) });
                 gx.DrawLines(vf, new[] { new PointF(Wd - inset - len, Ht - inset), new PointF(Wd - inset, Ht - inset), new PointF(Wd - inset, Ht - inset - len) });
             }
-            if (focusCity >= 0 && zf > 0.5f)
-                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(230 * zf), Pal.Pale)))
-                    gx.DrawString("SATELLITE VIEW OVER " + g.Name(focusCity), look.Mid, b, cx - 190f, Ht - 110f);
         }
 
         // how many people there are, counting up

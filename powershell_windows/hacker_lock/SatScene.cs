@@ -1,9 +1,8 @@
-// Display 1, the satellite: a god's eye view of one city. The picture looks like satellite imagery (roofs with
-// shadows, asphalt, trees, water) painted from the real streets and buildings of the city. The camera keeps
-// moving: it drops onto a place, tracks someone, sweeps across the town, pulls back out, and goes somewhere
-// else. People and cars on the map are picked out, followed, broken into (their phone) and classified.
-// The map is painted into pictures ahead of the camera and copied to the screen, because drawing every
-// building on every frame would be far too slow.
+// The map under the globe. One person (on foot or in a car) or one aircraft is picked, and the camera comes down
+// to them from the globe in one continuous zoom: flat map of the world, then the region, then the city as a
+// satellite picture, then the street. The camera stays on them while the Machine tracks them and breaks into
+// their phone (or the aircraft's systems), then goes back up the same way. The pictures for the whole zoom are
+// painted ahead of time in a background thread. The people and streets are made up on real maps.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -17,44 +16,56 @@ namespace HackerLock
     class Level
     {
         public Bitmap Bmp;
-        public float Fx, Fy, Z, Ax, Ay;   // the map point it is centred on, its scale in pixels a metre, and where on the screen that point sits
+        public int Kind;                  // 0 the world (countries, coasts, towns), 1 the city as a satellite picture
+        public float Fx, Fy, Z, Ax, Ay;   // the map point it is centred on (metres east and north of the origin), its scale in pixels a metre, and where on the screen that point sits
         public int PadX, PadY;            // the margin round the screen
-    }
-
-    // one camera move: where it looks, how close, and for how long
-    class Shot
-    {
-        public int Type;                  // 0 hover, 1 sweep, 2 track someone, 3 wide
-        public float Fx, Fy, Ppm, Vx, Vy; // start, scale (pixels a metre), drift in metres a second
-        public double Secs;
-        public DateTime Start;
-        public Target T;
     }
 
     class SatScene : Scene
     {
+        const float CityPpm = 0.45f;      // from this scale the city picture takes over from the world map
+
         readonly SaverForm f;
         readonly Watch w;
         readonly Globe gl;
+        readonly WorldData world;
         readonly City c;
         readonly Look look;
         readonly int W, H;
-        readonly float k0;                // pixels a metre when the whole view fits the screen
-        readonly float[] Lv;              // the scales the pictures are painted at, far to close
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
 
-        // the camera
-        float camLogP, camVp, camFx, camFy, camVx, camVy, camTp, camTx, camTy, camP;
+        // what is being followed
+        public readonly int Kind;         // 0 on foot, 1 in a car, 2 in an aircraft
+        readonly bool cityMode;
+        readonly double lat0, lon0, cosL0;
+        readonly float mx0, my0;          // the origin in Mercator metres
+        readonly Mover subM;
+        Target subT;
+        public double SubjectLat, SubjectLon;
+        // the aircraft
+        string flightCode = "", fromName = "", toName = "";
+        int flightLevel;
+        float planeSpeed = 245f;
+
+        // the camera: metres east and north of the origin, and pixels a metre (it zooms by easing the logarithm)
+        float camLogP, camFx, camFy, camVx, camVy, camP;
+        readonly float ppm0, ppmTrack, lp0, lpTrack;
         DateTime camLast;
         bool camReady;
-        Level curLevel;
         readonly List<Level> tiles = new List<Level>();
-        readonly List<float[]> bakeQueue = new List<float[]>();   // pictures to paint: scale, centre x, centre y, padding
+        readonly List<float[]> bakeQueue = new List<float[]>();   // pictures to paint: scale, centre x, centre y, padding, kind
+        readonly Font bakeSmall, bakeTiny;      // the painting thread has its own fonts
+        volatile Level bakeDone;
+        volatile bool bakeBusy, disposed;
+        int prefetchTotal, baked;
+        bool Baking { get { return bakeBusy || bakeQueue.Count > 0; } }
 
-        // the director
-        Shot shot;
-        DateTime shotStart;
-        int shots;
+        // the flight
+        public int Phase;                 // 0 getting the pictures ready, 1 waiting at the globe's scale, 2 coming down, 3 following, 4 going back up, 5 done
+        DateTime phaseStart;
+        readonly double descendSecs, ascendSecs;
+        bool picked;
+        float ascendFrom;
 
         static readonly Color[] CarColors = {
             Color.FromArgb(232, 232, 236), Color.FromArgb(30, 30, 34), Color.FromArgb(140, 144, 150), Color.FromArgb(188, 192, 198),
@@ -62,18 +73,14 @@ namespace HackerLock
         static readonly Color[] PedColors = {
             Color.FromArgb(40, 40, 50), Color.FromArgb(150, 40, 40), Color.FromArgb(50, 70, 140), Color.FromArgb(210, 210, 210),
             Color.FromArgb(70, 110, 70), Color.FromArgb(200, 150, 60), Color.FromArgb(120, 70, 120) };
-        SolidBrush[] carBrush, pedBrush;
-        readonly Font bakeSmall, bakeTiny;      // the painting thread has its own fonts
-        volatile Level bakeDone;
-        volatile bool bakeBusy, disposed;
-        bool Baking { get { return bakeBusy || bakeQueue.Count > 0; } }
-        SolidBrush shadowBrush;
+        readonly SolidBrush[] carBrush, pedBrush;
+        readonly SolidBrush shadowBrush;
 
-        public SatScene(SaverForm form, Watch watch)
+        // kind 0 or 1: follow someone in the city of this watch. Kind 2: follow an aircraft that is at lat, lon flying on a bearing.
+        public SatScene(SaverForm form, Globe globe, Watch watch, int kind, float startPpm, double planeLat, double planeLon, double bearingDeg, string from, string to)
         {
-            f = form; w = watch; gl = form.Globe; c = w.City; look = form.Look; W = form.W; H = form.H;
-            k0 = Math.Max(W / (2f * c.HalfW), H / (2f * c.HalfH));
-            Lv = new float[] { k0, Math.Max(k0 * 1.9f, 1.1f), 2.1f, 3.6f };
+            f = form; gl = globe; w = watch; world = globe.W; c = w.City; look = form.Look; W = form.W; H = form.H;
+            Kind = kind; cityMode = kind != 2;
             carBrush = new SolidBrush[CarColors.Length];
             for (int i = 0; i < carBrush.Length; i++) carBrush[i] = new SolidBrush(CarColors[i]);
             pedBrush = new SolidBrush[PedColors.Length];
@@ -81,60 +88,306 @@ namespace HackerLock
             shadowBrush = new SolidBrush(Color.FromArgb(110, 0, 0, 0));
             bakeSmall = new Font(look.Small.FontFamily, look.Small.Size, look.Small.Style);
             bakeTiny = new Font(look.Tiny.FontFamily, look.Tiny.Size, look.Tiny.Style);
-            bakeQueue.Add(new float[] { Lv[0], 0f, 0f, 0.25f });   // the first picture is painted in the background
-            camFx = camTx = 0f; camFy = camTy = 0f;
-            camLogP = (float)Math.Log(Lv[0]); camTp = Lv[0]; camP = Lv[0];
+
+            ppm0 = startPpm;
+            if (cityMode)
+            {
+                lat0 = c.Lat0; lon0 = c.Lon0;
+                subM = ChooseMover();
+                ppmTrack = kind == 1 ? 2.0f : 3.0f;
+                SubjectLat = c.Lat(subM.Y); SubjectLon = c.Lon(subM.X);
+            }
+            else
+            {
+                lat0 = planeLat; lon0 = planeLon;
+                subM = new Mover();
+                subM.Kind = 3; subM.Id = rnd.Next(1000, 9999);
+                double b = bearingDeg * Math.PI / 180.0;
+                subM.Dx = (float)Math.Sin(b); subM.Dy = (float)Math.Cos(b);
+                planeSpeed = 235f + (float)rnd.NextDouble() * 20f; subM.Cur = planeSpeed;
+                flightCode = "" + (char)('A' + rnd.Next(26)) + (char)('A' + rnd.Next(26)) + " " + rnd.Next(100, 9999);
+                fromName = from; toName = to; flightLevel = 330 + 10 * rnd.Next(7);
+                ppmTrack = 0.012f;
+                SubjectLat = lat0; SubjectLon = lon0;
+            }
+            cosL0 = Math.Cos(lat0 * Math.PI / 180.0);
+            mx0 = Merc.X(lon0); my0 = Merc.Y(lat0);
+            lp0 = (float)Math.Log(ppm0); lpTrack = (float)Math.Log(ppmTrack);
+            camLogP = lp0; camP = ppm0;
+            camFx = subM.X; camFy = subM.Y;
+            descendSecs = Math.Max(5.5, (lpTrack - lp0) / 1.0);
+            ascendSecs = Math.Max(4.5, (lpTrack - lp0) / 1.2);
+            Prefetch();
         }
 
-        // let go of the pictures when the city is left
+        // let go of the pictures when the scene is left
         public void Dispose()
         {
-            foreach (Level l in tiles) l.Bmp.Dispose();
             disposed = true;
-            tiles.Clear(); bakeQueue.Clear(); curLevel = null;
-            gl.Board.Watching = false;
+            foreach (Level l in tiles) l.Bmp.Dispose();
+            tiles.Clear(); bakeQueue.Clear(); curCity = null; curWorld = null;
         }
 
-        // where on the screen the camera's point sits: clear of the lock message and the status boxes
-        PointF Anchor() { return new PointF(W * 0.58f, H * 0.47f); }
+        // a person or car to follow: moving, near the middle of the city
+        Mover ChooseMover()
+        {
+            Mover[] arr = Kind == 1 ? w.Cars : w.Peds;
+            Mover best = null; float bd = float.MaxValue;
+            for (int i = 0; i < 300; i++)
+            {
+                Mover m = arr[rnd.Next(arr.Length)];
+                if (m.Frozen || m.Cat != 0) continue;
+                float d = (float)Math.Sqrt(m.X * m.X + m.Y * m.Y);
+                if (d > 1300f) continue;
+                float score = d + (Kind == 1 && m.Cur < 3f ? 400f : 0f) + rnd.Next(300);
+                if (score < bd) { bd = score; best = m; }
+            }
+            if (best == null) best = arr[0];
+            return best;
+        }
 
-        // ------------------------------------------------------------------ painting the map as a satellite picture
+        // the pictures for the whole zoom, from the globe's scale to the street, all centred where the camera comes down
+        void Prefetch()
+        {
+            float fx = subM.X, fy = subM.Y;
+            float last = cityMode ? CityPpm : ppmTrack;
+            int n = Math.Max(2, (int)Math.Ceiling(Math.Log(last / ppm0) / Math.Log(2.2)));
+            float r = (float)Math.Pow(last / ppm0, 1.0 / n);
+            for (int k = 0; k <= n; k++)
+            {
+                float ppm = k == n ? last : ppm0 * (float)Math.Pow(r, k);
+                bakeQueue.Add(new float[] { ppm, fx, fy, k == n && !cityMode ? 0.3f : 0.1f, 0f });
+            }
+            if (cityMode)
+            {
+                bakeQueue.Add(new float[] { CityPpm, fx, fy, 0.3f, 1f });
+                bakeQueue.Add(new float[] { (float)Math.Sqrt(CityPpm * ppmTrack), fx, fy, 0.3f, 1f });
+                bakeQueue.Add(new float[] { ppmTrack, fx, fy, 0.3f, 1f });
+            }
+            prefetchTotal = bakeQueue.Count;
+        }
 
-        Level Bake(float fx, float fy, float ppm, float ax, float ay, float padFrac)
+        // all the pictures for the zoom are painted
+        public bool Ready { get { return baked >= prefetchTotal && !bakeBusy; } }
+
+        public void StartDescent() { if (Phase <= 1) { Phase = 2; phaseStart = DateTime.UtcNow; } }
+        public bool Done { get { return Phase >= 5; } }
+        // where the subject is now
+        public double CurLat { get { return cityMode ? c.Lat(subM.Y) : lat0 + subM.Y / 110574.0; } }
+        public double CurLon { get { return cityMode ? c.Lon(subM.X) : lon0 + subM.X / (cosL0 * 111320.0); } }
+        public bool AtGlobe { get { return Phase == 1 || Phase >= 5; } }
+
+        PointF Anchor() { return new PointF(W * 0.5f, H * 0.5f); }
+
+        // ------------------------------------------------------------------ painting the world and the city into pictures
+
+        Level Bake(int kind, float fx, float fy, float ppm, float ax, float ay, float padFrac)
         {
             int padX = (int)(W * padFrac), padY = (int)(H * padFrac);
             Bitmap bmp = new Bitmap(W + 2 * padX, H + 2 * padY, PixelFormat.Format32bppPArgb);
-            float x0 = fx + (-padX - ax) / ppm, x1 = fx + (W + padX - ax) / ppm;
-            float y1 = fy + (ay + padY) / ppm, y0 = fy - (H + padY - ay) / ppm;
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                g.Clear(Color.FromArgb(80, 78, 66));
-                g.TranslateTransform(padX, padY);
-                // the ground: the patch copied over the whole picture, anchored to the ground so neighbouring pictures match
+                if (kind == 0)
+                {
+                    g.Clear(Color.FromArgb(10, 26, 46));
+                    g.TranslateTransform(padX, padY);
+                    PaintWorld(g, padX, padY, fx, fy, ax, ay, ppm);
+                }
+                else
+                {
+                    float x0 = fx + (-padX - ax) / ppm, x1 = fx + (W + padX - ax) / ppm;
+                    float y1 = fy + (ay + padY) / ppm, y0 = fy - (H + padY - ay) / ppm;
+                    g.Clear(Color.FromArgb(80, 78, 66));
+                    g.TranslateTransform(padX, padY);
+                    // the ground: the patch copied over the whole picture, anchored to the ground so neighbouring pictures match
+                    g.CompositingMode = CompositingMode.SourceCopy; g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.HighSpeed; g.CompositingQuality = CompositingQuality.HighSpeed;
+                    Bitmap gt = Ground();
+                    float ox = (ax - ppm * fx) % 512f, oy = (ay + ppm * fy) % 512f;
+                    if (ox > 0) ox -= 512f;
+                    if (oy > 0) oy -= 512f;
+                    for (float ty = oy - 512f * (float)Math.Ceiling(padY / 512.0); ty < H + padY; ty += 512f)
+                        for (float tx = ox - 512f * (float)Math.Ceiling(padX / 512.0); tx < W + padX; tx += 512f)
+                            g.DrawImageUnscaled(gt, (int)tx, (int)ty);
+                    g.CompositingMode = CompositingMode.SourceOver;
+                    Paint(g, fx, fy, ax, ay, ppm, x0, y0, x1, y1);
+                }
+            }
+            Level l = new Level();
+            l.Bmp = bmp; l.Kind = kind; l.Fx = fx; l.Fy = fy; l.Z = ppm; l.Ax = ax; l.Ay = ay; l.PadX = padX; l.PadY = padY;
+            return l;
+        }
+
+        // the world: oceans, land, lakes, rivers, state and country borders, built up areas and towns, as a flat map
+        void PaintWorld(Graphics g, int padX, int padY, float fx, float fy, float ax, float ay, float ppm)
+        {
+            float kk = ppm * (float)cosL0;                       // pixels a Mercator metre
+            float mxc = mx0 + fx / (float)cosL0, myc = my0 + fy / (float)cosL0;
+            float bx0 = mxc + (-padX - ax) / kk, bx1 = mxc + (W + padX - ax) / kk;
+            float by1 = myc + (ay + padY) / kk, by0 = myc - (H + padY - ay) / kk;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float cx0 = -padX - 40f, cy0 = -padY - 40f, cx1 = W + padX + 40f, cy1 = H + padY + 40f;
+
+            // the land: the ground patch copied into the shape of the countries, then their borders
+            List<PointF[]> shapes = new List<PointF[]>();
+            using (GraphicsPath landPath = new GraphicsPath(FillMode.Winding))
+            {
+                foreach (WCountry co in world.Countries)
+                    foreach (WPiece p in co.Pieces)
+                    {
+                        if (p.MaxX < bx0 || p.MinX > bx1 || p.MaxY < by0 || p.MinY > by1) continue;
+                        PointF[] pts = ClipPoly(Dec(p, mxc, myc, ax, ay, kk), cx0, cy0, cx1, cy1);
+                        if (pts == null) continue;
+                        shapes.Add(pts);
+                        landPath.StartFigure(); landPath.AddPolygon(pts); landPath.CloseFigure();
+                    }
+                GraphicsState gs0 = g.Save();
+                g.SetClip(landPath, CombineMode.Replace);
                 g.CompositingMode = CompositingMode.SourceCopy; g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 g.PixelOffsetMode = PixelOffsetMode.HighSpeed; g.CompositingQuality = CompositingQuality.HighSpeed;
                 Bitmap gt = Ground();
-                float ox = (ax - ppm * fx) % 512f, oy = (ay + ppm * fy) % 512f;
+                float ox = (ax - kk * (mxc - mx0)) % 512f, oy = (ay + kk * (myc - my0)) % 512f;
                 if (ox > 0) ox -= 512f;
                 if (oy > 0) oy -= 512f;
                 for (float ty = oy - 512f * (float)Math.Ceiling(padY / 512.0); ty < H + padY; ty += 512f)
                     for (float tx = ox - 512f * (float)Math.Ceiling(padX / 512.0); tx < W + padX; tx += 512f)
                         g.DrawImageUnscaled(gt, (int)tx, (int)ty);
-                g.CompositingMode = CompositingMode.SourceOver;
-                Paint(g, fx, fy, ax, ay, ppm, x0, y0, x1, y1);
+                g.Restore(gs0);
             }
-            Level l = new Level();
-            l.Bmp = bmp; l.Fx = fx; l.Fy = fy; l.Z = ppm; l.Ax = ax; l.Ay = ay; l.PadX = padX; l.PadY = padY;
-            return l;
+            g.CompositingMode = CompositingMode.SourceOver;
+            using (Pen border = new Pen(Color.FromArgb(150, 128, 140, 120), 1.4f))
+                foreach (PointF[] pts in shapes) g.DrawPolygon(border, pts);
+            using (SolidBrush water = new SolidBrush(Color.FromArgb(10, 26, 46)))
+                foreach (WPiece p in world.Lakes)
+                {
+                    if (p.MaxX < bx0 || p.MinX > bx1 || p.MaxY < by0 || p.MinY > by1) continue;
+                    PointF[] pts = ClipPoly(Dec(p, mxc, myc, ax, ay, kk), cx0, cy0, cx1, cy1);
+                    if (pts != null) g.FillPolygon(water, pts);
+                }
+            if (ppm > 6e-4f)
+                using (Pen admin = new Pen(Color.FromArgb(70, 120, 132, 112), 1f))
+                    foreach (WPiece p in world.Admin1)
+                    {
+                        if (p.MaxX < bx0 || p.MinX > bx1 || p.MaxY < by0 || p.MinY > by1) continue;
+                        PointF[] pts = Dec(p, mxc, myc, ax, ay, kk);
+                        if (pts != null) DrawRuns(g, admin, pts, cx0, cy0, cx1, cy1);
+                    }
+            using (Pen river = new Pen(Color.FromArgb(120, 40, 78, 112), Math.Max(1f, Math.Min(2.5f, ppm * 600f))))
+                foreach (WPiece p in world.Rivers)
+                {
+                    if (p.MaxX < bx0 || p.MinX > bx1 || p.MaxY < by0 || p.MinY > by1) continue;
+                    PointF[] pts = Dec(p, mxc, myc, ax, ay, kk);
+                    if (pts != null) DrawRuns(g, river, pts, cx0, cy0, cx1, cy1);
+                }
+            // built up areas
+            using (SolidBrush urban = new SolidBrush(Color.FromArgb(150, 118, 110, 98)))
+                foreach (WPiece p in world.Urban)
+                {
+                    if (p.MaxX < bx0 || p.MinX > bx1 || p.MaxY < by0 || p.MinY > by1) continue;
+                    PointF[] pts = ClipPoly(Dec(p, mxc, myc, ax, ay, kk), cx0, cy0, cx1, cy1);
+                    if (pts != null) g.FillPolygon(urban, pts);
+                }
+
+            // lines of latitude and longitude
+            double[] steps = { 30, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01 };
+            double gs = 30;
+            foreach (double s in steps) if (s * 111320.0 * cosL0 * ppm >= 150.0) gs = s;
+            using (Pen grid = new Pen(Color.FromArgb(34, 150, 190, 230), 1f))
+            using (SolidBrush lab = new SolidBrush(Color.FromArgb(120, 170, 200, 230)))
+            {
+                double lonA = Merc.Lon(bx0), lonB = Merc.Lon(bx1), latA = Merc.Lat(by0), latB = Merc.Lat(by1);
+                for (double lo = Math.Ceiling(lonA / gs) * gs; lo < lonB; lo += gs)
+                {
+                    float sx = ax + kk * (Merc.X(lo) - mxc);
+                    g.DrawLine(grid, sx, -padY, sx, H + padY);
+                    g.DrawString(Math.Abs(lo).ToString(gs < 1 ? "0.00" : "0", CultureInfo.InvariantCulture) + (lo < 0 ? " W" : " E"), bakeTiny, lab, sx + 3f, 6f);
+                }
+                for (double la = Math.Ceiling(latA / gs) * gs; la < latB; la += gs)
+                {
+                    float sy = ay - kk * (Merc.Y(la) - myc);
+                    g.DrawLine(grid, -padX, sy, W + padX, sy);
+                    g.DrawString(Math.Abs(la).ToString(gs < 1 ? "0.00" : "0", CultureInfo.InvariantCulture) + (la < 0 ? " S" : " N"), bakeTiny, lab, 6f, sy - 14f);
+                }
+            }
+
+            // towns: the bigger ones when far away, all of them when close
+            long minPop = ppm < 5e-4f ? 3000000L : ppm < 2e-3f ? 800000L : ppm < 1e-2f ? 150000L : ppm < 5e-2f ? 20000L : 0L;
+            foreach (WCity ct in world.Cities)
+            {
+                if (ct.Pop < minPop && !ct.Home) continue;
+                if (ct.X < bx0 || ct.X > bx1 || ct.Y < by0 || ct.Y > by1) continue;
+                float sx = ax + kk * (ct.X - mxc), sy = ay - kk * (ct.Y - myc);
+                float r = (float)Math.Max(2.5, Math.Min(7.0, Math.Log10(Math.Max(1000, ct.Pop)) * 1.2 - 3.2));
+                using (SolidBrush dot = new SolidBrush(Color.FromArgb(235, 236, 230, 200))) g.FillEllipse(dot, sx - r, sy - r, r * 2f, r * 2f);
+                string name = ct.Name.ToUpperInvariant();
+                using (SolidBrush sh = new SolidBrush(Color.FromArgb(170, 0, 0, 0))) g.DrawString(name, bakeSmall, sh, sx + r + 4f, sy - 8f);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 236, 240, 244))) g.DrawString(name, bakeSmall, b, sx + r + 3f, sy - 9f);
+            }
         }
 
-        static bool Hit(Poly p, float x0, float y0, float x1, float y1) { return p.MaxX >= x0 && p.MinX <= x1 && p.MaxY >= y0 && p.MinY <= y1; }
-
-        static PointF[] Pts(Poly p, float fx, float fy, float ax, float ay, float kk, float ox, float oy)
+        // a line drawn only where it is inside the rectangle
+        static void DrawRuns(Graphics g, Pen pen, PointF[] pts, float x0, float y0, float x1, float y1)
         {
-            PointF[] r = new PointF[p.X.Length];
-            for (int i = 0; i < r.Length; i++) r[i] = new PointF(ax + kk * (p.X[i] - fx) + ox, ay - kk * (p.Y[i] - fy) + oy);
+            List<PointF> run = new List<PointF>();
+            for (int i = 0; i < pts.Length; i++)
+            {
+                bool near = pts[i].X > x0 - 200f && pts[i].X < x1 + 200f && pts[i].Y > y0 - 200f && pts[i].Y < y1 + 200f;
+                if (near) run.Add(pts[i]);
+                else { if (run.Count > 1) g.DrawLines(pen, run.ToArray()); run.Clear(); }
+            }
+            if (run.Count > 1) g.DrawLines(pen, run.ToArray());
+        }
+
+        // a shape cut to a rectangle (huge shapes far outside the picture are very slow to draw)
+        static PointF[] ClipPoly(PointF[] pts, float x0, float y0, float x1, float y1)
+        {
+            if (pts == null) return null;
+            List<PointF> cur = new List<PointF>(pts);
+            for (int edge = 0; edge < 4 && cur.Count > 0; edge++)
+            {
+                List<PointF> next = new List<PointF>(cur.Count + 4);
+                PointF prev = cur[cur.Count - 1];
+                bool prevIn = Inside(prev, edge, x0, y0, x1, y1);
+                foreach (PointF pt in cur)
+                {
+                    bool ptIn = Inside(pt, edge, x0, y0, x1, y1);
+                    if (ptIn != prevIn) next.Add(Cross(prev, pt, edge, x0, y0, x1, y1));
+                    if (ptIn) next.Add(pt);
+                    prev = pt; prevIn = ptIn;
+                }
+                cur = next;
+            }
+            return cur.Count >= 3 ? cur.ToArray() : null;
+        }
+
+        static bool Inside(PointF p, int edge, float x0, float y0, float x1, float y1)
+        {
+            return edge == 0 ? p.X >= x0 : edge == 1 ? p.X <= x1 : edge == 2 ? p.Y >= y0 : p.Y <= y1;
+        }
+
+        static PointF Cross(PointF a, PointF b, int edge, float x0, float y0, float x1, float y1)
+        {
+            float dx = b.X - a.X, dy = b.Y - a.Y;
+            if (edge < 2) { float x = edge == 0 ? x0 : x1; float t = Math.Abs(dx) < 1e-9f ? 0f : (x - a.X) / dx; return new PointF(x, a.Y + dy * t); }
+            else { float y = edge == 2 ? y0 : y1; float t = Math.Abs(dy) < 1e-9f ? 0f : (y - a.Y) / dy; return new PointF(a.X + dx * t, y); }
+        }
+
+        // the corners of a shape on the screen, leaving out the ones that are less than a pixel apart (null if nothing is left)
+        static PointF[] Dec(WPiece p, float mxc, float myc, float ax, float ay, float kk)
+        {
+            if ((p.MaxX - p.MinX) * kk < 1.2f && (p.MaxY - p.MinY) * kk < 1.2f) return null;
+            PointF[] tmp = new PointF[p.X.Length];
+            int n = 0; float lx = -1e9f, ly = -1e9f;
+            for (int i = 0; i < p.X.Length; i++)
+            {
+                float sx = ax + kk * (p.X[i] - mxc), sy = ay - kk * (p.Y[i] - myc);
+                if (n > 0 && Math.Abs(sx - lx) + Math.Abs(sy - ly) < 1.2f && i < p.X.Length - 1) continue;
+                tmp[n++] = new PointF(sx, sy); lx = sx; ly = sy;
+            }
+            if (n < 3) return null;
+            PointF[] r = new PointF[n];
+            Array.Copy(tmp, r, n);
             return r;
         }
 
@@ -169,6 +422,15 @@ namespace HackerLock
             return groundTex;
         }
 
+        static bool Hit(Poly p, float x0, float y0, float x1, float y1) { return p.MaxX >= x0 && p.MinX <= x1 && p.MaxY >= y0 && p.MinY <= y1; }
+
+        static PointF[] Pts(Poly p, float fx, float fy, float ax, float ay, float kk, float ox, float oy)
+        {
+            PointF[] r = new PointF[p.X.Length];
+            for (int i = 0; i < r.Length; i++) r[i] = new PointF(ax + kk * (p.X[i] - fx) + ox, ay - kk * (p.Y[i] - fy) + oy);
+            return r;
+        }
+
         static float H01(int a, int b) { unchecked { int h = a * 73856093 ^ b * 19349663; h ^= h >> 13; h *= 1274126177; h ^= h >> 16; return (h & 0xffff) / 65535f; } }
 
         static bool Inside(Poly p, float x, float y)
@@ -179,6 +441,7 @@ namespace HackerLock
             return inside;
         }
 
+        // the city as a satellite picture
         void Paint(Graphics g, float fx, float fy, float ax, float ay, float kk, float x0, float y0, float x1, float y1)
         {
             g.SmoothingMode = kk > 0.7f ? SmoothingMode.AntiAlias : SmoothingMode.HighSpeed;
@@ -191,7 +454,6 @@ namespace HackerLock
                 if (!Hit(p, x0, y0, x1, y1) || p.X.Length < 3) continue;
                 using (SolidBrush b = new SolidBrush(greens[Math.Min(2, p.Kind)])) g.FillPolygon(b, Pts(p, fx, fy, ax, ay, kk, 0f, 0f));
                 if (kk < 0.9f || p.Kind == 2) continue;
-                // trees, spread over the area
                 float area = (p.MaxX - p.MinX) * (p.MaxY - p.MinY) * 0.55f;
                 int n = (int)Math.Min(900f, area / (p.Kind == 1 ? 40f : 220f));
                 Random tr = new Random((int)(p.Cx * 31f + p.Cy * 17f));
@@ -235,11 +497,10 @@ namespace HackerLock
             if (kk > 0.9f)
             {
                 g.SmoothingMode = SmoothingMode.HighSpeed;
-                for (int cls = 6; cls >= 0; cls--)
+                for (int cls = 5; cls >= 0; cls--)
                     using (Pen kerb = new Pen(Color.FromArgb(128, 124, 114), Math.Max(minPx[cls] + 1.5f, (widthM[cls] + 2.2f) * kk)))
                     {
                         kerb.StartCap = LineCap.Round; kerb.EndCap = LineCap.Round; kerb.LineJoin = LineJoin.Round;
-                        if (cls == 6) continue;
                         foreach (Poly p in c.Roads) if (p.Kind == cls && Hit(p, x0, y0, x1, y1) && p.X.Length >= 2) g.DrawLines(kerb, Pts(p, fx, fy, ax, ay, kk, 0f, 0f));
                     }
                 g.SmoothingMode = kk > 0.7f ? SmoothingMode.AntiAlias : SmoothingMode.HighSpeed;
@@ -284,16 +545,12 @@ namespace HackerLock
                     SolidBrush b = p.Kind == 2 ? ind : p.Kind == 1 ? biz : roofB[(int)(H01((int)(p.Cx * 5.1f), (int)(p.Cy * 9.7f)) * roofB.Length) % roofB.Length];
                     g.FillPolygon(b, pts);
                     if (kk > 0.8f) g.DrawPolygon(edge, pts);
-                    if (kk > 2.0f && pts.Length >= 4)
-                    {
-                        // a lit edge on the side facing the sun, so the roofs stand off the ground
-                        g.DrawLine(hi, pts[0], pts[1]);
-                    }
+                    if (kk > 2.0f && pts.Length >= 4) g.DrawLine(hi, pts[0], pts[1]);
                 }
             }
             foreach (SolidBrush b in roofB) b.Dispose();
 
-            // trees in the gardens and along the streets
+            // trees in the gardens
             if (kk >= 1.6f)
             {
                 int yard = 0;
@@ -327,18 +584,18 @@ namespace HackerLock
             }
         }
 
-        // ------------------------------------------------------------------ the camera
+        // ------------------------------------------------------------------ the pictures
 
         static float Smooth(float x) { x = Math.Max(0f, Math.Min(1f, x)); return x * x * (3f - 2f * x); }
 
         PointF S(float x, float y) { PointF a = Anchor(); return new PointF(a.X + camP * (x - camFx), a.Y - camP * (y - camFy)); }
 
-        bool HasTile(float ppm, float fx, float fy, float margin)
+        bool HasTile(int kind, float ppm, float fx, float fy, float margin)
         {
             PointF a = Anchor();
             foreach (Level l in tiles)
             {
-                if (Math.Abs(l.Z - ppm) > 0.005f * ppm) continue;
+                if (l.Kind != kind || Math.Abs(l.Z - ppm) > 0.005f * ppm) continue;
                 if (SlackAt(l, fx, fy, ppm, a.X, a.Y) > margin) return true;
             }
             return false;
@@ -359,14 +616,14 @@ namespace HackerLock
             Level done = bakeDone;
             if (done != null)
             {
-                bakeDone = null; bakeBusy = false;
+                bakeDone = null; bakeBusy = false; baked++;
                 if (disposed) done.Bmp.Dispose();
                 else
                 {
                     tiles.Add(done);
-                    while (tiles.Count > 7)
+                    while (tiles.Count > 22)
                     {
-                        int victim = tiles[0] == curLevel ? 1 : 0;
+                        int victim = (tiles[0] == curCity || tiles[0] == curWorld) ? 1 : 0;
                         tiles[victim].Bmp.Dispose(); tiles.RemoveAt(victim);
                     }
                 }
@@ -381,153 +638,170 @@ namespace HackerLock
                 try
                 {
                     System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
-                    bakeDone = Bake(q[1], q[2], q[0], a.X, a.Y, q[3]);
-                    if (Environment.GetEnvironmentVariable("HL_BAKELOG") != null) System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bake.log"), c.Name + " ppm " + q[0].ToString("0.00") + " " + sw.ElapsedMilliseconds + " ms\r\n");   // test only
+                    bakeDone = Bake((int)q[4], q[1], q[2], q[0], a.X, a.Y, q[3]);
+                    if (Environment.GetEnvironmentVariable("HL_BAKELOG") != null) System.IO.File.AppendAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bake.log"), (int)q[4] + " ppm " + q[0].ToString("0.0000") + " " + sw.ElapsedMilliseconds + " ms\r\n");   // test only
                 }
-                catch (Exception) { bakeBusy = false; }
+                catch (Exception) { bakeBusy = false; baked++; }
             });
             th.IsBackground = true;
             th.Start();
         }
 
-        // the sharpest picture that covers the whole screen
-        Level PickLevel()
+        // the sharpest picture of the right kind that covers the whole screen
+        Level PickLevel(int want)
         {
             PointF a = Anchor();
             Level best = null; float bs = float.MaxValue, bestSlack = float.MinValue; Level safest = null;
             foreach (Level l in tiles)
             {
                 float slack = SlackAt(l, camFx, camFy, camP, a.X, a.Y);
-                if (slack > bestSlack) { bestSlack = slack; safest = l; }
-                if (slack < (l == curLevel ? 0f : 12f)) continue;
+                if (l.Kind == want && slack > bestSlack) { bestSlack = slack; safest = l; }
+                if (l.Kind != want || slack < (l == (want == 1 ? curCity : curWorld) ? 0f : 8f)) continue;
                 float lk = (float)Math.Log(camP / l.Z);
                 float score = lk >= 0f ? lk * 1.6f : -lk;   // looking too big (soft) is worse than too small
-                if (l == curLevel) score -= 0.12f;
+                if (l == (want == 1 ? curCity : curWorld)) score -= 0.12f;
                 if (score < bs) { bs = score; best = l; }
             }
-            curLevel = best != null ? best : safest;
-            return curLevel;
+            if (best == null && safest == null)
+                foreach (Level l in tiles)
+                {
+                    float slack = SlackAt(l, camFx, camFy, camP, a.X, a.Y);
+                    if (slack > bestSlack) { bestSlack = slack; safest = l; }
+                }
+            Level pick = best != null ? best : safest;
+            if (want == 1) curCity = pick; else curWorld = pick;
+            return pick;
+        }
+
+        Level curCity, curWorld;
+
+        // copy one picture to the screen (opaque, or faded over what is there)
+        void DrawLevel(Graphics g, Level l, float alpha)
+        {
+            PointF a = Anchor();
+            float k = camP / l.Z;
+            GraphicsState st = g.Save();
+            g.SmoothingMode = SmoothingMode.None; g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.TranslateTransform(a.X + camP * (l.Fx - camFx) - k * l.Ax, a.Y - camP * (l.Fy - camFy) - k * l.Ay);
+            g.ScaleTransform(k, k);
+            Rectangle dest = new Rectangle(-l.PadX, -l.PadY, l.Bmp.Width, l.Bmp.Height);
+            if (alpha >= 0.999f)
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.DrawImage(l.Bmp, dest);
+            }
+            else
+            {
+                g.CompositingMode = CompositingMode.SourceOver;
+                ColorMatrix cm = new ColorMatrix();
+                cm.Matrix33 = Math.Max(0f, Math.Min(1f, alpha));
+                using (ImageAttributes ia = new ImageAttributes())
+                {
+                    ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+                    g.DrawImage(l.Bmp, dest, 0, 0, l.Bmp.Width, l.Bmp.Height, GraphicsUnit.Pixel, ia);
+                }
+            }
+            g.Restore(st);
         }
 
         void DrawLand(Graphics g)
         {
-            Level l = PickLevel();
-            if (l == null)
-            {
-                g.Clear(Color.Black);
-                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ACQUIRING IMAGERY...", look.Mid, b, W / 2f - 120f, H / 2f);
-                return;
-            }
-            PointF a = Anchor();
-            float k = camP / l.Z;
-            GraphicsState st = g.Save();
-            // the pictures are opaque, so they are copied rather than blended (blending big pictures is very slow)
-            g.SmoothingMode = SmoothingMode.None; g.CompositingMode = CompositingMode.SourceCopy; g.CompositingQuality = CompositingQuality.HighSpeed;
-            g.PixelOffsetMode = PixelOffsetMode.HighSpeed;
-            g.InterpolationMode = InterpolationMode.NearestNeighbor;
-            g.Clear(Color.Black);
-            g.TranslateTransform(a.X + camP * (l.Fx - camFx) - k * l.Ax, a.Y - camP * (l.Fy - camFy) - k * l.Ay);
-            g.ScaleTransform(k, k);
-            g.DrawImage(l.Bmp, new Rectangle(-l.PadX, -l.PadY, l.Bmp.Width, l.Bmp.Height));
-            g.Restore(st);
+            // from the world to the city: the city picture fades in over the world map while the zoom passes the scale where it starts
+            float fade = !cityMode ? 0f : Smooth((camP / CityPpm - 0.8f) / 0.5f);
+            Level world0 = fade < 0.999f ? PickLevel(0) : null;
+            Level city0 = fade > 0.001f ? PickLevel(1) : null;
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.Clear(Color.FromArgb(10, 26, 46));
+            if (world0 != null) DrawLevel(g, world0, 1f);
+            if (city0 != null) DrawLevel(g, city0, world0 == null ? 1f : fade);
+            g.CompositingMode = CompositingMode.SourceOver;
         }
 
-        // ------------------------------------------------------------------ the director
+        // ------------------------------------------------------------------ the flight
 
         public override void Step()
         {
             DateTime now = DateTime.UtcNow;
             float dt = camReady ? (float)Math.Max(0.001, Math.Min(0.1, (now - camLast).TotalSeconds)) : 0.033f;
             camLast = now; camReady = true;
-            Direct(now);
             StepBake();
-            // each channel is a critically damped spring toward where the director wants it, so every move eases in and out
-            float kz = 4.0f, kp = 5.0f;
-            float lp = (float)Math.Log(Math.Max(0.1f, camTp));
-            camVp += (kz * (lp - camLogP) - 2f * (float)Math.Sqrt(kz) * camVp) * dt;
-            camLogP += camVp * dt;
-            camVx += (kp * (camTx - camFx) - 2f * (float)Math.Sqrt(kp) * camVx) * dt; camFx += camVx * dt;
-            camVy += (kp * (camTy - camFy) - 2f * (float)Math.Sqrt(kp) * camVy) * dt; camFy += camVy * dt;
-            camP = (float)Math.Exp(camLogP);
-            // the board picks people out in whatever is on screen
-            TargetBoard bd = gl.Board;
-            bd.ViewX = camFx; bd.ViewY = camFy; bd.ViewR = 0.5f * Math.Min(W, H * 1.6f) / camP; bd.Watching = true;
-        }
+            if (Phase == 0 && Ready) { Phase = 1; phaseStart = now; }
+            StepSubject(dt);
 
-        Poly RandomHouse()
-        {
-            Poly best = null; int bd = -1;
-            for (int i = 0; i < 10; i++)
+            double t = (now - phaseStart).TotalSeconds;
+            float sx = subM.X, sy = subM.Y;
+            switch (Phase)
             {
-                Poly p = c.Buildings[w.HouseB[rnd.Next(w.HouseB.Length)]];
-                int d = w.Density(p.Cx, p.Cy);
-                if (d > bd) { bd = d; best = p; }
-            }
-            return best;
-        }
-
-        void NextShot(DateTime now)
-        {
-            Shot s = new Shot();
-            s.Start = now;
-            double r = rnd.NextDouble();
-            Target tt = null;
-            foreach (Target t in gl.Board.Active) if (t.State >= 1 && t.Fade > 0.5f && (tt == null || rnd.Next(2) == 0)) tt = t;
-            int type = shots == 0 ? 3 : r < 0.27 ? 0 : r < 0.62 ? 2 : r < 0.82 ? 1 : 3;
-            if (type == 2 && tt == null) type = 0;
-            s.Type = type;
-            double a = rnd.NextDouble() * Math.PI * 2;
-            switch (type)
-            {
-                case 0:
-                    {
-                        Poly p = RandomHouse();
-                        s.Fx = p.Cx; s.Fy = p.Cy; s.Ppm = Lv[1 + rnd.Next(3)]; s.Secs = 6 + rnd.NextDouble() * 9;
-                        float v = 1.5f + (float)rnd.NextDouble() * 4f; s.Vx = (float)Math.Cos(a) * v; s.Vy = (float)Math.Sin(a) * v;
-                        break;
-                    }
-                case 1:
-                    {
-                        Poly p = RandomHouse();
-                        s.Fx = p.Cx; s.Fy = p.Cy; s.Ppm = Lv[1 + rnd.Next(2)]; s.Secs = 5 + rnd.NextDouble() * 5;
-                        float v = (140f + (float)rnd.NextDouble() * 140f) / s.Ppm;   // 140 to 280 pixels a second
-                        s.Vx = (float)Math.Cos(a) * v; s.Vy = (float)Math.Sin(a) * v;
-                        s.Fx -= s.Vx * (float)s.Secs * 0.5f; s.Fy -= s.Vy * (float)s.Secs * 0.5f;
-                        break;
-                    }
                 case 2:
-                    s.T = tt; s.Ppm = Lv[2 + rnd.Next(2)]; s.Secs = 9 + rnd.NextDouble() * 13;
-                    s.Fx = tt.X; s.Fy = tt.Y;
-                    break;
+                    {
+                        // coming down from the globe: one smooth zoom, centred on them
+                        float s = Smooth((float)(t / descendSecs));
+                        camLogP = lp0 + (lpTrack - lp0) * s;
+                        FollowCentre(sx, sy, dt, 4f);
+                        if (!picked && s > 0.55f) { picked = true; PickSubject(); }
+                        if (t >= descendSecs) { Phase = 3; phaseStart = now; }
+                        break;
+                    }
+                case 3:
+                    {
+                        // following them: a slow breath in and out so it is never quite still
+                        float wob = 0.10f * (float)Math.Sin(t * 0.35);
+                        camLogP += ((lpTrack + wob) - camLogP) * Math.Min(1f, dt * 2f);
+                        FollowCentre(sx, sy, dt, 6f);
+                        KeepPicturesAhead(sx, sy);
+                        bool over = subT == null || !gl.Board.Active.Contains(subT) || subT.Fade < 0.35f;
+                        if ((over && t > 12) || t > 150) { Phase = 4; phaseStart = now; ascendFrom = camLogP; }
+                        break;
+                    }
+                case 4:
+                    {
+                        float s = Smooth((float)(t / ascendSecs));
+                        camLogP = ascendFrom + (lp0 - ascendFrom) * s;
+                        FollowCentre(sx, sy, dt, 3f);
+                        if (t >= ascendSecs) { Phase = 5; phaseStart = now; }
+                        break;
+                    }
                 default:
-                    s.Fx = (float)(Math.Cos(a) * rnd.NextDouble() * 500.0); s.Fy = (float)(Math.Sin(a) * rnd.NextDouble() * 500.0);
-                    s.Ppm = Lv[0]; s.Secs = 4 + rnd.NextDouble() * 4;
+                    if (Phase >= 5) camLogP = lp0;
                     break;
             }
-            // paint the picture for it first
-            if (!Baking && !HasTile(s.Ppm, s.Fx, s.Fy, 80f)) bakeQueue.Add(new float[] { s.Ppm, s.Fx, s.Fy, 0.3f });
-            shot = s; shotStart = now; shots++;
+            camP = (float)Math.Exp(camLogP);
         }
 
-        void Direct(DateTime now)
+        // the centre of the picture eases toward the subject
+        void FollowCentre(float tx, float ty, float dt, float kp)
         {
-            if (tiles.Count == 0) return;   // nothing to look at until the first picture is painted
-            bool over = shot == null || (now - shot.Start).TotalSeconds > shot.Secs;
-            if (shot != null && shot.Type == 2 && (shot.T == null || shot.T.Fade < 0.3f || !gl.Board.Active.Contains(shot.T))) over = true;
-            // a new shot can start once the picture it needs is there
-            if (over) { NextShot(now); }
-            if (shot == null) return;
-            double t = (now - shot.Start).TotalSeconds;
-            float dfx, dfy, vx = shot.Vx, vy = shot.Vy;
-            if (shot.Type == 2 && shot.T != null)
-            {
-                dfx = shot.T.X; dfy = shot.T.Y;
-                float sp = shot.T.M.Cur; vx = shot.T.Dx * sp; vy = shot.T.Dy * sp;
-            }
-            else { dfx = shot.Fx + shot.Vx * (float)t; dfy = shot.Fy + shot.Vy * (float)t; }
-            float lx = dfx + vx * 1.5f, ly = dfy + vy * 1.5f;
-            if (!Baking && !HasTile(shot.Ppm, lx, ly, 90f)) bakeQueue.Add(new float[] { shot.Ppm, lx, ly, 0.3f });
-            if (HasTile(shot.Ppm, dfx, dfy, 15f)) { camTp = shot.Ppm; camTx = dfx; camTy = dfy; }
+            camVx += (kp * (tx - camFx) - 2f * (float)Math.Sqrt(kp) * camVx) * dt; camFx += camVx * dt;
+            camVy += (kp * (ty - camFy) - 2f * (float)Math.Sqrt(kp) * camVy) * dt; camFy += camVy * dt;
+        }
+
+        // while they move, new pictures are painted ahead of them
+        void KeepPicturesAhead(float sx, float sy)
+        {
+            if (Baking) return;
+            float sp = subM.Cur;
+            float lx = sx + subM.Dx * sp * 6f, ly = sy + subM.Dy * sp * 6f;
+            int kind = cityMode ? 1 : 0;
+            if (!HasTile(kind, ppmTrack, lx, ly, 120f)) bakeQueue.Add(new float[] { ppmTrack, lx, ly, 0.3f, kind });
+        }
+
+        // the aircraft flies on; people and cars are moved by the city
+        void StepSubject(float dt)
+        {
+            if (cityMode) return;
+            subM.X += subM.Dx * planeSpeed * dt; subM.Y += subM.Dy * planeSpeed * dt;
+            subM.Cur = planeSpeed;
+        }
+
+        void PickSubject()
+        {
+            string name, job; int age;
+            int key = subM.Id * 7 + 3;
+            if (Kind == 2) { name = flightCode; job = fromName + " TO " + toName; age = 0; }
+            else { name = Names.Of(key); job = Names.JobOf(key); age = Names.AgeOf(key); }
+            subT = gl.Board.Pick(w, subM, Kind, name, job, age);
         }
 
         // ------------------------------------------------------------------ drawing
@@ -538,12 +812,12 @@ namespace HackerLock
             DrawLand(g);
             float kk = camP;
             DateTime now = DateTime.UtcNow;
-            double tsec = (now - Globe.T0).TotalSeconds;
 
             // a drawing error (graphics library quirks with odd sizes) skips that part of the frame instead of ending the saver
-            Guard(delegate () { if (kk >= 1.4f) DrawSignals(g, kk); });
-            Guard(delegate () { DrawMovers(g, kk); });
-            Guard(delegate () { DrawTargets(g, now, kk, tsec); });
+            Guard(delegate () { if (cityMode && kk >= 1.4f) DrawSignals(g, kk); });
+            Guard(delegate () { if (cityMode && kk >= 0.5f) DrawMovers(g, kk); });
+            Guard(delegate () { if (Kind == 2) DrawPlane(g, now, kk); });
+            Guard(delegate () { DrawTargets(g, now, kk); });
             Guard(delegate () { DrawGlass(g); });
             Guard(delegate () { f.DrawLockBox(g); });
             Guard(delegate () { f.DrawFeed(g, w.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, H - 36 - (10 * 19 + 50), 760, 10); });
@@ -606,7 +880,6 @@ namespace HackerLock
                     g.FillPolygon(body, car);
                     if (kk > 2.2f)
                     {
-                        // the windscreen
                         float wl = L * 0.45f;
                         PointF[] gl2 = {
                             new PointF(q.X + fx * wl + rx * Wd * 0.8f, q.Y + fy * wl + ry * Wd * 0.8f), new PointF(q.X + fx * wl - rx * Wd * 0.8f, q.Y + fy * wl - ry * Wd * 0.8f),
@@ -614,9 +887,9 @@ namespace HackerLock
                         using (SolidBrush gb = new SolidBrush(Color.FromArgb(150, 20, 28, 36))) g.FillPolygon(gb, gl2);
                     }
                 }
-                else g.FillRectangle(body, q.X - 1.5f, q.Y - 1.5f, 3f, 3f);
+                else g.FillRectangle(body, q.X - 1.2f, q.Y - 1.2f, 2.4f, 2.4f);
             }
-            float ps = Math.Max(2.6f, 0.8f * kk);
+            float ps = Math.Max(2.2f, 0.8f * kk);
             foreach (Mover m in w.Peds)
             {
                 PointF q = S(m.X, m.Y);
@@ -624,6 +897,37 @@ namespace HackerLock
                 if (kk >= 1.4f) g.FillEllipse(shadowBrush, q.X - ps / 2f + sh * 0.6f, q.Y - ps / 2f + sh * 0.5f, ps, ps);
                 g.FillEllipse(pedBrush[m.Id % pedBrush.Length], q.X - ps / 2f, q.Y - ps / 2f, ps, ps);
             }
+        }
+
+        // the aircraft seen from above, with its shadow, its trail and the way it is going
+        void DrawPlane(Graphics g, DateTime now, float kk)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            PointF q = S(subM.X, subM.Y);
+            float fx = subM.Dx, fy = -subM.Dy, rx = -fy, ry = fx;
+            using (Pen route = new Pen(Color.FromArgb(140, 120, 230, 255), 1.5f))
+            {
+                route.DashStyle = DashStyle.Dash;
+                g.DrawLine(route, q.X, q.Y, q.X + fx * 3000f, q.Y + fy * 3000f);
+            }
+            if (subT != null && subT.Trail.Count > 1)
+            {
+                PointF[] pts = new PointF[subT.Trail.Count + 1];
+                for (int i = 0; i < subT.Trail.Count; i++) pts[i] = S(subT.Trail[i][0], subT.Trail[i][1]);
+                pts[pts.Length - 1] = q;
+                using (Pen tp = new Pen(Color.FromArgb(170, 255, 255, 255), 2f)) g.DrawLines(tp, pts);
+            }
+            float s = Math.Max(9f, Math.Min(46f, kk * 3600f));
+            PointF[] unit = { new PointF(1.0f, 0f), new PointF(0.25f, 0.09f), new PointF(0.1f, 1.0f), new PointF(-0.05f, 1.0f), new PointF(-0.12f, 0.12f), new PointF(-0.8f, 0.45f), new PointF(-0.9f, 0.4f), new PointF(-0.8f, 0f), new PointF(-0.9f, -0.4f), new PointF(-0.8f, -0.45f), new PointF(-0.12f, -0.12f), new PointF(-0.05f, -1.0f), new PointF(0.1f, -1.0f), new PointF(0.25f, -0.09f) };
+            PointF[] body = new PointF[unit.Length], shad = new PointF[unit.Length];
+            for (int i = 0; i < unit.Length; i++)
+            {
+                body[i] = new PointF(q.X + fx * unit[i].X * s + rx * unit[i].Y * s, q.Y + fy * unit[i].X * s + ry * unit[i].Y * s);
+                shad[i] = new PointF(body[i].X + s * 0.18f, body[i].Y + s * 0.25f);
+            }
+            g.FillPolygon(shadowBrush, shad);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(240, 238, 240, 244))) g.FillPolygon(b, body);
+            using (Pen e = new Pen(Color.FromArgb(160, 60, 70, 90), 1f)) g.DrawPolygon(e, body);
         }
 
         static void Brackets(Graphics g, Color col, float x, float y, float h, float width)
@@ -640,60 +944,38 @@ namespace HackerLock
 
         static int A(float v) { return Math.Max(0, Math.Min(255, (int)v)); }
 
-        // everyone on screen is picked out; the ones being worked on get a card
-        void DrawTargets(Graphics g, DateTime now, float kk, double tsec)
+        // the one being worked on: brackets, a trail and a card
+        void DrawTargets(Graphics g, DateTime now, float kk)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            // a box round the people near the middle: most are irrelevant, a few are not
-            if (kk >= 2.0f)
-            {
-                int n = 0;
-                using (Pen grey = new Pen(Color.FromArgb(70, 190, 196, 204), 1f))
-                using (Pen yellow = new Pen(Color.FromArgb(150, 255, 215, 90), 1f))
-                    foreach (Mover m in w.Peds)
-                    {
-                        PointF q = S(m.X, m.Y);
-                        if (q.X < 60 || q.X > W - 60 || q.Y < 60 || q.Y > H - 60) continue;
-                        if (n++ > 70) break;
-                        float r = Math.Max(5f, 1.5f * kk);
-                        g.DrawRectangle(Names.Hash(m.Id, 9) % 100 < 14 ? yellow : grey, q.X - r, q.Y - r, r * 2f, r * 2f);
-                    }
-            }
-            List<RectangleF> used = new List<RectangleF>();
             foreach (Target t in gl.Board.Active)
             {
-                PointF q = S(t.X + (t.Car ? t.Dy * 1.8f : 0f), t.Y - (t.Car ? t.Dx * 1.8f : 0f));
-                bool on = q.X > 30 && q.X < W - 30 && q.Y > 30 && q.Y < H - 30;
-                if (!on) continue;
+                PointF q = S(t.X + (t.Kind == 1 ? t.Dy * 1.8f : 0f), t.Y - (t.Kind == 1 ? t.Dx * 1.8f : 0f));
                 float fade = Math.Max(0f, Math.Min(1f, t.Fade));
                 Color cc = t.State == 3 ? TargetBoard.ClassColors[t.Cls] : t.State == 2 ? Pal.Amber : t.State == 1 ? Pal.Yellow : Color.White;
                 cc = Color.FromArgb(A(255 * fade), cc);
-                // the trail
-                if (t.Trail.Count > 1)
+                if (t.Kind != 2 && t.Trail.Count > 1)
                 {
                     PointF[] pts = new PointF[t.Trail.Count + 1];
                     for (int i = 0; i < t.Trail.Count; i++) pts[i] = S(t.Trail[i][0], t.Trail[i][1]);
                     pts[pts.Length - 1] = q;
                     using (Pen tp = new Pen(Color.FromArgb(A(170 * fade), cc), 1.8f)) g.DrawLines(tp, pts);
                 }
-                float h = (t.State == 0 ? 16f : 11f) * Math.Max(1f, Math.Min(1.8f, kk / 2.2f));
+                float h = (t.State == 0 ? 30f : 24f) + (t.Kind == 2 ? 14f : 0f);
                 if (t.State == 0) h += 8f * (float)Math.Abs(Math.Sin((now - t.Born).TotalSeconds * 6.0));
-                Brackets(g, cc, q.X, q.Y, h, 1.8f);
+                Brackets(g, cc, q.X, q.Y, h, 2f);
                 if (t.State == 2)
                 {
-                    // the break in: a ring that fills up
-                    float p = t.Progress(now), rr = h + 6f;
-                    using (Pen rp = new Pen(Color.FromArgb(A(220 * fade), t.Refused(now) ? Pal.Red : Pal.Amber), 2.2f)) if (p > 0.02f) g.DrawArc(rp, q.X - rr, q.Y - rr, rr * 2f, rr * 2f, -90f, Math.Min(359.5f, 360f * p));
+                    float p = t.Progress(now), rr = h + 7f;
+                    using (Pen rp = new Pen(Color.FromArgb(A(220 * fade), t.Refused(now) ? Pal.Red : Pal.Amber), 2.4f))
+                        if (p > 0.02f) g.DrawArc(rp, q.X - rr, q.Y - rr, rr * 2f, rr * 2f, -90f, Math.Min(359.5f, 360f * p));
                 }
                 // the card
-                float cw = 262f, ch = t.State == 3 ? 104f : 64f;
-                RectangleF r0 = new RectangleF(q.X + h + 14f, q.Y - ch - 4f, cw, ch);
-                if (r0.Right > W - 20) r0.X = q.X - h - 14f - cw;
+                float cw = 282f, ch = t.State == 3 ? 112f : 70f;
+                RectangleF r0 = new RectangleF(q.X + h + 16f, q.Y - ch - 6f, cw, ch);
+                if (r0.Right > W - 20) r0.X = q.X - h - 16f - cw;
                 if (r0.Y < 20) r0.Y = q.Y + h + 8f;
-                for (int pass = 0; pass < 6; pass++)
-                    foreach (RectangleF u in used) if (u.IntersectsWith(r0)) r0.Y = u.Bottom + 6f;
                 if (r0.Bottom > H - 20) r0.Y = H - 20 - ch;
-                used.Add(r0);
                 using (Pen lp = new Pen(Color.FromArgb(A(150 * fade), cc), 1f)) g.DrawLine(lp, q.X + h * 0.7f, q.Y - h * 0.7f, r0.X < q.X ? r0.Right : r0.X, r0.Bottom - 8f);
                 using (SolidBrush bg = new SolidBrush(Color.FromArgb(A(215 * fade), 3, 8, 16))) g.FillRectangle(bg, r0);
                 using (Pen ep = new Pen(cc, 1.5f)) g.DrawRectangle(ep, r0.X, r0.Y, r0.Width, r0.Height);
@@ -702,8 +984,8 @@ namespace HackerLock
                 using (SolidBrush mb = new SolidBrush(Color.FromArgb(A(230 * fade), 190, 205, 225)))
                 using (SolidBrush cb = new SolidBrush(cc))
                 {
-                    g.DrawString(t.Name + "   #" + t.Id, look.Tiny, wb, r0.X + 10f, r0.Y + 5f);
-                    g.DrawString((t.Car ? "DRIVER" : "ON FOOT") + "   AGE " + t.Age + "   " + t.Job, look.Tiny, mb, r0.X + 10f, r0.Y + 21f);
+                    g.DrawString((t.Kind == 2 ? "FLIGHT " : "") + t.Name + "   #" + t.Id, look.Tiny, wb, r0.X + 10f, r0.Y + 5f);
+                    g.DrawString(t.Kind == 2 ? t.Job + "   FL" + flightLevel + "  " + (int)(planeSpeed * 3.6f) + " KM/H" : t.KindText + "   AGE " + t.Age + "   " + t.Job, look.Tiny, mb, r0.X + 10f, r0.Y + 21f);
                     if (t.State < 3)
                     {
                         g.DrawString(t.StepText(now) + (t.State == 2 ? "  " + (int)(t.Progress(now) * 100f) + "%" : ""), look.Tiny, cb, r0.X + 10f, r0.Y + 38f);
@@ -719,7 +1001,7 @@ namespace HackerLock
                         for (int i = 0; i < t.Facts.Count && i < 3; i++)
                         {
                             string fact = t.Facts[i];
-                            g.DrawString(fact.Length > 40 ? fact.Substring(0, 40) : fact, look.Tiny, mb, r0.X + 10f, r0.Y + 58f + i * 14f);
+                            g.DrawString(fact.Length > 44 ? fact.Substring(0, 44) : fact, look.Tiny, mb, r0.X + 10f, r0.Y + 62f + i * 14f);
                         }
                     }
                 }
@@ -742,13 +1024,16 @@ namespace HackerLock
         // what the satellite is looking at, top centre
         void DrawReadout(Graphics g, float kk)
         {
-            double lat = c.Lat(camFy), lon = c.Lon(camFx);
+            double lat = lat0 + camFy / 110574.0, lon = lon0 + camFx / (cosL0 * 111320.0);
             CultureInfo ci = CultureInfo.InvariantCulture;
+            double mpp = 1.0 / kk;
             int alt = (int)(290 + 120 * Math.Log(Math.Max(0.2, 3.6 / kk), 2));
+            string where = cityMode ? c.Name.ToUpperInvariant() : "OPEN AIRSPACE";
+            string res = mpp >= 1000 ? (mpp / 1000.0).ToString("0.0", ci) + " KM/PX" : mpp.ToString("0.00", ci) + " M/PX";
             string[] rd = {
                 "ORBITAL IMAGING  //  SAT 14  //  PASS 24106",
-                c.Name.ToUpperInvariant() + "   " + Math.Abs(lat).ToString("00.0000", ci) + (lat < 0 ? " S  " : " N  ") + Math.Abs(lon).ToString("000.0000", ci) + (lon < 0 ? " W" : " E"),
-                "ALT " + alt + " KM   RESOLUTION " + (1.0 / kk).ToString("0.00", ci) + " M/PX   " + DateTime.UtcNow.ToString("HH:mm:ss", ci) + " UTC"
+                where + "   " + Math.Abs(lat).ToString("00.0000", ci) + (lat < 0 ? " S  " : " N  ") + Math.Abs(lon).ToString("000.0000", ci) + (lon < 0 ? " W" : " E"),
+                "ALT " + alt + " KM   RESOLUTION " + res + "   " + DateTime.UtcNow.ToString("HH:mm:ss", ci) + " UTC"
             };
             float rw = 0f;
             foreach (string r in rd) rw = Math.Max(rw, g.MeasureString(r, look.Tiny).Width);
@@ -759,11 +1044,12 @@ namespace HackerLock
                 for (int i = 0; i < rd.Length; i++) g.DrawString(rd[i], look.Tiny, tb, rx, ry + i * 17f);
         }
 
-        // the people classified so far, newest first
+        // the ones classified so far, newest first
         void DrawQueue(Graphics g)
         {
             TargetBoard bd = gl.Board;
-            int n = Math.Min(bd.Log.Count, 7);
+            int n = Math.Min(bd.Log.Count, 6);
+            if (n == 0) return;
             float x = W - 470f, y = 122f, bw = 434f, bh = 40f + n * 19f + 24f;
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(195, 0, 0, 0))) g.FillRectangle(bg, x, y, bw, bh);
             using (Pen edge = new Pen(Color.FromArgb(190, Pal.Green), 1.2f)) g.DrawRectangle(edge, x, y, bw, bh);
@@ -772,7 +1058,6 @@ namespace HackerLock
             for (int i = 0; i < n; i++)
                 using (SolidBrush b = new SolidBrush(TargetBoard.ClassColors[bd.LogCls[i]])) g.DrawString(bd.Log[i], look.Tiny, b, x + 12f, y + 32f + i * 19f);
             g.ResetClip();
-            // how they split up
             int tot = Math.Max(1, bd.Total);
             float bx = x + 12f, by = y + bh - 16f, full = bw - 24f;
             for (int i = 0; i < 5; i++)
@@ -786,19 +1071,20 @@ namespace HackerLock
         // how far apart things are
         void DrawScale(Graphics g, float kk)
         {
-            float[] nice = { 20f, 50f, 100f, 200f, 500f, 1000f, 2000f, 5000f };
+            float[] nice = { 20f, 50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f, 50000f, 100000f, 200000f, 500000f, 1000000f, 2000000f, 5000000f };
             float m = nice[nice.Length - 1];
             foreach (float n in nice) if (n * kk >= 90f) { m = n; break; }
             float px = m * kk;
             float x = W - 470f, y = H - 36f - 160f;
+            string txt = m >= 1000f ? (m / 1000f) + " KM" : m + " M";
             using (Pen p = new Pen(Color.FromArgb(220, 240, 240, 240), 1.5f))
             {
                 g.DrawLine(p, x, y, x + px, y);
                 g.DrawLine(p, x, y - 4f, x, y + 4f);
                 g.DrawLine(p, x + px, y - 4f, x + px, y + 4f);
             }
-            using (SolidBrush sh = new SolidBrush(Color.FromArgb(180, 0, 0, 0))) g.DrawString(m >= 1000f ? (m / 1000f) + " KM" : m + " M", look.Tiny, sh, x + 1f, y - 17f);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 240, 240, 240))) g.DrawString(m >= 1000f ? (m / 1000f) + " KM" : m + " M", look.Tiny, b, x, y - 18f);
+            using (SolidBrush sh = new SolidBrush(Color.FromArgb(180, 0, 0, 0))) g.DrawString(txt, look.Tiny, sh, x + 1f, y - 17f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 240, 240, 240))) g.DrawString(txt, look.Tiny, b, x, y - 18f);
         }
     }
 }
