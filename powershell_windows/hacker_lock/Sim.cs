@@ -15,6 +15,7 @@ namespace HackerLock
         public int Cat;           // 0 irrelevant, 1 relevant, 2 threat, 3 asset
         public int A, B;          // the street segment it is on, from node A to node B
         public float T, Len, Spd, Fac;
+        public float Cur, Wait;    // the speed it is doing now (it speeds up and slows down), and how long it stands still (junctions, pauses)
         public float X, Y, Dx = 1f, Dy;
         public bool Frozen, Arrived;
         public int Flash;
@@ -41,7 +42,7 @@ namespace HackerLock
 
     class Watch
     {
-        public const float TS = 10f;   // the city runs this much faster than real time, so people visibly walk
+        public const float TS = 1.5f;  // the city runs a little faster than real time
         public static readonly string[] StageText = { "LOCKING ON", "CALCULATING RESPONSE", "ASSETS EN ROUTE", "NEUTRALIZING", "NEUTRALIZED" };
         public static readonly double[] StageSecs = { 3.0, 2.6, 0, 6.0, 3.5 };
         static readonly string[] HomeThreats = { "HOSTAGE SITUATION", "ARMS DEAL", "BOMB THREAT", "CYBER INTRUSION", "CONTRACT KILLING PLOT", "TERRORIST CELL ACTIVE" };
@@ -130,6 +131,7 @@ namespace HackerLock
             m.Kind = kind;
             m.Id = rnd.Next(1000, 9999);
             m.Fac = 0.8f + (float)rnd.NextDouble() * 0.4f;
+            m.Cur = 0f;
             List<int> nodes = kind == 1 ? G.CarNodes : G.WalkNodes;
             int start = nodes[rnd.Next(nodes.Count)];
             if (rnd.Next(100) < 85)
@@ -173,7 +175,7 @@ namespace HackerLock
             if (!setSpeed) return;
             byte cls = 4;
             foreach (Edge e in G.Adj[a]) if (e.To == b) { cls = e.Cls; break; }
-            m.Spd = m.Kind == 1 ? CarSpeed[cls] * m.Fac : 1.4f * m.Fac;
+            m.Spd = m.Kind == 1 ? CarSpeed[cls] * m.Fac : 1.25f * m.Fac;
         }
 
         void Place(Mover m)
@@ -187,7 +189,14 @@ namespace HackerLock
         {
             if (m.Flash > 0) m.Flash--;
             if (m.Frozen) return;
-            float d = m.Spd * dt * TS;
+            float ds = dt * TS;   // seconds of city time
+            if (m.Wait > 0f) { m.Wait -= ds; m.Cur = 0f; return; }
+            // cars slow down for a junction and speed up again; people keep their pace
+            float target = m.Spd;
+            if (m.Path == null && m.Kind == 1 && m.Len - m.T < 30f && G.Adj[m.B].Count >= 3) target *= 0.4f;
+            if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + (m.Kind == 1 ? 2.2f : 1.5f) * ds);
+            else m.Cur = Math.Max(target, m.Cur - 4f * ds);
+            float d = m.Cur * ds;
             for (int guard = 0; d > 0f && guard < 8; guard++)
             {
                 float rem = m.Len - m.T;
@@ -205,6 +214,9 @@ namespace HackerLock
                     if (next < 0) { m.Frozen = true; break; }
                     SetSegment(m, at, next, true);
                     m.T = 0f;
+                    // stopped at a junction for a while (cars), a pause on the pavement (people)
+                    if (m.Kind == 1 && G.Adj[at].Count >= 3 && rnd.NextDouble() < 0.14) { m.Wait = 2f + (float)rnd.NextDouble() * 9f; m.Cur = 0f; break; }
+                    if (m.Kind == 2 && rnd.NextDouble() < 0.2) { m.Wait = 2f + (float)rnd.NextDouble() * 10f; m.Cur = 0f; break; }
                 }
             }
             Place(m);
@@ -369,7 +381,7 @@ namespace HackerLock
             {
                 bool all = true;
                 foreach (Mover a in inc.Agents) if (!a.Arrived) all = false;
-                if (all || el > 18)
+                if (all || el > 150)
                 {
                     inc.Stage = 3; inc.StageStart = now;
                     foreach (Mover a in inc.Agents) { a.Arrived = true; a.Frozen = true; AddFeed("[AST] ASSET " + a.Id + " ON SITE. NEUTRALIZING " + inc.Label); }
@@ -449,7 +461,8 @@ namespace HackerLock
             {
                 if (m.Frozen || m.Cat != 0) continue;
                 float dx = m.X - inc.X, dy = m.Y - inc.Y;
-                if (dx * dx + dy * dy < 1500f * 1500f) cand.Add(m);
+                float d2 = dx * dx + dy * dy;
+                if (d2 < 1700f * 1700f && d2 > 350f * 350f) cand.Add(m);   // the assets are some way off and need time to get there
             }
             float tx = inc.X, ty = inc.Y;
             cand.Sort(delegate (Mover a, Mover b)
@@ -477,11 +490,10 @@ namespace HackerLock
             return rem;
         }
 
-        // The show runs in minutes, the screensaver in seconds, so the time left is stretched.
         public string Eta(Mover a)
         {
-            float v = a.Spd * TS;
-            double secs = v <= 0f ? 0 : RemainingMetres(a) / v * 18.0;
+            float v = Math.Max(a.Spd, 1f) * TS;
+            double secs = RemainingMetres(a) / v;
             int s = (int)Math.Max(0, secs);
             return (s / 60).ToString("00") + ":" + (s % 60).ToString("00");
         }
@@ -493,9 +505,8 @@ namespace HackerLock
             {
                 List<int> path = G.Path(a.B, target, 1);
                 if (path == null) { inc.Agents.Remove(a); a.Cat = 0; continue; }
-                a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false;
-                double secs = 6 + rnd.NextDouble() * 3;
-                a.Spd = (float)((Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / secs / TS);
+                a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false; a.Wait = 0f;
+                a.Spd = 16f + (float)rnd.NextDouble() * 4f;   // an emergency run: about 60 to 70 km/h through town
                 AddFeed("[AST] ASSET " + a.Id + " DISPATCHED TO " + inc.Label + " " + inc.Place + ". ETA " + Eta(a));
             }
             if (inc.Agents.Count == 0) AddFeed("[AST] NO ASSET IN RANGE. THREAT " + inc.Label + " ESCALATED");

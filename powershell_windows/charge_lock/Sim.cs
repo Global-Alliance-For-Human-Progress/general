@@ -17,6 +17,7 @@ namespace ChargeLock
         public bool Van;                  // a service van sent to a fault
         public int A, B;                  // the street segment it is on, from node A to node B
         public float T, Len, Spd, Fac;
+        public float Cur, Wait;   // the speed it is doing now, and how long it stands still
         public float X, Y, Dx = 1f, Dy;
         public bool Frozen, Arrived;
         public int Flash;
@@ -33,6 +34,7 @@ namespace ChargeLock
         public int Kind;                  // 0 train, 1 tram, 2 subway, 3 light rail
         public int A, B, From = -1;
         public float T, Len, Spd, Fac;
+        public float Cur, Wait;
         public float X, Y, Dx = 1f, Dy;
         public bool Frozen;
     }
@@ -64,7 +66,7 @@ namespace ChargeLock
 
     class Grid
     {
-        public const float TS = 10f;      // the city runs this much faster than real time, so cars visibly drive
+        public const float TS = 1.5f;     // the city runs a little faster than real time
         public static readonly string[] StageText = { "FAULT DETECTED", "DISPATCHING CREW", "CREW EN ROUTE", "REPAIRING", "RESTORED" };
         public static readonly double[] StageSecs = { 3.0, 2.6, 0, 6.0, 3.5 };
         static readonly string[] StationFaults = { "GROUND FAILURE", "OVERCURRENT FAILURE", "CONNECTOR LOCK FAILURE", "EV COMMUNICATION ERROR", "POWER METER FAILURE", "HIGH TEMPERATURE" };
@@ -221,8 +223,14 @@ namespace ChargeLock
         {
             if (m.Flash > 0) m.Flash--;
             if (m.Frozen) return;
-            float d = m.Spd * dt * TS;
-            if (!m.Van) m.Soc = Math.Max(1f, m.Soc - d * 0.0012f);
+            float ds = dt * TS;
+            if (m.Wait > 0f) { m.Wait -= ds; m.Cur = 0f; return; }
+            float target = m.Spd;
+            if (m.Path == null && m.Len - m.T < 30f && G.Adj[m.B].Count >= 3) target *= 0.4f;
+            if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + 2.2f * ds);
+            else m.Cur = Math.Max(target, m.Cur - 4f * ds);
+            float d = m.Cur * ds;
+            if (!m.Van) m.Soc = Math.Max(1f, m.Soc - d * 0.008f);
             for (int guard = 0; d > 0f && guard < 8; guard++)
             {
                 float rem = m.Len - m.T;
@@ -240,6 +248,7 @@ namespace ChargeLock
                     if (next < 0) { m.Frozen = true; break; }
                     SetSegment(m, at, next, true);
                     m.T = 0f;
+                    if (G.Adj[at].Count >= 3 && rnd.NextDouble() < 0.14) { m.Wait = 2f + (float)rnd.NextDouble() * 9f; m.Cur = 0f; break; }
                 }
             }
             Place(m);
@@ -290,7 +299,10 @@ namespace ChargeLock
         void MoveTrain(Train t, float dt)
         {
             if (t.Frozen) return;
-            float d = t.Spd * dt * TS;
+            float ds = dt * TS;
+            if (t.Wait > 0f) { t.Wait -= ds; t.Cur = 0f; return; }
+            if (t.Cur < t.Spd) t.Cur = Math.Min(t.Spd, t.Cur + 0.9f * ds); else t.Cur = Math.Max(t.Spd, t.Cur - 1.2f * ds);
+            float d = t.Cur * ds;
             for (int guard = 0; d > 0f && guard < 8; guard++)
             {
                 float rem = t.Len - t.T;
@@ -300,6 +312,13 @@ namespace ChargeLock
                 Pick(t, at, from);
                 t.T = 0f;
                 if (t.Frozen) break;
+                // a stop at a station: they stand a while
+                foreach (Pt st in City.Stations)
+                {
+                    float sx = st.X - R.NX[at], sy = st.Y - R.NY[at];
+                    if (sx * sx + sy * sy < 40f * 40f) { t.Wait = 12f + (float)rnd.NextDouble() * 20f; t.Cur = 0f; break; }
+                }
+                if (t.Wait > 0f) break;
             }
             TrainPlace(t);
         }
@@ -452,7 +471,7 @@ namespace ChargeLock
             m.T = m.Len * 0.99f; Place(m);
             if (!done) return;
             SessionsToday++; EnergyToday += m.Kwh;
-            double mins = (now - m.SessionStart).TotalSeconds * TS / 60.0 * 3.0;
+            double mins = (now - m.SessionStart).TotalSeconds / 60.0 * 12.0;
             Sessions.Insert(0, now.ToLocalTime().ToString("HH:mm:ss") + "  " + s.Id + "  " + m.Kwh.ToString("0.0", CultureInfo.InvariantCulture) + " KWH  " + ((int)mins) + " MIN  CHF " + (m.Kwh * 0.4f).ToString("0.00", CultureInfo.InvariantCulture));
             while (Sessions.Count > 14) Sessions.RemoveAt(Sessions.Count - 1);
             AddStream("[OCPP] <- StopTransaction " + s.Id + " " + m.Kwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh");
@@ -483,7 +502,7 @@ namespace ChargeLock
             {
                 bool all = true;
                 foreach (Car a in inc.Crew) if (!a.Arrived) all = false;
-                if (all || el > 18)
+                if (all || el > 150)
                 {
                     inc.Stage = 3; inc.StageStart = now;
                     foreach (Car a in inc.Crew) { a.Arrived = true; a.Frozen = true; AddFeed("[CREW] VAN " + a.Id + " ON SITE. REPAIRING " + inc.Label); }
@@ -588,7 +607,8 @@ namespace ChargeLock
             {
                 if (m.Frozen || m.State != 0 || m.Van) continue;
                 float dx = m.X - inc.X, dy = m.Y - inc.Y;
-                if (dx * dx + dy * dy < 1500f * 1500f) cand.Add(m);
+                float d2 = dx * dx + dy * dy;
+                if (d2 < 1700f * 1700f && d2 > 350f * 350f) cand.Add(m);   // the crew is some way off and needs time to get there
             }
             float tx = inc.X, ty = inc.Y;
             cand.Sort(delegate (Car a, Car b)
@@ -616,11 +636,10 @@ namespace ChargeLock
             return rem;
         }
 
-        // The show runs in minutes, the screensaver in seconds, so the time left is stretched.
         public string Eta(Car a)
         {
-            float v = a.Spd * TS;
-            double secs = v <= 0f ? 0 : RemainingMetres(a) / v * 18.0;
+            float v = Math.Max(a.Spd, 1f) * TS;
+            double secs = RemainingMetres(a) / v;
             int s = (int)Math.Max(0, secs);
             return (s / 60).ToString("00") + ":" + (s % 60).ToString("00");
         }
@@ -632,9 +651,8 @@ namespace ChargeLock
             {
                 List<int> path = G.Path(a.B, target, 1);
                 if (path == null) { inc.Crew.Remove(a); a.Van = false; continue; }
-                a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false;
-                double secs = 6 + rnd.NextDouble() * 3;
-                a.Spd = (float)((Math.Max(0f, a.Len - a.T) + G.PathLength(path)) / secs / TS);
+                a.Path = path; a.PathI = 0; a.Arrived = false; a.Frozen = false; a.Wait = 0f;
+                a.Spd = 14f + (float)rnd.NextDouble() * 4f;   // a service van at a brisk pace
                 AddFeed("[CREW] VAN " + a.Id + " DISPATCHED TO " + inc.Label + " " + inc.Place + ". ETA " + Eta(a));
             }
             if (inc.Crew.Count == 0) AddFeed("[WARN] NO CREW IN RANGE. " + inc.Label + " ESCALATED");
