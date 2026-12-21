@@ -993,12 +993,6 @@ namespace ChargeLock
         {
             float zf = LensAmount();
             if (zf <= 0.02f) return;
-            float inset = 26f + (1f - zf) * 50f, len = 54f;
-            Pen vf = Ink.P(Pal.Af(0.8 * zf, Pal.Pale), 2f);
-            g.DrawLines(vf, new[] { new PointF(inset, inset + len), new PointF(inset, inset), new PointF(inset + len, inset) });
-            g.DrawLines(vf, new[] { new PointF(W - inset - len, inset), new PointF(W - inset, inset), new PointF(W - inset, inset + len) });
-            g.DrawLines(vf, new[] { new PointF(inset, H - inset - len), new PointF(inset, H - inset), new PointF(inset + len, H - inset) });
-            g.DrawLines(vf, new[] { new PointF(W - inset - len, H - inset), new PointF(W - inset, H - inset), new PointF(W - inset, H - inset - len) });
             if (zf < 0.6f || W < 1600) return;
             float zr = Pal.Smooth((zf - 0.6f) / 0.4f);
             double lat = c.Lat(camFy), lon = c.Lon(camFx);
