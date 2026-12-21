@@ -376,6 +376,8 @@ namespace HackerLock
         public string Num = "", Name = "";
         public int Cls;                // 0 irrelevant, 1 relevant, 2 threat
         public bool Seen;              // the Machine has classified this number
+        public int Id;
+        public float StopT, JDist;     // how long it has stood still, and how far it is from the next crossing
     }
 
     // the camera drifting over the city, the people and cars on its streets, and the one person the Machine follows
@@ -421,7 +423,7 @@ namespace HackerLock
             float e2x = -e1y, e2y = e1x, b = map.Block(w.D);
             float ux = w.Dir == 0 ? e1x : e2x, uy = w.Dir == 0 ? e1y : e2y, vx = w.Dir == 0 ? e2x : e1x, vy = w.Dir == 0 ? e2y : e1y;
             w.CX = map.Sx(w.D) + vx * w.K * b + ux * w.T; w.CY = map.Sy(w.D) + vy * w.K * b + uy * w.T;
-            float s = w.V >= 0f ? 1f : -1f, off = (w.Car ? 1.4f : 3.3f) * s;
+            float s = w.V >= 0f ? 1f : -1f, off = (w.Car ? 1.7f : 3.3f) * s;
             w.X = w.CX - uy * off; w.Y = w.CY + ux * off;
             w.Hx = ux * s; w.Hy = uy * s;
         }
@@ -444,12 +446,20 @@ namespace HackerLock
                 if (!map.LineRange(d, dir, k, out t0, out t1) || along < t0 || along > t1) continue;
                 w.D = d; w.Dir = dir; w.K = k; w.T = along;
                 w.Car = rnd.NextDouble() < 0.28;
-                float speed = w.Car ? 26f + (float)rnd.NextDouble() * 22f : 5f + (float)rnd.NextDouble() * 5f;
+                float speed = w.Car ? 7f + (float)rnd.NextDouble() * 5f : 1.6f + (float)rnd.NextDouble() * 0.9f;   // about 40 to 60 km/h and a brisk walk, a map pixel being about 1.3 m
                 w.V = rnd.Next(2) == 0 ? speed : -speed;
                 w.Slow = 1f;
                 Place(w);
                 if (!map.OnStreet(d, w.CX, w.CY)) continue;
-                w.Num = Intel.NewNumber(); w.Name = Intel.NewName(); w.Cls = Intel.NewClass(); w.Seen = false;
+                bool crowded = false;
+                foreach (Walker o in walkers)
+                {
+                    if (o == w) continue;
+                    float ox = o.X - w.X, oy = o.Y - w.Y;
+                    if (ox * ox + oy * oy < (w.Car || o.Car ? 14f * 14f : 3f * 3f)) { crowded = true; break; }
+                }
+                if (crowded) continue;
+                w.Num = Intel.NewNumber(); w.Name = Intel.NewName(); w.Cls = Intel.NewClass(); w.Seen = false; w.Id = rnd.Next(); w.StopT = 0f;
                 return true;
             }
             return false;
@@ -467,10 +477,12 @@ namespace HackerLock
                 int oldDir = w.Dir, oldK = w.K; float oldV = w.V, newT = w.T;
                 int nd = 1 - w.Dir, nk = m;
                 float nt = w.K * b, t0, t1;
-                if (map.LineRange(w.D, nd, nk, out t0, out t1) && nt >= t0 && nt <= t1)
+                bool nup = rnd.Next(2) == 0;
+                float range = w.Car ? 12f : 3.5f;
+                if (map.LineRange(w.D, nd, nk, out t0, out t1) && nt >= t0 && nt <= t1 && !LaneBusy(w.D, nd, nk, w.Car, nup, nt, range, w))
                 {
                     float speed = Math.Abs(w.V);
-                    w.Dir = nd; w.K = nk; w.T = nt; w.V = rnd.Next(2) == 0 ? speed : -speed;
+                    w.Dir = nd; w.K = nk; w.T = nt; w.V = nup ? speed : -speed;
                     Place(w);
                     if (map.OnStreet(w.D, w.CX, w.CY)) return;
                     w.Dir = oldDir; w.K = oldK; w.V = oldV; w.T = newT;
@@ -480,10 +492,22 @@ namespace HackerLock
             Place(w);
             if (!map.LineRange(w.D, w.Dir, w.K, out r0, out r1) || w.T < r0 || w.T > r1 || !map.OnStreet(w.D, w.CX, w.CY))
             {
-                // the street ends (or the river is there): turn round
-                w.T = oldT; w.V = -w.V;
+                // the street ends (or the river is there): turn round, when there is room in the other lane
+                w.T = oldT;
+                if (w.StopT > 9f || !LaneBusy(w.D, w.Dir, w.K, w.Car, w.V < 0f, w.T, w.Car ? 12f : 3.5f, w)) w.V = -w.V;
                 Place(w);
             }
+        }
+
+        static long LaneKey(int d, int dir, int k, bool car, bool up) { return ((long)d << 40) | ((long)dir << 38) | ((long)(car ? 1 : 0) << 37) | ((long)(up ? 1 : 0) << 36) | (uint)(k + 100000); }
+
+        // is somebody of the same kind already in that lane near that place (so nobody turns or turns round into them)
+        bool LaneBusy(int d, int dir, int k, bool car, bool up, float t, float range, Walker except)
+        {
+            List<Walker> l;
+            if (!lanes.TryGetValue(LaneKey(d, dir, k, car, up), out l)) return false;
+            foreach (Walker o in l) if (o != except && Math.Abs(o.T - t) < range) return true;
+            return false;
         }
 
         // each one keeps its distance from the one in front on the same side of the same street, and stops if it has to
@@ -492,7 +516,7 @@ namespace HackerLock
             foreach (List<Walker> l in lanes.Values) l.Clear();
             foreach (Walker w in walkers)
             {
-                long key = ((long)w.D << 40) | ((long)w.Dir << 38) | ((long)(w.Car ? 1 : 0) << 37) | ((long)(w.V >= 0f ? 1 : 0) << 36) | (uint)(w.K + 100000);
+                long key = LaneKey(w.D, w.Dir, w.K, w.Car, w.V >= 0f);
                 List<Walker> l;
                 if (!lanes.TryGetValue(key, out l)) { l = new List<Walker>(); lanes[key] = l; }
                 l.Add(w);
@@ -507,10 +531,65 @@ namespace HackerLock
                     Walker w = l[i];
                     if (i == 0) { w.Slow = 1f; continue; }
                     Walker lead = l[i - 1];
-                    float gap = Math.Abs(lead.T - w.T), min = w.Car ? 11f : 3.4f;
+                    float gap = Math.Abs(lead.T - w.T), min = w.Car ? 9f : 2.6f;
                     w.Slow = gap < min ? 0f : Math.Min(1f, (gap - min) / (min * 1.5f));
                 }
             }
+        }
+
+        readonly Dictionary<long, List<Walker>> junctions = new Dictionary<long, List<Walker>>();
+
+        // at a crossing the one that is nearer to it goes first and the other waits (the one that has been standing a long time goes anyway, so nothing locks up)
+        void GiveWay(float dt)
+        {
+            foreach (List<Walker> l in junctions.Values) l.Clear();
+            foreach (Walker w in walkers)
+            {
+                if (!w.Car) continue;
+                float b = map.Block(w.D);
+                int m = w.V >= 0f ? (int)Math.Ceiling(w.T / b + 1e-4f) : (int)Math.Floor(w.T / b - 1e-4f);
+                w.JDist = Math.Abs(m * b - w.T);
+                if (w.JDist > 15f) continue;
+                int a = w.Dir == 0 ? m : w.K, c = w.Dir == 0 ? w.K : m;
+                long key = ((long)w.D << 48) | ((long)(a + 20000) << 24) | (long)(c + 20000);
+                List<Walker> l;
+                if (!junctions.TryGetValue(key, out l)) { l = new List<Walker>(); junctions[key] = l; }
+                l.Add(w);
+            }
+            foreach (List<Walker> l in junctions.Values)
+            {
+                if (l.Count < 2) continue;
+                foreach (Walker a in l)
+                    foreach (Walker o in l)
+                    {
+                        if (a == o || a.Dir == o.Dir) continue;
+                        if (o.JDist < a.JDist - 0.5f || (Math.Abs(o.JDist - a.JDist) <= 0.5f && o.Id < a.Id)) { if (a.StopT < 9f) a.Slow = 0f; break; }
+                    }
+            }
+            foreach (Walker w in walkers) w.StopT = w.Slow < 0.05f ? w.StopT + dt : 0f;
+        }
+
+        // test only (HL_CRASH): how many pairs of cars overlap right now
+        public static int Overlaps; public static long OverlapSum, OverlapFrames;
+        void CountOverlaps()
+        {
+            int n = 0;
+            for (int i = 0; i < walkers.Count; i++)
+            {
+                Walker a = walkers[i];
+                if (!a.Car) continue;
+                for (int j = i + 1; j < walkers.Count; j++)
+                {
+                    Walker b = walkers[j];
+                    if (!b.Car) continue;
+                    float dx = b.X - a.X, dy = b.Y - a.Y;
+                    if (Math.Abs(dx) > 9f || Math.Abs(dy) > 9f) continue;
+                    float along = Math.Abs(dx * a.Hx + dy * a.Hy), lat = Math.Abs(-dx * a.Hy + dy * a.Hx);
+                    float bl = Math.Abs(b.Hx * a.Hx + b.Hy * a.Hy) > 0.7f ? 8.4f : 5.5f;   // lengthwise or across
+                    if (along < bl * 0.95f && lat < (bl > 8f ? 2.6f : 5.5f)) n++;
+                }
+            }
+            Overlaps = n; OverlapSum += n; OverlapFrames++;
         }
 
         public override void Step()
@@ -550,6 +629,8 @@ namespace HackerLock
                 if (Spawn(w, cx, cy, spread)) walkers.Add(w);
             }
             KeepApart();
+            GiveWay(dt);
+            if (Environment.GetEnvironmentVariable("HL_CRASH") != null) CountOverlaps();
             for (int i = 0; i < walkers.Count; i++)
             {
                 Walker w = walkers[i];
@@ -633,7 +714,7 @@ namespace HackerLock
                     if (!w.Car) g.FillEllipse(person, sx - 1.8f, sy - 1.8f, 3.6f, 3.6f);
                     else
                     {
-                        float hl = 4.2f * sc, hw = 1.7f * sc;
+                        float hl = 4.2f * sc, hw = 1.3f * sc;
                         PointF[] q = { new PointF(sx - w.Hx * hl - w.Hy * hw, sy - w.Hy * hl + w.Hx * hw), new PointF(sx + w.Hx * hl - w.Hy * hw, sy + w.Hy * hl + w.Hx * hw), new PointF(sx + w.Hx * hl + w.Hy * hw, sy + w.Hy * hl - w.Hx * hw), new PointF(sx - w.Hx * hl + w.Hy * hw, sy - w.Hy * hl - w.Hx * hw) };
                         g.FillPolygon(carB, q);
                     }
@@ -686,7 +767,7 @@ namespace HackerLock
             CultureInfo ci = CultureInfo.InvariantCulture;
             string[] lines = {
                 "NAME      " + subject.Name, "CLASS     " + Intel.ClassName[subject.Cls], "WHERE     " + Intel.SubWhere,
-                "SPEED     " + (Intel.SubSpeed * 0.27f).ToString("0.0", ci) + " M/S", "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
+                "SPEED     " + (Intel.SubSpeed * 1.3f).ToString("0.0", ci) + " M/S", "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Green))) g.DrawString("SUBJECT  //  BEING FOLLOWED", look.Tiny, b, x + 14f, y + 10f);
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), c))) g.DrawString(subject.Num, look.Big, b, x + 12f, y + 28f);
             for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Pale))) g.DrawString(lines[i], look.Term, b, x + 14f, y + 96f + i * 24f);
