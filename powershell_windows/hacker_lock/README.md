@@ -3,17 +3,20 @@
 A live screensaver for the world's best hacker: a hacker map that follows one person, on foot or in a car, from
 orbit down to the street, tracks them for a while and breaks into their phone.
 
-- **One look.** The globe, the flat world map and the city are all the same dark blue and teal: the same sea, land,
-  borders, graticule and glowing cities, so zooming from one to the next never changes the colours.
-- **The globe.** Display 1 starts on a globe turning slowly (Natural Earth: countries, borders, lakes, 7,000
-  cities) with a counter of everyone on Earth. The count runs on with the clock (about 2.2 more people a second
-  from 8,250,000,000 at the start of 2026), so it is never the same number twice, and so are the other big
-  counters. The Machine looks at some places, close and from afar, and picks one subject: someone on foot or someone
-  in a car.
-- **One continuous zoom.** The globe turns to the subject and zooms in until it is nearly flat. Then the flat
-  world map fades in at exactly the same scale and the zoom carries on through the map of the world, the region,
-  the city and right down to the street (about 0.15 to 0.2 metres a pixel on foot). All the pictures for the zoom
-  are painted ahead of time in a background thread, so nothing is skipped, and at the end the zoom runs backwards.
+- **One map.** The world is made up but realistic (continents roughly where Earth's are, fractal coasts, lakes, rivers,
+  relief, forest, countries, 2,200 cities and the highways between them), and it is one function of position
+  (`Terrain.cs`). The globe's texture, the flat world map, the region, the city and the street are all painted from it by
+  the same code, so zooming never changes the land: the same coast, the same river, the same city outline and the same
+  highway, only sharper. Nothing is real and nothing is downloaded. It is the same world every time.
+- **The globe.** Display 1 starts on a globe turning slowly with a counter of everyone on Earth. The count runs on
+  with the clock (about 2.2 more people a second from 8,250,000,000 at the start of 2026), so it is never the same
+  number twice, and so are the other big counters. The Machine looks at some places, close and from afar, and picks one
+  subject: someone on foot or someone in a car, in any of the big cities.
+- **One continuous zoom.** The globe turns to the subject and zooms in until it is nearly flat. Then the flat map fades
+  in at exactly the same scale and the zoom carries on through the world, the region, the city and right down to the
+  street (about 0.15 to 0.2 metres a pixel on foot). The pictures for the zoom are painted ahead of time in a background
+  thread, each at its own scale, and the camera blends from one to the next, so nothing is skipped, and at the end the
+  zoom runs backwards.
 - **Busy skies and busy streets.** Over the world: 34 satellites on their orbits with ground tracks and imaging
   footprints, ships, bases with their radars and warning zones (air bases, naval bases and
   listening posts), data tunnels between cities with packets running along them, and a live list of what the
@@ -33,18 +36,13 @@ orbit down to the street, tracks them for a while and breaks into their phone.
 
 Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver (after 10 minutes).
 
-## Adding cities
+## Cities
 
-Every folder in `city\` that has a `meta.txt` is a place the Machine can pick.
-
-    pwsh -File make-city.ps1 -Name Gex                 find the place by name
-    pwsh -File make-city.ps1 -Here -Use                the place Windows says you are at now
-    pwsh -File make-city.ps1 -Name Zurich -HalfKm 4 -Use
-
-`make-city.ps1` downloads the map from OpenStreetMap into `city\<name>`; `-Use` makes it the one shown (then
-run `install.ps1` again so the map is copied to the installed program). It is the only thing that uses the
-network, and only when you run it: the place name goes to nominatim.openstreetmap.org and the area to
-overpass-api.de. The saver itself never connects to anything. Map data (c) OpenStreetMap contributors, ODbL.
+Every city of the world (the 2,200 on the map) can be the place the Machine picks. Its streets are made up when it
+is wanted (`CityGen.cs`, about a fifth of a second): districts with their own street grids, a ring road and main roads
+that run out along the world's highways, parks, and lots and buildings along the streets, all on the terrain, so rivers
+and coasts cut through the city. To start in a particular city, put its name in `city.txt` next to the settings
+(`%LOCALAPPDATA%\HackerLock`).
 
 ## Files
 
@@ -52,17 +50,16 @@ overpass-api.de. The saver itself never connects to anything. Map data (c) OpenS
 | --- | --- |
 | `Program.cs` | Command line modes, the lock on wake, error handling |
 | `Saver.cs` | The window, one per display, and the parts every scene shares |
+| `Terrain.cs`, `TerrainRaster.cs` | The made up planet: coasts, lakes, relief, rivers, borders, and the painter that turns it into a picture of any scale |
 | `WorldScene.cs`, `GlobeRender.cs` | Display 1: the globe, choosing the subject, and the fade from the globe to the flat map and back |
-| `WorldSim.cs`, `WorldData.cs` | The world: population, live graphs, pings; Natural Earth data |
-| `SatScene.cs` | The flat map from the world down to the street: the painted pictures, the zoom, the people and cars, the target card |
+| `WorldSim.cs`, `WorldData.cs` | The world: population, live graphs, pings; the made up countries, cities and highways |
+| `SatScene.cs`, `MapPaint.cs` | The flat map from the world down to the street: the painter (one for every scale), the pictures, the zoom, the people and cars, the target card |
 | `Targets.cs` | The subject: detect, track, break into, classify |
 | `Overlay.cs` | What moves over the world: satellites, ships, bases, data tunnels and the intrusion list |
 | `Dash.cs` | The other displays: registry and subject file |
 | `Sim.cs` | The watch: devices moving on the streets, relevance, threats, assets, what the Machine says |
 | `Roads.cs` | The street network: where a car can drive, a person walk, and the shortest way between two places |
-| `CityData.cs` | Reads the city files |
-| `tools\MakeCity.cs`, `make-city.ps1` | Download a city from OpenStreetMap |
-| `world\`, `city\` | The world map data and the home town map data (gzipped) |
+| `CityData.cs`, `CityGen.cs` | A city's streets, parks and buildings, made up on the terrain |
 | `build.ps1`, `install.ps1`, `uninstall.ps1`, `set-lock.ps1` | Build, install (to `%LOCALAPPDATA%\HackerLock`), remove, and the lock switch |
 
 ## Testing without taking over the screen
@@ -74,4 +71,4 @@ overpass-api.de. The saver itself never connects to anything. Map data (c) OpenS
 (and Windows is locked, never left open).
 
 Install: `pwsh -File install.ps1`. The lock on wake starts off while testing (`set-lock.ps1 on` turns it on).
-The map is real; the devices, threats and everything else on it are made up.
+Everything on the map is made up.

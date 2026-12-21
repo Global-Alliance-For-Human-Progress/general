@@ -1,6 +1,6 @@
 // Hacker Lock: a Person of Interest style screensaver. You are the analyst: the Machine tracks every
-// house, car and phone in a real city (Cessy by default), picks out threats, and you watch the
-// response. Waking any display locks Windows with the same call Win+L uses (unless the lock is switched
+// house, car and phone in a made up but realistic world, picks out one person, follows them from orbit to the street and
+// breaks into their phone. Waking any display locks Windows with the same call Win+L uses (unless the lock is switched
 // off with set-lock.ps1, for testing).
 //
 // Display 1 shows the map; the other displays show the device registry and the case file, so the map
@@ -67,14 +67,33 @@ namespace HackerLock
             Environment.Exit(1);
         }
 
-        // the one watch every display looks at
+        public static WorldData SharedWorld;
+
+        // the made up world, the same every time
+        public static WorldData GetWorld()
+        {
+            if (SharedWorld == null) SharedWorld = WorldData.Generate();
+            return SharedWorld;
+        }
+
+        // the one watch every display looks at: the city named in city.txt next to the settings, else the world's home city
         public static Watch GetWatch()
         {
             if (Shared == null)
             {
-                City c = City.LoadChosen(SettingsDir);
-                if (c == null) throw new InvalidOperationException("No city map found: run make-city.ps1, then install.ps1 again.");
-                Shared = new Watch(c);
+                WorldData w = GetWorld();
+                WCity pick = w.HomeCity;
+                try
+                {
+                    string f = Path.Combine(SettingsDir, "city.txt");
+                    if (File.Exists(f))
+                    {
+                        string want = File.ReadAllText(f).Trim();
+                        foreach (WCity wc in w.Cities) if (string.Equals(wc.Name, want, StringComparison.OrdinalIgnoreCase)) pick = wc;
+                    }
+                }
+                catch (Exception) { }
+                Shared = new Watch(CityGen.Generate(w, pick));
             }
             return Shared;
         }
@@ -86,7 +105,7 @@ namespace HackerLock
             {
                 Watch local = GetWatch();
                 local.Manual = true;   // the world decides when a threat comes up in the home town
-                SharedGlobe = new Globe(WorldData.Load(), local);
+                SharedGlobe = new Globe(GetWorld(), local);
             }
             return SharedGlobe;
         }
@@ -98,10 +117,12 @@ namespace HackerLock
         static int Main(string[] args)
         {
             string mode = args.Length > 0 ? args[0].Trim().ToLowerInvariant() : "/c";
+            // big map pictures are made while the screen runs: do not let the collector stop the screen for them
+            try { System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency; } catch (Exception) { }
 
             if (mode.StartsWith("/c") || mode.StartsWith("-c"))
             {
-                MessageBox.Show("Hacker Lock has no settings.\n\nPress Ctrl+Alt+H to start it now.\nIt also starts after the idle time set in Screen Saver Settings, and locks Windows when you wake it.\n\nTo show another city, run make-city.ps1.",
+                MessageBox.Show("Hacker Lock has no settings.\n\nPress Ctrl+Alt+H to start it now.\nIt also starts after the idle time set in Screen Saver Settings, and locks Windows when you wake it.\n\nThe world is made up, the same every time. To start in another city, put its name in city.txt next to the settings.",
                     "Hacker Lock", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 0;
             }

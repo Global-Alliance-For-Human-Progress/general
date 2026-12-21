@@ -1,7 +1,0 @@
-name=Istanbul
-lat0=41.037000
-lon0=28.985000
-halfw=1600
-halfh=1000
-source=OpenStreetMap contributors (ODbL)
-fetched=2026-12-20

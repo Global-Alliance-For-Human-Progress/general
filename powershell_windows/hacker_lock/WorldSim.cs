@@ -84,11 +84,27 @@ namespace HackerLock
         public static readonly string[] RegionNames = { "ASIA", "EUROPE", "NORTH AMERICA", "AFRICA", "SOUTH AMERICA", "OCEANIA" };
 
         public readonly WorldData W;
-        public Watch Local;                  // the city being watched now (a street map exists for it)
+        public Watch Local;                  // the city being watched now
         public int HomeIdx;                  // its place on the globe
-        public readonly List<CityInfo> Catalog = new List<CityInfo>();   // every city with a street map
-        public readonly List<int> CatalogIdx = new List<int>();          // their places on the globe
-        public int CurrentCat = -1;
+        public int CurrentCity = -1;
+        // the street maps made so far (every city can be made up when it is wanted; a few are kept)
+        readonly Dictionary<int, City> cityCache = new Dictionary<int, City>();
+        readonly List<int> cityOrder = new List<int>();
+
+        public City CityOf(WCity wc)
+        {
+            lock (cityCache) { City c; if (cityCache.TryGetValue(wc.Idx, out c)) return c; }
+            City made = CityGen.Generate(W, wc);
+            lock (cityCache)
+            {
+                if (!cityCache.ContainsKey(wc.Idx))
+                {
+                    cityCache[wc.Idx] = made; cityOrder.Add(wc.Idx);
+                    while (cityOrder.Count > 6) { cityCache.Remove(cityOrder[0]); cityOrder.RemoveAt(0); }
+                }
+                return cityCache[wc.Idx];
+            }
+        }
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
         public readonly List<WMark> Marks = new List<WMark>();
         public readonly List<Unit> Units = new List<Unit>();
@@ -125,26 +141,11 @@ namespace HackerLock
         {
             W = world; Local = local;
             Overlay = new WorldOverlay(world);
-            // every city that has a street map is a place on the globe that can be picked
-            Catalog.AddRange(City.Catalog());
-            foreach (CityInfo ci in Catalog)
-            {
-                WCity wc = new WCity();
-                wc.Name = ci.Name; wc.Iso = ci.Iso; wc.Lat = ci.Lat; wc.Lon = ci.Lon; wc.X = Merc.X(wc.Lon); wc.Y = Merc.Y(wc.Lat);
-                wc.Pop = 4200; wc.Home = true;
-                W.Cities.Add(wc);
-                CatalogIdx.Add(W.Cities.Count - 1);
-                if (string.Equals(ci.Name, local.City.Name, StringComparison.OrdinalIgnoreCase)) { HomeIdx = W.Cities.Count - 1; CurrentCat = Catalog.Count - 1; }
-            }
-            if (CurrentCat < 0)
-            {
-                City hc = local.City;
-                WCity home = new WCity();
-                home.Name = hc.Name; home.Iso = ""; home.Lat = hc.Lat0; home.Lon = hc.Lon0; home.X = Merc.X(home.Lon); home.Y = Merc.Y(home.Lat);
-                home.Pop = 4200; home.Home = true;
-                W.Cities.Add(home);
-                HomeIdx = W.Cities.Count - 1;
-            }
+            // the city being watched first is one of the world's cities
+            HomeIdx = world.HomeCity.Idx;
+            foreach (WCity wc in W.Cities) if (string.Equals(wc.Name, local.City.Name, StringComparison.OrdinalIgnoreCase)) HomeIdx = wc.Idx;
+            CurrentCity = HomeIdx;
+            lock (cityCache) { cityCache[HomeIdx] = local.City; cityOrder.Add(HomeIdx); }
 
             pickable = Math.Min(W.Cities.Count - 1, 1800);
             cum = new double[pickable];
@@ -248,29 +249,30 @@ namespace HackerLock
         System.Threading.Thread loader;
         volatile Watch pendingW;
         volatile bool loadFailed;
-        int pendingCat;
+        int pendingCity;
 
         public bool Loading { get { return loader != null; } }
         public bool LoadDone { get { return pendingW != null || loadFailed; } }
 
-        public void BeginLoad(int cat)
+        // make up the next city's streets in the background while the globe turns
+        public void BeginLoad(int city)
         {
             if (loader != null) return;
-            pendingCat = cat; pendingW = null; loadFailed = false;
+            pendingCity = city; pendingW = null; loadFailed = false;
             loader = new System.Threading.Thread(delegate ()
             {
-                try { Watch wt = new Watch(City.Load(Catalog[cat].Dir)); wt.Manual = true; pendingW = wt; }
+                try { Watch wt = new Watch(CityOf(W.Cities[city])); wt.Manual = true; pendingW = wt; }
                 catch (Exception) { loadFailed = true; }
             });
             loader.IsBackground = true;
             loader.Start();
         }
 
-        // make the loaded city the one being watched; false if it could not be loaded
+        // make the loaded city the one being watched; false if it could not be made
         public bool Commit()
         {
             bool ok = pendingW != null;
-            if (ok) { Local = pendingW; HomeIdx = CatalogIdx[pendingCat]; CurrentCat = pendingCat; Board.Clear(); }
+            if (ok) { Local = pendingW; HomeIdx = pendingCity; CurrentCity = pendingCity; Board.Clear(); }
             pendingW = null; loader = null; loadFailed = false;
             return ok;
         }

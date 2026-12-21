@@ -1,4 +1,4 @@
-// A spinning globe. The world is painted once into a flat picture (longitude across, latitude down); every
+// A spinning globe. The world is painted once (by TerrainRaster, like every flat map) into a flat picture (longitude across, latitude down); every
 // frame each pixel of the globe's disc just picks its colour from that picture, shifted along by the spin. All
 // the geometry (which pixel is which longitude and latitude, how dark the edge is) is worked out once, so a
 // frame costs a few milliseconds.
@@ -39,49 +39,29 @@ namespace HackerLock
 
         void BuildTexture(WorldData w)
         {
+            // the same terrain painter as the flat map (TerrainRaster), longitude across and latitude down
+            double[] lon = new double[TW + 1], lat = new double[TH + 1], mx = new double[TH], my = new double[TH];
+            for (int c = 0; c <= TW; c++) lon[c] = (c / (double)TW - 0.5) * 2 * Math.PI;
+            for (int r = 0; r <= TH; r++) lat[r] = (0.5 - r / (double)TH) * Math.PI;
+            for (int r = 0; r < TH; r++) { mx[r] = Terrain.R * Math.Cos(0.5 * (lat[r] + lat[r + 1])) * 2 * Math.PI / TW; my[r] = Terrain.R * Math.PI / TH; }
+            int[] px = TerrainRaster.Render(TW, TH, lon, lat, mx, my);
             using (Bitmap tb = new Bitmap(TW, TH, PixelFormat.Format32bppPArgb))
             {
+                BitmapData d0 = tb.LockBits(new Rectangle(0, 0, TW, TH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+                Marshal.Copy(px, 0, d0.Scan0, px.Length);
+                tb.UnlockBits(d0);
                 using (Graphics g = Graphics.FromImage(tb))
                 {
                     g.SmoothingMode = SmoothingMode.AntiAlias;
-                    using (LinearGradientBrush sea = new LinearGradientBrush(new Rectangle(0, 0, TW, TH), Color.FromArgb(4, 14, 30), Color.FromArgb(3, 10, 22), LinearGradientMode.Vertical)) g.FillRectangle(sea, 0, 0, TW, TH);
                     // graticule
-                    using (Pen grid = new Pen(Color.FromArgb(40, 110, 160, 210), 1.2f))
+                    using (Pen grid = new Pen(Color.FromArgb(40, 110, 160, 210), 1.0f))
                     {
-                        for (int lon = -180; lon <= 180; lon += 15) { float x = Tx(lon); g.DrawLine(grid, x, 0, x, TH); }
-                        for (int lat = -75; lat <= 75; lat += 15) { float y = Ty(lat); g.DrawLine(grid, 0, y, TW, y); }
+                        for (int lo = -180; lo <= 180; lo += 15) { float x = Tx(lo); g.DrawLine(grid, x, 0, x, TH); }
+                        for (int la = -75; la <= 75; la += 15) { float y = Ty(la); g.DrawLine(grid, 0, y, TW, y); }
                     }
-                    Color[] land = { Color.FromArgb(24, 40, 56), Color.FromArgb(27, 44, 60), Color.FromArgb(22, 37, 53), Color.FromArgb(28, 42, 57), Color.FromArgb(23, 41, 58) };
-                    SolidBrush[] lb = new SolidBrush[land.Length];
-                    for (int i = 0; i < lb.Length; i++) lb[i] = new SolidBrush(land[i]);
-                    using (Pen border = new Pen(Color.FromArgb(150, 110, 150, 190), 1.4f))
-                        foreach (WCountry c in w.Countries)
-                            foreach (WPiece p in c.Pieces)
-                            {
-                                if (p.X.Length < 3 || (p.MaxX - p.MinX) < 20000f) continue;
-                                PointF[] pts = new PointF[p.X.Length];
-                                for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(Tx(Merc.Lon(p.X[i])), Ty(Merc.Lat(p.Y[i])));
-                                g.FillPolygon(lb[c.Shade], pts);
-                                g.DrawPolygon(border, pts);
-                            }
-                    foreach (SolidBrush b in lb) b.Dispose();
-                    using (SolidBrush water = new SolidBrush(Color.FromArgb(5, 14, 28)))
-                        foreach (WPiece p in w.Lakes)
-                        {
-                            if (p.X.Length < 3 || (p.MaxX - p.MinX) < 60000f) continue;
-                            PointF[] pts = new PointF[p.X.Length];
-                            for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(Tx(Merc.Lon(p.X[i])), Ty(Merc.Lat(p.Y[i])));
-                            g.FillPolygon(water, pts);
-                        }
-                    // the cities, lit by their devices
+                    // the cities, lit by their devices (the flat map draws them the same way, a pixel of this picture being a few pixels there)
                     foreach (WCity c in w.Cities)
-                    {
-                        if (c.Pop < 400000 && !c.Home) continue;
-                        float x = Tx(c.Lon), y = Ty(c.Lat);
-                        float r = (float)Math.Max(3.0, Math.Min(11.0, Math.Log10(Math.Max(1000, c.Pop)) * 1.7 - 5.5));
-                        using (SolidBrush glow = new SolidBrush(Color.FromArgb(c.Home ? 80 : 34, 90, 230, 205))) g.FillEllipse(glow, x - r * 2.2f, y - r * 2.2f, r * 4.4f, r * 4.4f);
-                        using (SolidBrush dot = new SolidBrush(Color.FromArgb(235, 130, 245, 220))) g.FillEllipse(dot, x - r * 0.55f, y - r * 0.55f, r * 1.1f, r * 1.1f);
-                    }
+                        MapPainter.DrawDot(g, Tx(c.Lon), Ty(c.Lat), MapPainter.DotRadius(c), c.Home, MapPainter.DotAlpha(c));
                 }
                 BitmapData d = tb.LockBits(new Rectangle(0, 0, TW, TH), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
                 Marshal.Copy(d.Scan0, tex, 0, tex.Length);
@@ -109,8 +89,8 @@ namespace HackerLock
                     row[i] = Math.Max(0, Math.Min(TH - 1, (int)((0.5 - lat / Math.PI) * TH)));
                     col0[i] = (int)((lon / (2.0 * Math.PI) + 0.5) * TW);
                     // lit from the upper left, dark at the edge
-                    float lit = 0.45f + 0.55f * (float)Math.Pow(nz, 0.55);
-                    float side = 0.85f + 0.15f * (-nx * 0.5f + ny * 0.5f);
+                    float lit = 0.62f + 0.38f * (float)Math.Pow(nz, 0.55);
+                    float side = 0.92f + 0.08f * (-nx * 0.5f + ny * 0.5f);
                     shade[i] = (byte)Math.Max(0, Math.Min(255, 255f * lit * side));
                 }
         }

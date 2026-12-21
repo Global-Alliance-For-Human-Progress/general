@@ -57,25 +57,68 @@ namespace HackerLock
         public WorldOverlay(WorldData w)
         {
             world = w;
-            // places where there are bases, radars and listening posts
-            AddBase("RAMSTEIN AB", 49.44, 7.60, 0); AddBase("DIEGO GARCIA", -7.31, 72.41, 1); AddBase("ANDERSEN AFB", 13.58, 144.93, 0);
-            AddBase("NORFOLK NAVAL", 36.95, -76.31, 1); AddBase("YOKOSUKA", 35.29, 139.67, 1); AddBase("INCIRLIK AB", 37.00, 35.43, 0);
-            AddBase("CAMP LEMONNIER", 11.55, 43.15, 0); AddBase("AVIANO AB", 46.03, 12.60, 0); AddBase("PINE GAP", -23.80, 133.74, 2);
-            AddBase("FYLINGDALES", 54.36, -0.67, 2); AddBase("THULE", 76.53, -68.70, 2); AddBase("MENWITH HILL", 54.01, -1.69, 2);
-            AddBase("KADENA AB", 26.35, 127.77, 0); AddBase("ROTA NAVAL", 36.64, -6.35, 1); AddBase("BAHRAIN NAVAL", 26.21, 50.61, 1);
-            AddBase("NELLIS AFB", 36.24, -115.03, 0); AddBase("PEARL HARBOR", 21.35, -157.97, 1); AddBase("ALICE SPRINGS", -23.70, 133.88, 2);
-            AddBase("SEMBAWANG", 1.46, 103.82, 1); AddBase("GUANTANAMO", 19.90, -75.13, 1); AddBase("CHEYENNE MTN", 38.74, -104.84, 2);
-            AddBase("GEILENKIRCHEN", 50.96, 6.04, 0); AddBase("MISAWA AB", 40.70, 141.37, 0); AddBase("DJIBOUTI", 11.59, 43.06, 0);
+            // places where there are bases, radars and listening posts: air bases by cities, naval bases on the coast, radars out in the wilds
+            for (int i = 0; i < 9; i++)
+            {
+                WCity c = world.Cities[8 + rnd.Next(Math.Min(200, world.Cities.Count - 8))];
+                double[] p = LandNear(c.Lat, c.Lon, 20 + rnd.NextDouble() * 60, false);
+                if (p != null) AddBase(NameGen.Word(rnd, 2).ToUpperInvariant() + " AB", p[0], p[1], 0);
+            }
+            for (int i = 0; i < 8; i++)
+            {
+                WCity c = world.Cities[rnd.Next(Math.Min(300, world.Cities.Count))];
+                double[] p = LandNear(c.Lat, c.Lon, 40 + rnd.NextDouble() * 120, true);
+                if (p != null) AddBase(NameGen.Word(rnd, 2).ToUpperInvariant() + " NAVAL", p[0], p[1], 1);
+            }
+            for (int i = 0; i < 7; i++)
+            {
+                for (int tries = 0; tries < 200; tries++)
+                {
+                    double lat = (rnd.NextDouble() - 0.5) * 140, lon = (rnd.NextDouble() - 0.5) * 360;
+                    if (!WorldData.IsLand(lat, lon)) continue;
+                    AddBase(NameGen.Word(rnd, 2).ToUpperInvariant() + (rnd.Next(2) == 0 ? " RADAR" : " STATION"), lat, lon, 2);
+                    break;
+                }
+            }
 
             for (int i = 0; i < 34; i++) AddSat(i);
-            for (int i = 0; i < 8; i++)
+            for (int i = 0; i < 8 && Bases.Count > 0; i++)
             {
                 MilBase b = Bases[rnd.Next(Bases.Count)];
                 Ship s = new Ship();
-                s.Lat = b.Lat + (rnd.NextDouble() - 0.5) * 8; s.Lon = b.Lon + (rnd.NextDouble() - 0.5) * 10; s.Brg = rnd.NextDouble() * 360; s.Name = ShipNames[i % ShipNames.Length];
+                s.Lat = b.Lat; s.Lon = b.Lon;
+                for (int tries = 0; tries < 60; tries++)
+                {
+                    double la = b.Lat + (rnd.NextDouble() - 0.5) * 8, lo = b.Lon + (rnd.NextDouble() - 0.5) * 10;
+                    if (Math.Abs(la) < 80 && !WorldData.IsLand(la, lo)) { s.Lat = la; s.Lon = lo; break; }
+                }
+                s.Brg = rnd.NextDouble() * 360; s.Name = ShipNames[i % ShipNames.Length];
                 Ships.Add(s);
             }
             for (int i = 0; i < 9; i++) AddTunnel();
+        }
+
+        // a point on land (or, for a naval base, right on the coast) within about this many kilometres of a place
+        double[] LandNear(double lat, double lon, double km, bool coast)
+        {
+            for (int tries = 0; tries < 80; tries++)
+            {
+                double brg = rnd.NextDouble() * 360;
+                double la = lat, lo = lon;
+                Advance(ref la, ref lo, brg, km * 1000.0 * (0.4 + 0.6 * rnd.NextDouble()));
+                if (!WorldData.IsLand(la, lo)) continue;
+                if (!coast) return new double[] { la, lo };
+                // walk on in the same direction until the sea is reached
+                double l2 = la, o2 = lo;
+                for (int k = 0; k < 40; k++)
+                {
+                    double nl = l2, no = o2;
+                    Advance(ref nl, ref no, brg, 8000);
+                    if (!WorldData.IsLand(nl, no)) return new double[] { l2, o2 };
+                    l2 = nl; o2 = no;
+                }
+            }
+            return null;
         }
 
         // aircraft round a place (the one being tracked has others about it)
@@ -244,7 +287,14 @@ namespace HackerLock
                 s.Phase += s.Rate * dt; s.Raan += 0.00005 * dt;
                 if (now >= s.NextTrack) { s.NextTrack = now.AddMilliseconds(900); double[] p = SatPos(s); s.Track.Add(p); if (s.Track.Count > 40) s.Track.RemoveAt(0); }
             }
-            foreach (Ship sh in Ships) { Advance(ref sh.Lat, ref sh.Lon, sh.Brg, 9.0 * dt * accel); if (rnd.Next(2000) == 0) sh.Brg = (sh.Brg + rnd.Next(-60, 60) + 360) % 360; }
+            foreach (Ship sh in Ships)
+            {
+                double nl = sh.Lat, no = sh.Lon;
+                Advance(ref nl, ref no, sh.Brg, 9.0 * dt * accel);
+                if (WorldData.IsLand(nl, no)) sh.Brg = (sh.Brg + 120 + rnd.Next(120)) % 360;   // turns away from the shore
+                else { sh.Lat = nl; sh.Lon = no; }
+                if (rnd.Next(2000) == 0) sh.Brg = (sh.Brg + rnd.Next(-60, 60) + 360) % 360;
+            }
             foreach (Tunnel t in Tunnels)
             {
                 t.T += t.Speed * dt;

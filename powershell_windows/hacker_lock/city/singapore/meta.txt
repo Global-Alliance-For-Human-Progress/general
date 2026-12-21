@@ -1,7 +1,0 @@
-name=Singapore
-lat0=1.280000
-lon0=103.850000
-halfw=1800
-halfh=1125
-source=OpenStreetMap contributors (ODbL)
-fetched=2026-12-20

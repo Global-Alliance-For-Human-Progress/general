@@ -41,7 +41,7 @@ namespace HackerLock
         readonly List<float> candZoom = new List<float>();
         readonly List<int> deck = new List<int>();                  // the cities not visited yet in this round
         double TurnSecs = 7.0, PerCity = 0.95;
-        int subjKind, nextCat = -1;
+        int subjKind, nextCity = -1;
         string subjName = "";
 
         Bitmap fb;                           // the flat map drawn on its own, to fade it over the globe
@@ -62,7 +62,7 @@ namespace HackerLock
 
         static double Wrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 
-        float Ppm0 { get { return ZMax * R / 6371000f; } }   // pixels a metre at the middle of the globe when it is zoomed all the way
+        float Ppm0 { get { return ZMax * R / (float)Merc.R; } }   // pixels a metre at the middle of the globe when it is zoomed all the way
 
         public override void Step()
         {
@@ -149,17 +149,17 @@ namespace HackerLock
 
         void MakeSat(DateTime now)
         {
-            sat = new SatScene(f, g, w, subjKind, Ppm0, 0.0, 0.0, 0.0, "", "");
+            sat = new SatScene(f, g, w, subjKind, Ppm0);
             // the globe turns to exactly where the camera will come down
             candPos[candPos.Count - 1][0] = sat.SubjectLat; candPos[candPos.Count - 1][1] = sat.SubjectLon;
         }
 
-        // the next city: every city is visited once before any comes round again, and never the same one twice in a row
+        // the next city: the big cities are visited once each in a shuffled order before any comes round again, and never the same one twice in a row
         int NextCity()
         {
             if (deck.Count == 0)
             {
-                for (int i = 0; i < g.Catalog.Count; i++) if (i != g.CurrentCat) deck.Add(i);
+                for (int i = 0; i < Math.Min(500, W.Cities.Count); i++) if (i != g.CurrentCity) deck.Add(i);
                 for (int i = deck.Count - 1; i > 0; i--) { int j = rnd.Next(i + 1); int t = deck[i]; deck[i] = deck[j]; deck[j] = t; }
             }
             int c = deck[deck.Count - 1];
@@ -185,12 +185,17 @@ namespace HackerLock
             subjKind = rnd.Next(2);
             string forceKind = Environment.GetEnvironmentVariable("HL_KIND");   // test only
             if (forceKind != null) subjKind = int.Parse(forceKind, CultureInfo.InvariantCulture);
-            nextCat = g.Catalog.Count > 1 ? NextCity() : 0;
-            string forced = Environment.GetEnvironmentVariable("HL_CITY");   // test only
-            if (forced != null) for (int i = 0; i < g.Catalog.Count; i++) if (g.Catalog[i].Slug == forced) nextCat = i;
-            g.BeginLoad(nextCat);
-            WCity wc = W.Cities[g.CatalogIdx[nextCat]];
-            candPos.Add(new double[] { wc.Lat, wc.Lon }); candName.Add(g.Name(g.CatalogIdx[nextCat]));
+            nextCity = NextCity();
+            string forced = Environment.GetEnvironmentVariable("HL_CITY");   // test only: a city's name or number
+            if (forced != null)
+            {
+                int num;
+                if (int.TryParse(forced, NumberStyles.Integer, CultureInfo.InvariantCulture, out num)) nextCity = Math.Max(0, Math.Min(W.Cities.Count - 1, num));
+                else for (int i = 0; i < W.Cities.Count; i++) if (string.Equals(W.Cities[i].Name, forced, StringComparison.OrdinalIgnoreCase)) nextCity = i;
+            }
+            g.BeginLoad(nextCity);
+            WCity wc = W.Cities[nextCity];
+            candPos.Add(new double[] { wc.Lat, wc.Lon }); candName.Add(g.Name(nextCity));
             candZoom.Add(1f);
             subjName = candName[candName.Count - 1];
         }
@@ -259,7 +264,7 @@ namespace HackerLock
             using (Pen halo = new Pen(Color.FromArgb(60, 90, 170, 255), 6f)) gx.DrawEllipse(halo, gc.X - gR - 3f, gc.Y - gR - 3f, gR * 2f + 6f, gR * 2f + 6f);
             GraphicsState st = gx.Save();
             gx.SmoothingMode = SmoothingMode.None; gx.CompositingMode = CompositingMode.SourceCopy; gx.CompositingQuality = CompositingQuality.HighSpeed;
-            gx.InterpolationMode = InterpolationMode.NearestNeighbor; gx.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+            gx.InterpolationMode = gz > 1.02f ? InterpolationMode.Bilinear : InterpolationMode.NearestNeighbor; gx.PixelOffsetMode = PixelOffsetMode.HighSpeed;
             gx.TranslateTransform(gc.X, gc.Y);
             gx.ScaleTransform(gz, gz);
             gx.DrawImage(gr.Image, new Rectangle(-(int)R, -(int)R, gr.D, gr.D));
@@ -282,8 +287,8 @@ namespace HackerLock
                 using (Pen pen = new Pen(Color.FromArgb((int)(170 * fade), 110, 240, 215), 1.1f)) gx.DrawEllipse(pen, p.X - r, p.Y - r, r * 2f, r * 2f);
             }
 
-            g.Overlay.Ppm = gz * R / 6371000f;
-            g.Overlay.Draw(gx, Pt, gz * R / 6371000f, look, true);
+            g.Overlay.Ppm = gz * R / (float)Merc.R;
+            g.Overlay.Draw(gx, Pt, gz * R / (float)Merc.R, look, true);
             if (phase == 1 && mode == 0) DrawChoosing(gx, ms);
             else if (phase == 2 || mode != 0) DrawLock(gx, ms);
 
