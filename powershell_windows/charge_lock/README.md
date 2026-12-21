@@ -79,10 +79,10 @@ orange waiting, green charging, with a ring on the busiest stations). There is n
 stays the same.
 
 - **Display 2, the stations.** Charging power by kind (AC, DC) against what the cars want, power by station now, connector
-  status, the live map, the fault log, the OCPP message stream and its rate, and what is happening at the stations.
+  status, the live map, a line for each of the six busiest stations, free charge points and out of service as scrolling charts, and the OCPP message stream. The event log is only on display 1, nothing is shown twice.
 - **Display 3, the drivers.** Drivers charging and sessions started per minute, the queue and the waiting time, a table
   of the drivers charging now (plate, car, station, kW, battery), the live map of the drivers on their way and at the
-  stations, the charge curve of the followed driver, finished sessions as they finish, and the drivers on the way (ETA,
+  stations, the charge curve of the followed driver, a scrolling chart of the drivers on the way, and the drivers on the way (ETA,
   battery).
 
 Hotkey: **Ctrl+Alt+E** starts it now. By default it is also the idle screensaver (after 10 minutes); if
