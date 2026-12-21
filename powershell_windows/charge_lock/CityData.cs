@@ -47,6 +47,8 @@ namespace ChargeLock
         public readonly List<Poly> Buildings = new List<Poly>(), Roads = new List<Poly>(), Water = new List<Poly>(), Green = new List<Poly>();
         public readonly List<Place> Places = new List<Place>();
         public readonly List<Charger> Chargers = new List<Charger>();
+        public readonly List<Poly> Lots = new List<Poly>(), Spaces = new List<Poly>();   // car parks (Kind 0 surface, 1 street side; Name holds the capacity) and the single parking bays that are mapped
+        public readonly List<float[]> Trees = new List<float[]>(), Crossings = new List<float[]>();
         static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
 
         public double Lat(float y) { return Lat0 + y / 110574.0; }
@@ -146,6 +148,10 @@ namespace ChargeLock
             ReadPolys(dir, "roads.txt", c.Roads);
             ReadPolys(dir, "water.txt", c.Water);
             ReadPolys(dir, "green.txt", c.Green);
+            ReadPolys(dir, "parking.txt", c.Lots);
+            ReadPolys(dir, "spaces.txt", c.Spaces);
+            foreach (string line in Lines(dir, "trees.txt")) { string[] xy = line.Split(','); c.Trees.Add(new float[] { int.Parse(xy[0], Ci) / 10f, int.Parse(xy[1], Ci) / 10f }); }
+            foreach (string line in Lines(dir, "crossings.txt")) { string[] xy = line.Split(','); c.Crossings.Add(new float[] { int.Parse(xy[0], Ci) / 10f, int.Parse(xy[1], Ci) / 10f }); }
             foreach (string line in Lines(dir, "places.txt"))
             {
                 string[] f = line.Split('|');

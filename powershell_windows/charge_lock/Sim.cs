@@ -66,7 +66,8 @@ namespace ChargeLock
         public double SessStart;          // sim seconds
         public double ArrivedAt, Patience;   // when it got to the station, and how long it would wait for a connector
         public float WaitedMin;           // how long it waited for a connector, in minutes
-        public float Px, Py, Tx, Ty, Move;   // moving between two places at a station: from, to, how far (0..1)
+        public float[] R = new float[14]; public int Rn;   // the way it is moving at a station (x, y pairs) and how far along it (Move, 0 to 1)
+        public float Move, Hx = 1f, Hy;                     // and which way it points
         public int Paint;
         public bool Net;                  // a driver of the rest of the network: only seen at a charge point, never on the streets
     }
@@ -81,7 +82,9 @@ namespace ChargeLock
         public double FaultUntil;
         public string FaultKind = "";
         public float Kw, Demand;          // what it gives now, and what the car would take if nothing held it back
-        public float Bx, By, Face;        // the bay: its middle (metres on the map) and which way the nose points
+        public float Bx, By, Fx = 0f, Fy = 1f;   // the bay: its middle (metres on the map) and which way the nose points
+        public float Postx, Posty;        // the charger post
+        public float[] Rt;                // the way in from the street (x, y pairs ending at the bay)
     }
 
     // a charging station: a group of connectors behind one supply connection
@@ -95,12 +98,15 @@ namespace ChargeLock
         public int VQ;                    // drivers of the network waiting for a connector here
         public int QN { get { return Queue.Count + VQ; } }
         public Conn[] Cn;
+        public Placement Plc;
         public readonly List<Car> Queue = new List<Car>();
         public int Reserved;              // cars on their way here
         public float LimitKw;             // what the supply connection allows the whole station to draw
         public float Fac = 1f;            // how much of what the cars want they get: load management
         public double LoadKw, DemandKw, EnergyKwh;
         public float Hw, Hh;              // half size of the layout in metres
+        public float Qx, Qy, Qdx = -1f, Qdy;   // where the line of waiting cars starts and which way it runs
+        public bool OnLot;                // in a car park (else on the kerb of a street)
         public int Busy, Faults, Charging, Plugging;
         public int DcCount;
         public double LastLimitMsg;
@@ -205,8 +211,11 @@ namespace ChargeLock
 
         static readonly string[] Brands = { "EWZ", "Migrol", "Electra", "Swisscharge", "Tesla", "Green Motion", "Plug'n Roll", "energie360" };
 
+        public Geo Geo;
+
         void BuildSites()
         {
+            Geo = new Geo(City, G, rnd);
             List<Site> list = new List<Site>();
             foreach (Charger c in City.Chargers)
             {
@@ -227,26 +236,29 @@ namespace ChargeLock
             {
                 s.Node = G.Nearest(s.X, s.Y, 1, true);
                 if (s.Node < 0) continue;
+                // on the real car park it stands in, or on the kerb of the street
+                Placement pl = Geo.ForReal(s.X, s.Y, s.Cap, G.NX[s.Node], G.NY[s.Node]);
+                if (pl == null || pl.Bays.Count == 0) continue;
+                s.Plc = pl; s.Cap = pl.Bays.Count; Geo.Reserve(pl);
                 ok.Add(s); have += s.Cap;
             }
-            // The rest of the network: public charge points all over the city, in small groups on the streets and in
-            // bigger ones at car parks and hubs, until the whole network has exactly ChargePoints charge points.
+            // The rest of the network: public charge points all over the city, in small groups at the kerb and in bigger ones at
+            // the real car parks, until the whole network has exactly ChargePoints charge points.
             int[] sizes = { 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4, 4, 6, 6, 8, 8, 12, 16, 24, 40 };
             int need = ChargePoints - have;
-            for (int guard = 0; need > 0 && G.CarNodes.Count > 0 && guard < 40000; guard++)
+            for (int guard = 0; need > 0 && G.CarNodes.Count > 0 && guard < 60000; guard++)
             {
-                int n;
-                if (rnd.Next(100) < 80 && City.Buildings.Count > 0)
-                {
-                    Poly bl = City.Buildings[rnd.Next(City.Buildings.Count)];
-                    n = G.Nearest(bl.Cx, bl.Cy, 1, true);
-                    if (n < 0) continue;
-                }
-                else n = G.CarNodes[rnd.Next(G.CarNodes.Count)];
+                int want = Math.Min(need, sizes[rnd.Next(sizes.Length)]);
+                Placement pl = Geo.ForMade(want, 0f, 0f);
+                if (pl == null || pl.Bays.Count == 0) continue;
                 Site s = new Site();
-                s.Gen = true; s.Node = n;
-                s.X = G.NX[n] + (float)(rnd.NextDouble() * 28.0 - 14.0); s.Y = G.NY[n] + (float)(rnd.NextDouble() * 28.0 - 14.0);
-                s.Cap = Math.Min(need, sizes[rnd.Next(sizes.Length)]);
+                s.Gen = true; s.Plc = pl; s.Cap = pl.Bays.Count;
+                float cx = 0f, cy = 0f;
+                foreach (Bay b in pl.Bays) { cx += b.X; cy += b.Y; }
+                s.X = cx / pl.Bays.Count; s.Y = cy / pl.Bays.Count;
+                s.Node = pl.Node >= 0 ? pl.Node : G.Nearest(s.X, s.Y, 1, true);
+                if (s.Node < 0) continue;
+                Geo.Reserve(pl);
                 s.Name = rnd.Next(100) < 30 ? "" : Brands[rnd.Next(Brands.Length)];
                 s.Pop = 0.4f + 1.3f * (float)Math.Pow(rnd.NextDouble(), 1.5);
                 ok.Add(s); need -= s.Cap;
@@ -265,6 +277,7 @@ namespace ChargeLock
 
         void MakeConnectors(Site s)
         {
+            Placement pl = s.Plc;
             int n = s.Cap;
             s.Cn = new Conn[n];
             float sum = 0f;
@@ -278,31 +291,24 @@ namespace ChargeLock
                 else { c.Dc = false; c.MaxKw = 22f; }
                 if (c.Dc) s.DcCount++;
                 sum += c.MaxKw;
+                Bay b = pl.Bays[j];
+                c.Bx = b.X; c.By = b.Y; c.Fx = b.Fx; c.Fy = b.Fy; c.Postx = b.Px; c.Posty = b.Py; c.Rt = b.Rt;
                 s.Cn[j] = c;
             }
             // the supply connection holds back what a full station could draw
             s.LimitKw = Math.Max(44f, (float)Math.Round(sum * 0.45f / 10f) * 10f);
-            // the layout: rows of up to ten bays, facing each other in pairs with a lane between
-            const float pitch = 3.2f, bayL = 5.2f, lane = 6.5f, gap = 4f;
-            int per = n <= 12 ? n : Math.Min(24, (int)Math.Ceiling(Math.Sqrt(n) * 2.4)), rows = (n + per - 1) / per, pairs = (rows + 1) / 2;
-            float pairH = 2f * bayL + lane, totalH = pairs * pairH + (pairs - 1) * gap;
-            for (int j = 0; j < n; j++)
-            {
-                int r = j / per, i = j % per, rowN = Math.Min(per, n - r * per), pair = r / 2;
-                float yc = -totalH / 2f + pair * (pairH + gap) + pairH / 2f;
-                float off = lane / 2f + bayL / 2f;
-                bool top = r % 2 == 0;
-                s.Cn[j].Bx = s.X + (i - (rowN - 1) / 2f) * pitch;
-                s.Cn[j].By = s.Y + yc + (top ? -off : off);
-                s.Cn[j].Face = top ? 1f : -1f;
-            }
-            s.Hw = per * pitch / 2f + 2f; s.Hh = totalH / 2f + 2f;
+            // how big the layout is, and where the line of waiting cars forms
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+            foreach (Bay b in pl.Bays) { x0 = Math.Min(x0, b.X); x1 = Math.Max(x1, b.X); y0 = Math.Min(y0, b.Y); y1 = Math.Max(y1, b.Y); }
+            s.X = (x0 + x1) / 2f; s.Y = (y0 + y1) / 2f;
+            s.Hw = (x1 - x0) / 2f + 4f; s.Hh = (y1 - y0) / 2f + 4f;
+            s.Qx = pl.Qx; s.Qy = pl.Qy; s.Qdx = pl.Qdx; s.Qdy = pl.Qdy; s.OnLot = pl.OnLot;
         }
 
-        // where the nth car in the queue waits: in a line out of the station's entrance (the west side)
+        // where the nth car in the queue waits: in a line out of the entrance, in the street
         public void QueuePos(Site s, int i, out float x, out float y)
         {
-            x = s.X - s.Hw - 6f - i * 4.8f; y = s.Y;
+            x = s.Qx + s.Qdx * i * 5.0f; y = s.Qy + s.Qdy * i * 5.0f;
         }
 
         // ------------------------------------------------------------------ cars
@@ -536,7 +542,8 @@ namespace ChargeLock
             // a fast charger gets the drivers that can take it and need it
             m.Soc = cn.Dc ? 0.06f + (float)rnd.NextDouble() * 0.32f : 0.1f + (float)rnd.NextDouble() * 0.55f;
             m.ArrivedAt = SimSec - waitedMin * 60.0;
-            m.X = s.X - s.Hw - 4f; m.Y = s.Y;
+            float qx0, qy0; QueuePos(s, 0, out qx0, out qy0);
+            m.X = qx0; m.Y = qy0; m.Hx = -s.Qdx; m.Hy = -s.Qdy;
             HrArr[slot]++;
             Plug(m, s, si, pick);
         }
@@ -597,7 +604,7 @@ namespace ChargeLock
                     if (m.Move < 1f) m.Move = Math.Min(1f, m.Move + dt / 1.8f);
                     // keep its place in the line
                     float qx, qy; QueuePos(s, qi, out qx, out qy);
-                    if (Math.Abs(m.Tx - qx) > 0.2f || Math.Abs(m.Ty - qy) > 0.2f) { m.Px = m.X; m.Py = m.Y; m.Tx = qx; m.Ty = qy; m.Move = 0f; }
+                    if (m.Rn < 2 || Math.Abs(m.R[2 * m.Rn - 2] - qx) > 0.2f || Math.Abs(m.R[2 * m.Rn - 1] - qy) > 0.2f) GoTo(m, qx, qy);
                     MoveAlong(m);
                 }
                 // free connectors take the first car in the queue that wants that kind
@@ -661,10 +668,31 @@ namespace ChargeLock
             return p;
         }
 
+        // the car follows its route (x, y pairs) as far along as Move says, easing in and out, and points the way it is going
         void MoveAlong(Car m)
         {
-            float e = Pal.Smooth(m.Move);
-            m.X = m.Px + (m.Tx - m.Px) * e; m.Y = m.Py + (m.Ty - m.Py) * e;
+            if (m.Rn < 2) return;
+            float e = Pal.Smooth(m.Move), total = 0f;
+            for (int i = 1; i < m.Rn; i++) total += (float)Math.Sqrt((m.R[2 * i] - m.R[2 * i - 2]) * (m.R[2 * i] - m.R[2 * i - 2]) + (m.R[2 * i + 1] - m.R[2 * i - 1]) * (m.R[2 * i + 1] - m.R[2 * i - 1]));
+            float d = e * total;
+            for (int i = 1; i < m.Rn; i++)
+            {
+                float ax = m.R[2 * i - 2], ay = m.R[2 * i - 1], bx = m.R[2 * i], by = m.R[2 * i + 1];
+                float L = (float)Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+                if (L > 0.05f) { m.Hx = (bx - ax) / L; m.Hy = (by - ay) / L; }
+                if (d <= L || i == m.Rn - 1)
+                {
+                    float t = L < 0.01f ? 1f : Math.Min(1f, d / L);
+                    m.X = ax + (bx - ax) * t; m.Y = ay + (by - ay) * t;
+                    return;
+                }
+                d -= L;
+            }
+        }
+
+        void GoTo(Car m, float x, float y)
+        {
+            m.R[0] = m.X; m.R[1] = m.Y; m.R[2] = x; m.R[3] = y; m.Rn = 2; m.Move = 0f;
         }
 
         // cars that have finished and drive out of the bay back to the street
@@ -701,15 +729,17 @@ namespace ChargeLock
             m.SessKwh = 0f; m.Kw = 0f; m.SessStart = SimSec;
             m.State = 3; m.Frozen = true; m.Path = null;
             m.WaitedMin = (float)Math.Max(0.0, (SimSec - m.ArrivedAt) / 60.0);
-            m.Px = m.X; m.Py = m.Y; m.Tx = c.Bx; m.Ty = c.By; m.Move = 0f;
+            m.R[0] = m.X; m.R[1] = m.Y;
+            for (int i = 0; i < c.Rt.Length; i++) m.R[2 + i] = c.Rt[i];
+            m.Rn = 1 + c.Rt.Length / 2; m.Move = 0f;
         }
 
         // the car leaves the line or the bay and drives out to the street
         void SendAway(Car m, Site s, int si)
         {
             m.State = 5; m.Frozen = true; m.Avoid = si;
-            m.Px = m.X; m.Py = m.Y; m.A = s.Node; m.B = s.Node;
-            m.Tx = G.NX[s.Node]; m.Ty = G.NY[s.Node]; m.Move = 0f;
+            m.A = s.Node; m.B = s.Node;
+            GoTo(m, G.NX[s.Node], G.NY[s.Node]);
             leaving.Add(m);
         }
 
@@ -731,8 +761,12 @@ namespace ChargeLock
             else m.Avoid = si;
             // it drives out of the bay to the nearest street corner
             m.State = 5; m.Frozen = true;
-            m.Px = c.Bx; m.Py = c.By; m.A = s.Node; m.B = s.Node;
-            m.Tx = G.NX[s.Node]; m.Ty = G.NY[s.Node]; m.Move = 0f;
+            m.A = s.Node; m.B = s.Node;
+            // out of the bay, along the aisle, to the entrance and the street
+            m.R[0] = c.Bx; m.R[1] = c.By; int rn = 1;
+            for (int i = c.Rt.Length / 2 - 2; i >= 0; i--) { m.R[2 * rn] = c.Rt[2 * i]; m.R[2 * rn + 1] = c.Rt[2 * i + 1]; rn++; }
+            m.R[2 * rn] = G.NX[s.Node]; m.R[2 * rn + 1] = G.NY[s.Node]; rn++;
+            m.Rn = rn; m.Move = 0f; m.X = c.Bx; m.Y = c.By;
             m.Low = 0.16f + (float)rnd.NextDouble() * 0.14f;
             leaving.Add(m);
         }
@@ -814,7 +848,7 @@ namespace ChargeLock
                 {
                     m.State = 2; m.Frozen = true;
                     float qx, qy; QueuePos(s, s.Queue.Count, out qx, out qy);
-                    m.Px = m.X; m.Py = m.Y; m.Tx = qx; m.Ty = qy; m.Move = 0f;
+                    GoTo(m, qx, qy);
                     s.Queue.Add(m);
                     if (s.Queue.Count >= 3 && rnd.Next(3) == 0) FeedLine("[WARN] " + s.Id + " " + Clip(s.Title, 26) + ": " + s.Queue.Count + " DRIVERS WAITING FOR A CONNECTOR", 0.0);
                 }
