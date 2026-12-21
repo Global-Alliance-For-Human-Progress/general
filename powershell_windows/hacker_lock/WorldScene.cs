@@ -1,6 +1,6 @@
-// Display 1: God's Eye. A globe turns slowly, lit by the people on it (8.2 billion). Then the wall of camera feeds
-// comes up (Eye.cs) and searches every camera on Earth for one face, until one feed matches. The globe turns to that
-// camera's city and zooms in until
+// Display 1: God's Eye. A globe turns slowly, lit by the people on it (8.2 billion). Then the search for one person
+// follows their data trail from place to place (a phone, a card, a border, a boarding pass, a hotel), each record tied
+// to the one before by a route that could really be travelled, until it is found. The globe turns to them and zooms in until
 // it is almost flat, then the flat map takes over in a short cross fade and the camera keeps zooming down
 // through the world map, the region and the city to the street (SatScene). It follows them for a while
 // while their phone is broken into, then goes back up the same way and the globe turns on.
@@ -40,7 +40,9 @@ namespace HackerLock
         readonly List<double[]> candPos = new List<double[]>();     // lat, lon
         readonly List<string> candName = new List<string>();
         readonly List<float> candZoom = new List<float>();
-        FeedWall wall;                                             // the wall of camera feeds while the face is searched for
+        readonly List<string> candLink = new List<string>();       // how the target got from the previous place to this one
+        readonly List<string> evWhen = new List<string>(), evWhat = new List<string>(), evWhere = new List<string>();   // the records of the trail
+        TargetPanel panel;
         readonly List<int> deck = new List<int>();                  // the cities not visited yet in this round
         double TurnSecs = 7.0, PerCity = 4.5;
         int subjKind, nextCity = -1;
@@ -110,16 +112,10 @@ namespace HackerLock
             }
             else if (phase == 1)
             {
-                // the wall of feeds searches for the face; when it has found it the globe turns to that camera's city
-                double wt = el;
-                if (wall != null) wall.Update(wt);
-                focusOn = false; gzWant = 1f;
-                if (wall == null || wt > wall.Total)
-                {
-                    if (wall != null) { wall.Dispose(); wall = null; }
-                    phase = 2; phaseStart = now; gzWant = ZMax; gz = 1f;
-                    focLat = candPos[0][0]; focLon = candPos[0][1]; spin = focLon * Math.PI / 180.0; focusOn = true;
-                }
+                // the Machine looks at places one after another, some close and some from afar, and settles on one
+                int k = Math.Min(candPos.Count - 1, (int)(el / PerCity));
+                focLat = candPos[k][0]; focLon = candPos[k][1]; focusOn = true; gzWant = candZoom[k];
+                if (el > candPos.Count * PerCity) { phase = 2; phaseStart = now; gzWant = ZMax; }
             }
             else if (phase == 2)
             {
@@ -149,10 +145,10 @@ namespace HackerLock
             if (focusOn)
             {
                 double diff = Wrap(focLon * Math.PI / 180.0 - spin);
-                spin += diff * Math.Min(1.0, dt * (phase == 1 ? 2.2 : 1.5));
+                spin += diff * Math.Min(1.0, dt * (phase == 1 ? 1.1 : 1.5));
             }
             else spin += dt * 0.04;
-            gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * (phase == 1 ? 1.7 : phase == 2 ? 1.1 : 1.2)));
+            gz = (float)Math.Exp(Math.Log(gz) + (Math.Log(gzWant) - Math.Log(gz)) * Math.Min(1.0, dt * (phase == 1 ? 0.9 : phase == 2 ? 1.1 : 1.2)));
         }
 
         void MakeSat(DateTime now)
@@ -175,11 +171,53 @@ namespace HackerLock
             return c;
         }
 
+        // a place the Machine could have got to from this one: mostly a near neighbour or another big city in the
+        // same country, sometimes a far hub (a flight, a wire, a server)
+        int LinkedCity(int from, List<int> used)
+        {
+            WCity a = W.Cities[from];
+            int best = -1; double bestW = -1;
+            int pool = Math.Min(W.Cities.Count, 600);
+            for (int tries = 0; tries < 40; tries++)
+            {
+                int c = rnd.Next(pool);
+                if (used.Contains(c)) continue;
+                WCity b = W.Cities[c];
+                double km = Globe.Km(a, b);
+                if (km < 60) continue;
+                double wgt = 1.0 / (1.0 + km / 900.0);                      // near is likelier
+                if (b.Country == a.Country) wgt *= 2.5;
+                if (b.Capital) wgt *= 1.6;
+                wgt *= 0.4 + rnd.NextDouble();
+                if (wgt > bestW) { bestW = wgt; best = c; }
+            }
+            if (best < 0) best = (from + 1 + rnd.Next(pool - 1)) % pool;
+            return best;
+        }
+
+        static readonly string[][] Records = {
+            new string[] { "PHONE REGISTERED ON CELL TOWER", "MOBILE NETWORK" }, new string[] { "CARD PAYMENT", "BANK" },
+            new string[] { "PASSPORT CONTROL", "BORDER AUTHORITY" }, new string[] { "BOARDING PASS SCANNED", "AIRLINE" },
+            new string[] { "HOTEL CHECK-IN", "BOOKING SYSTEM" }, new string[] { "CASH WITHDRAWAL", "BANK" },
+            new string[] { "TICKET GATE", "RAIL OPERATOR" }, new string[] { "WIFI LOGIN", "NETWORK" },
+            new string[] { "RIDE BOOKED", "APP" }, new string[] { "SIM CARD ACTIVATED", "MOBILE NETWORK" }
+        };
+
+        // how the target could have got from one record to the next: a distance and a way that fits the time between them
+        static string Mode(double km) { return km < 120 ? "BY CAR" : km < 900 ? "BY TRAIN" : "BY FLIGHT"; }
+        static double Hours(double km) { return km < 120 ? km / 70.0 + 0.2 : km < 900 ? km / 130.0 + 0.5 : km / 760.0 + 2.5; }
+
+        string LinkText(int from, int to)
+        {
+            double km = Globe.Km(W.Cities[from], W.Cities[to]), h = Hours(km);
+            return ((long)km).ToString("N0", CultureInfo.InvariantCulture) + " KM  " + Mode(km) + "  " + (int)h + " H " + ((int)((h - (int)h) * 60.0)).ToString("00", CultureInfo.InvariantCulture) + " MIN  //  ROUTE POSSIBLE";
+        }
+
         void StartChoosing(DateTime now)
         {
             phase = 1; phaseStart = now;
             g.Board.Clear();
-            candPos.Clear(); candName.Clear(); candZoom.Clear();
+            candPos.Clear(); candName.Clear(); candZoom.Clear(); candLink.Clear(); evWhen.Clear(); evWhat.Clear(); evWhere.Clear();
             // who: someone on foot or someone in a car
             subjKind = rnd.Next(2);
             string forceKind = Environment.GetEnvironmentVariable("HL_KIND");   // test only
@@ -192,17 +230,44 @@ namespace HackerLock
                 if (int.TryParse(forced, NumberStyles.Integer, CultureInfo.InvariantCulture, out num)) nextCity = Math.Max(0, Math.Min(W.Cities.Count - 1, num));
                 else for (int i = 0; i < W.Cities.Count; i++) if (string.Equals(W.Cities[i].Name, forced, StringComparison.OrdinalIgnoreCase)) nextCity = i;
             }
+            // the scans are a trail: every place is tied to the one before it (a call, a transfer, a flight, a shared
+            // device) and the trail ends at the subject. It is built backwards from the subject's city.
+            int looks = 4 + rnd.Next(2);
+            PerCity = 6.0 + rnd.NextDouble() * 1.2;      // long enough to see the link run and read it
+            List<int> chain = new List<int>();
+            chain.Add(nextCity);
+            for (int i = 0; i < looks; i++) chain.Insert(0, LinkedCity(chain[0], chain));
+            for (int i = 0; i < chain.Count - 1; i++)
+            {
+                int ci = chain[i];
+                candPos.Add(new double[] { W.Cities[ci].Lat, W.Cities[ci].Lon }); candName.Add(g.Name(ci));
+                // some places are looked at close up, some from afar
+                candZoom.Add(rnd.Next(100) < 55 ? 1.6f + (float)rnd.NextDouble() * 1.4f : 1f);
+                candLink.Add(i == 0 ? "" : LinkText(chain[i - 1], ci));
+            }
+            candLink.Add(LinkText(chain[chain.Count - 2], nextCity));
+            // the record found at each place, and when it was made: the last one is now, the others earlier by the time the way takes
+            DateTime when = DateTime.Now;
+            string[] ws = new string[chain.Count];
+            for (int i = chain.Count - 1; i >= 0; i--)
+            {
+                ws[i] = i == chain.Count - 1 ? "NOW      " : when.ToString("dd MMM HH:mm", CultureInfo.InvariantCulture).ToUpperInvariant();
+                if (i > 0) when = when.AddHours(-(Hours(Globe.Km(W.Cities[chain[i - 1]], W.Cities[chain[i]])) + 1.0 + rnd.NextDouble() * 12.0));
+            }
+            int lastKind = -1;
+            for (int i = 0; i < chain.Count; i++)
+            {
+                int k;
+                do { k = rnd.Next(Records.Length); } while (k == lastKind);
+                lastKind = k;
+                evWhen.Add(ws[i]); evWhat.Add(Records[k][0]); evWhere.Add(g.Name(chain[i]) + "  //  " + Records[k][1]);
+            }
+            if (panel == null) panel = new TargetPanel(look, Wd, Ht);
             g.BeginLoad(nextCity);
             WCity wc = W.Cities[nextCity];
             candPos.Add(new double[] { wc.Lat, wc.Lon }); candName.Add(g.Name(nextCity));
             candZoom.Add(1f);
-            subjName = candName[0];
-            List<string> cams = new List<string>();
-            for (int i = 0; i < Math.Min(400, W.Cities.Count); i++) if (i != nextCity) cams.Add(g.Name(i));
-            string wallSecs = Environment.GetEnvironmentVariable("HL_WALLSECS");   // test only: how long the search runs
-            double total = 28.0 + rnd.NextDouble() * 6.0;
-            if (wallSecs != null) total = double.Parse(wallSecs, CultureInfo.InvariantCulture);
-            wall = new FeedWall(look, Wd, Ht, cams, subjName, total);
+            subjName = candName[candName.Count - 1];
         }
 
         // ------------------------------------------------------------------ drawing
@@ -226,19 +291,10 @@ namespace HackerLock
             return new PointF(c.X + gz * (p.X - pivot.X), c.Y + gz * (p.Y - pivot.Y));
         }
 
-        static DateTime now0() { return DateTime.UtcNow; }
-
         public override void Draw(Graphics gx)
         {
             gx.CompositingMode = CompositingMode.SourceOver;
             if (mode == 2) { sat.Draw(gx); return; }
-            if (phase == 1 && mode == 0 && wall != null)
-            {
-                gx.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-                wall.Draw(gx, (now0() - phaseStart).TotalSeconds);
-                f.DrawLockBox(gx);
-                return;
-            }
             DrawGlobe(gx);
             if (mode == 1 || mode == 3)
             {
@@ -303,23 +359,28 @@ namespace HackerLock
 
             g.Overlay.Ppm = gz * R / (float)Merc.R;
             g.Overlay.Draw(gx, Pt, gz * R / (float)Merc.R, look, true);
-            if (phase == 2 || mode != 0) DrawLock(gx, ms);
+            if (phase == 1 && mode == 0) DrawChoosing(gx, ms);
+            else if (phase == 2 || mode != 0) DrawLock(gx, ms);
 
             g.Overlay.DrawLog(gx, Wd - 510f, 190f, 474f, look);
             f.DrawLockBox(gx);
-            f.DrawFeed(gx, g.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, Ht - 36 - (10 * 19 + 50), 760, 10);
+            if (phase == 1 && mode == 0 && panel != null)
+            {
+                double pel = (DateTime.UtcNow - phaseStart).TotalSeconds;
+                int pk = Math.Min(candPos.Count - 1, (int)(pel / PerCity));
+                float part = (float)Math.Min(1.0, (pel / PerCity - pk) * 2.0);
+                float conf = 0.31f + 0.684f * ((pk + part) / Math.Max(1, candPos.Count));
+                bool done = pk == candPos.Count - 1 && part > 0.5f;
+                if (done) conf = 0.994f;
+                panel.Draw(gx, pel, pk + 1, part, evWhen.ToArray(), evWhat.ToArray(), evWhere.ToArray(), conf, done, done ? candName[pk] : "UNKNOWN");
+            }
+            else f.DrawFeed(gx, g.Feed, "THE MACHINE  //  SURVEILLANCE FEED", 36, Ht - 36 - (10 * 19 + 50), 760, 10);
             DrawPopulation(gx);
             DrawStatus(gx);
             f.DrawHud(gx);
             if (gz > 1.8f) DrawViewfinder(gx);
             if (phase == 0 && mode == 0)
-                using (SolidBrush b = new SolidBrush(Pal.Green)) gx.DrawString("GOD'S EYE  //  ALL CAMERAS, ALL PHONES, ALL SATELLITES  //  WAITING FOR A FACE", look.Tiny, b, Wd / 2f - 270f, 150f);
-            if (phase == 2 && mode == 0)
-            {
-                // up from the end of the search
-                float k = (float)Math.Min(1.0, (DateTime.UtcNow - phaseStart).TotalSeconds / 1.0);
-                if (k < 1f) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * (1f - Smooth(k))), 0, 0, 0))) gx.FillRectangle(b, 0, 0, Wd, Ht);
-            }
+                using (SolidBrush b = new SolidBrush(Pal.Green)) gx.DrawString("GOD'S EYE  //  ALL PHONES, ALL CARDS, ALL BORDERS, ALL SATELLITES  //  WAITING FOR A NAME", look.Tiny, b, Wd / 2f - 290f, 150f);
         }
 
         static void Brackets(Graphics gx, Color col, float x, float y, float h)
@@ -331,6 +392,72 @@ namespace HackerLock
                 gx.DrawLines(p, new[] { new PointF(x + h - k, y - h), new PointF(x + h, y - h), new PointF(x + h, y - h + k) });
                 gx.DrawLines(p, new[] { new PointF(x - h, y + h - k), new PointF(x - h, y + h), new PointF(x - h + k, y + h) });
                 gx.DrawLines(p, new[] { new PointF(x + h - k, y + h), new PointF(x + h, y + h), new PointF(x + h, y + h - k) });
+            }
+        }
+
+        // the Machine going through places one after another
+        void DrawChoosing(Graphics gx, float ms)
+        {
+            double el = (DateTime.UtcNow - phaseStart).TotalSeconds;
+            int k = Math.Min(candPos.Count - 1, (int)(el / PerCity));
+            PointF p;
+            bool vis = Pt(candPos[k][0], candPos[k][1], out p);
+            bool lastOne = k == candPos.Count - 1;
+            float t = (float)((el / PerCity) - k);
+            DrawTrail(gx, k, t, ms);
+            if (vis)
+            {
+                float h = (30f - 18f * Smooth(t * 2f)) * ms;
+                Color col = lastOne ? Pal.Red : Pal.Yellow;
+                Brackets(gx, col, p.X, p.Y, h);
+                using (SolidBrush b = new SolidBrush(col))
+                    gx.DrawString((lastOne ? "TARGET LOCATED  " : evWhat[k] + "  ") + candName[k], look.Tiny, b, p.X + h + 6f, p.Y - 7f);
+            }
+        }
+
+        // the trail from place to place: each scan is tied to the one before it by a line with a packet running along it
+        // and the reason for the link written on it
+        void DrawTrail(Graphics gx, int k, float t, float ms)
+        {
+            Font small = look.Tiny;   // shared, never disposed here
+            {
+                for (int i = 1; i <= k; i++)
+                {
+                    double[] a = candPos[i - 1], b = candPos[i];
+                    // the packet runs along the newest link during the first part of the scan, the older links are done
+                    float run = i == k ? Smooth(Math.Min(1f, t * 2.2f)) : 1f;
+                    const int N = 28;
+                    PointF[] pts = new PointF[N + 1]; bool[] vis = new bool[N + 1];
+                    for (int j = 0; j <= N; j++)
+                    {
+                        double[] q = WorldOverlay.Slerp(a[0], a[1], b[0], b[1], j / (double)N);
+                        vis[j] = Pt(q[0], q[1], out pts[j]);
+                        if (vis[j]) pts[j].Y -= (float)Math.Sin(Math.PI * j / N) * 20f * gz;
+                    }
+                    int upTo = (int)Math.Round(run * N);
+                    int alpha = i == k ? 230 : 120;
+                    using (Pen pen = new Pen(Color.FromArgb(alpha, Pal.Yellow), i == k ? 1.8f : 1.2f))
+                        for (int j = 0; j + 1 <= upTo; j++) if (vis[j] && vis[j + 1]) gx.DrawLine(pen, pts[j], pts[j + 1]);
+                    if (i == k && upTo > 0 && upTo <= N && vis[upTo])
+                        using (SolidBrush hb = new SolidBrush(Color.FromArgb(255, 255, 255, 200))) gx.FillEllipse(hb, pts[upTo].X - 4f, pts[upTo].Y - 4f, 8f, 8f);
+                    // what ties the two places together, at the middle of the line
+                    if (i == k && run >= 0.55f && vis[N / 2])
+                        using (SolidBrush lb = new SolidBrush(Color.FromArgb(235, 255, 235, 140)))
+                        using (SolidBrush bg = new SolidBrush(Color.FromArgb(170, 0, 0, 0)))
+                        {
+                            string tx = "ROUTE  " + candLink[i];
+                            SizeF sz = gx.MeasureString(tx, small);
+                            gx.FillRectangle(bg, pts[N / 2].X - 4f, pts[N / 2].Y - 24f, sz.Width + 8f, sz.Height + 2f);
+                            gx.DrawString(tx, small, lb, pts[N / 2].X, pts[N / 2].Y - 23f);
+                        }
+                }
+                // the places already visited stay marked
+                for (int i = 0; i < k; i++)
+                {
+                    PointF p;
+                    if (!Pt(candPos[i][0], candPos[i][1], out p)) continue;
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(200, Pal.Yellow))) gx.FillEllipse(b, p.X - 3f, p.Y - 3f, 6f, 6f);
+                }
             }
         }
 
