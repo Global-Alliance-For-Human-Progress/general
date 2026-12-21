@@ -197,6 +197,7 @@ namespace ChargeLock
             Direct();
             StepBake();
             StepAlerts();
+            StepOps();
             // each channel is a critically damped spring toward where the director wants it, so every move eases in and out
             // (the zoom is limited to about a doubling a second, so a dive from the whole city to one station takes a few seconds)
             float kz = 4.0f, kp = 6f;
@@ -432,10 +433,9 @@ namespace ChargeLock
             View v = new View();
             int kind;
             if (Dbg.Views.Count > 0) kind = Dbg.Views[forcedIdx++ % Dbg.Views.Count];
-            else kind = ChooseKind();
+            else kind = VAll;
             v.Kind = kind; v.Name = ViewName[Math.Max(0, Math.Min(ViewName.Length - 1, kind))];
-            v.Dur = 12.0 + rnd.NextDouble() * 12.0;
-            if (kind == VAll) v.Dur = 9.0 + rnd.NextDouble() * 8.0;
+            v.Dur = 1e9;      // the map is a dashboard: it stays on the whole country
             recentKinds.Add(kind); if (recentKinds.Count > 3) recentKinds.RemoveAt(0);
             return v;
         }
@@ -675,7 +675,7 @@ namespace ChargeLock
         static readonly bool PrfOn = Environment.GetEnvironmentVariable("CHARGELOCK_PROF") != null;
         readonly double[] prfD = new double[24];
         int prfFrames;
-        static readonly string[] PartNames = { "DrawGlow(g);", "DrawRoutes(g, kk);", "DrawCars(g, kk);", "DrawSites(g, kk);", "DrawAlerts(g);", "DrawPulses(g);", "DrawHubDetail(g, kk);", "DrawFocus(g, kk);", "DrawLens(g);", "DrawTitle(g);", "DrawViewCard(g);", "DrawScale(g, kk);", "f.DrawLockBox(g);", "f.DrawFeed(g, s.Feed, CHARGING  //  LIVE EVENTS, 36, H - 36 - (9 * 19 + 50), 760, 9);", "DrawNetwork(g);", "f.DrawHud(g);" };
+        static readonly string[] PartNames = { "DrawGlow(g);", "DrawRoutes(g, kk);", "DrawCars(g, kk);", "DrawSites(g, kk);", "DrawAlerts(g);", "DrawPulses(g);", "DrawHubDetail(g, kk);", "DrawFocus(g, kk);", "DrawLens(g);", "DrawTitle(g);", "DrawViewCard(g);", "DrawScale(g, kk);", "f.DrawLockBox(g);", "f.DrawFeed(g, s.Feed, CHARGING  //  LIVE EVENTS, 36, H - 36 - (9 * 19 + 50), 760, 9);", "DrawNetwork(g);", "f.DrawHud(g);", "DrawIssues(g);", "DrawOpsPanel(g);" };
 
         // one part of the picture, timed when CHARGELOCK_PROF is set
         void Part(int i, Graphics g, Action a)
@@ -705,6 +705,7 @@ namespace ChargeLock
             taken.Add(new RectangleF(W - 470f, 26f, 440f, 70f));                // the clock and camera
             taken.Add(new RectangleF(W - 480f, 100f, 460f, cur != null && (cur.Kind == VHub || cur.Kind == VFollow) ? 560f : 330f));   // the card for the view
             taken.Add(new RectangleF(W - 480f, H - 250f, 460f, 220f));          // the network box
+            taken.Add(new RectangleF(W - 480f, 370f, 460f, 304f));              // the incident response panel
             taken.Add(new RectangleF(30f, H - 36f - (9 * 19 + 50) - 36f, 790f, 9 * 19 + 90));   // the live events
             taken.Add(new RectangleF((640f + (W - 480f)) / 2f - 330f, 30f, 660f, 100f));        // the title of the view
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -713,12 +714,14 @@ namespace ChargeLock
             Part(2, g, delegate { DrawCars(g, kk); });
             Part(3, g, delegate { DrawSites(g, kk); });
             Part(4, g, delegate { DrawAlerts(g); });
+            Part(16, g, delegate { DrawIssues(g); });
             Part(5, g, delegate { DrawPulses(g); });
             Part(6, g, delegate { DrawHubDetail(g, kk); });
             Part(7, g, delegate { DrawFocus(g, kk); });
             Part(8, g, delegate { DrawLens(g); });
             Part(9, g, delegate { DrawTitle(g); });
             Part(10, g, delegate { DrawViewCard(g); });
+            Part(17, g, delegate { DrawOpsPanel(g); });
             Part(11, g, delegate { DrawScale(g, kk); });
             Part(12, g, delegate { f.DrawLockBox(g); });
             Part(13, g, delegate { f.DrawFeed(g, s.Feed, "CHARGING  //  LIVE EVENTS", 36, H - 36 - (9 * 19 + 50), 760, 9); });
