@@ -1,0 +1,7 @@
+name=Switzerland
+lat0=46.800000
+lon0=8.230000
+halfw=177000
+halfh=111000
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-21

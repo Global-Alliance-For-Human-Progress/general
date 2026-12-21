@@ -1,6 +1,6 @@
 # Charge Lock
 
-A live view of electric charging in a real city (Zurich by default): the charging stations and the drivers who
+A live view of electric charging in the whole of Switzerland: the charging stations and the drivers who
 use them, and nothing else. The map is real (OpenStreetMap: streets, buildings, water, trees, crossings, the car parks
 and every real charging station with its connectors). From far away it is dim, so the stations and the cars stand out;
 as the camera comes close it turns into what an aerial photograph of the same place shows. The numbers are made up, but they
@@ -87,15 +87,23 @@ Charts that scroll every second, with units and axes (the map is never repeated)
 Hotkey: **Ctrl+Alt+E** starts it now. By default it is also the idle screensaver (after 10 minutes); if
 Hacker Lock holds that slot, only one of them can start by itself.
 
-## Other cities
+## Switzerland, and other places
 
-    pwsh -File make-city.ps1 -Name Bern                find the place by name
-    pwsh -File make-city.ps1 -Here -Use                the place Windows says you are at now
+The map is the whole country (`city\switzerland`): the main roads (motorways down to tertiary roads), lakes, rivers, cities,
+towns and villages and every charging station of OpenStreetMap all over Switzerland, and, in the big cities (Zurich, Bern,
+Basel, Geneva, Lausanne, Lucerne, St. Gallen, Winterthur, Lugano), every street, building, car park, parking bay, tree and
+crossing for about 8 x 5 km round the middle. The camera comes down from the whole country to a single bay (a dive takes
+a number of pictures, each sharper than the last, so the first dive takes a while). Stations outside the cities, where no
+car park is mapped, get a small car park of their own beside the nearest street. The number plates are those of the cantons.
 
-`make-city.ps1` downloads the map from OpenStreetMap (streets, buildings, water, green areas, car parks, parking bays, trees, crossings, charging stations) into `city\<name>`; `-Use` makes it the one shown (then run
-`install.ps1` again so the map is copied to the installed program). It is the only thing that uses the network,
-and only when you run it. The saver itself never connects to anything. Map data
-(c) OpenStreetMap contributors, ODbL.
+    pwsh -File make-switzerland-cities.ps1     download the big cities into data-src\<city>    (about an hour)
+    pwsh -File make-switzerland.ps1            download the nation wide layers into data-src\national and merge everything
+                                               into city\switzerland  (about two hours; carries on where it stopped)
+    pwsh -File make-city.ps1 -Name Bern        one city on its own into city\bern (put its name in city.txt next to the settings)
+
+They download from OpenStreetMap (through the public Overpass API) and are the only things that use the network, and only
+when you run them. The saver itself never connects to anything. Map data (c) OpenStreetMap contributors, ODbL. Run
+`install.ps1` again afterwards so the map is copied to the installed program.
 
 ## Files
 
@@ -113,8 +121,10 @@ and only when you run it. The saver itself never connects to anything. Map data
 | `Charts.cs`, `Dash.cs` | Displays 2 and 3: chart parts and the two dashboards |
 | `Roads.cs` | The street network and shortest ways over it |
 | `CityData.cs` | Reads the city files |
-| `tools\MakeCity.cs`, `make-city.ps1` | Download a city from OpenStreetMap |
+| `tools\MakeCity.cs`, `make-city.ps1`, `make-switzerland-cities.ps1` | Download a city (or the big Swiss cities) from OpenStreetMap |
+| `tools\MakeCountry.cs`, `make-switzerland.ps1` | Download the nation wide layers and merge the cities into the map of Switzerland |
 | `city\` | The map data (gzipped) |
+| `data-src\` | The downloaded packs the map is merged from (not in git; made by the scripts above) |
 | `build.ps1`, `install.ps1`, `uninstall.ps1`, `set-lock.ps1` | Build, install (to `%LOCALAPPDATA%\ChargeLock`), remove, and the lock switch |
 
 ## Testing without taking over the screen

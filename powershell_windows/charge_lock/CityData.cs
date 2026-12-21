@@ -49,6 +49,7 @@ namespace ChargeLock
         public readonly List<Charger> Chargers = new List<Charger>();
         public readonly List<Poly> Lots = new List<Poly>(), Spaces = new List<Poly>();   // car parks (Kind 0 surface, 1 street side; Name holds the capacity) and the single parking bays that are mapped
         public readonly List<float[]> Trees = new List<float[]>(), Crossings = new List<float[]>();
+        public readonly List<float[]> Boxes = new List<float[]>();   // the parts of a country that have every street and building: x0, y0, x1, y1 in metres
         static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
 
         public double Lat(float y) { return Lat0 + y / 110574.0; }
@@ -59,7 +60,7 @@ namespace ChargeLock
         {
             string root = FindRoot();
             if (root == null) return null;
-            string want = "zurich";
+            string want = "switzerland";
             try
             {
                 string f = Path.Combine(settingsDir, "city.txt");
@@ -150,6 +151,13 @@ namespace ChargeLock
             ReadPolys(dir, "green.txt", c.Green);
             ReadPolys(dir, "parking.txt", c.Lots);
             ReadPolys(dir, "spaces.txt", c.Spaces);
+            string bx = Path.Combine(dir, "boxes.txt");
+            if (File.Exists(bx))
+                foreach (string l in File.ReadAllLines(bx))
+                {
+                    string[] q = l.Split('|')[0].Split(',');
+                    if (q.Length == 4) c.Boxes.Add(new float[] { float.Parse(q[0], Ci), float.Parse(q[1], Ci), float.Parse(q[2], Ci), float.Parse(q[3], Ci) });
+                }
             foreach (string line in Lines(dir, "trees.txt")) { string[] xy = line.Split(','); c.Trees.Add(new float[] { int.Parse(xy[0], Ci) / 10f, int.Parse(xy[1], Ci) / 10f }); }
             foreach (string line in Lines(dir, "crossings.txt")) { string[] xy = line.Split(','); c.Crossings.Add(new float[] { int.Parse(xy[0], Ci) / 10f, int.Parse(xy[1], Ci) / 10f }); }
             foreach (string line in Lines(dir, "places.txt"))
@@ -171,6 +179,14 @@ namespace ChargeLock
                 c.Chargers.Add(ch);
             }
             return c;
+        }
+
+        // is a place where the map has every street and building (always true for a single city)
+        public bool InDetail(float x, float y)
+        {
+            if (Boxes.Count == 0) return true;
+            foreach (float[] b in Boxes) if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) return true;
+            return false;
         }
 
         // the name of the nearest place, for "near Gex"

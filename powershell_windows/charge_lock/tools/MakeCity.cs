@@ -21,7 +21,7 @@ using System.Web.Script.Serialization;
 static class MakeCity
 {
     static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
-    static readonly string[] Endpoints = { "https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter" };
+    static readonly string[] Endpoints = { "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass-api.de/api/interpreter" };
     static double lat0, lon0, cosLat;
 
     static double Mx(double lon) { return (lon - lon0) * cosLat * 111320.0; }

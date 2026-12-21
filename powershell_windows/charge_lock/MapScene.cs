@@ -59,6 +59,8 @@ namespace ChargeLock
         readonly Look look;
         readonly int W, H;
         readonly float k0;                // pixels per metre on the overview
+        readonly float zs;                // how much wider the overview is than a city's (1 for a city, about 40 for a whole country): zooms scale with it
+        float zn { get { return camZ / zs; } }   // the zoom as it would be on a single city: every look of the map follows it
         static readonly Color Bg = Color.FromArgb(4, 8, 13);
 
         // the camera
@@ -68,7 +70,7 @@ namespace ChargeLock
         Level baseLevel, curLevel;
         readonly List<Level> tiles = new List<Level>();
         readonly List<BakeReq> bakeQueue = new List<BakeReq>();
-        static readonly float[] Ladder = { 1.8f, 3.3f, 6f, 11f, 20f, 36f, 65f, 110f };   // the zooms the pictures round a place are painted at
+        readonly float[] Ladder;           // the zooms the pictures round a place are painted at, each a little under twice the one before
 
         // the director
         View cur, next;
@@ -86,6 +88,10 @@ namespace ChargeLock
         {
             f = form; s = form.Sim; c = s.City; look = form.Look; W = form.W; H = form.H;
             k0 = Math.Max(W / (2f * c.HalfW), H / (2f * c.HalfH));
+            zs = Math.Max(1f, 0.2286f / k0);
+            List<float> lad = new List<float>();
+            for (float z = 1.8f; z < 110f * zs * 0.98f; z *= 1.82f) lad.Add(z);
+            Ladder = lad.ToArray();
             baseLevel = Bake(0f, 0f, 1f, W / 2f, H / 2f, 0.2f);
             camAx = W / 2f; camAy = H / 2f;
         }
@@ -175,9 +181,9 @@ namespace ChargeLock
         bool On(PointF p, float m) { return p.X > -m && p.X < W + m && p.Y > -m && p.Y < H + m; }
 
         // markers and rings grow a little as the camera closes in
-        float Ms() { return Math.Max(1f, Math.Min(2.2f, 1f + 0.3f * (camZ - 1f))); }
+        float Ms() { return Math.Max(1f, Math.Min(2.2f, 1f + 0.3f * (zn - 1f))); }
 
-        float LensAmount() { return Pal.Smooth((camZ - 1.15f) / 1.0f); }
+        float LensAmount() { return Pal.Smooth((zn - 1.15f) / 1.0f); }
 
         // where on the screen the target sits while the camera is on it: clear of the lock message (top left), the
         // feed (bottom left) and the cards on the right
@@ -437,6 +443,7 @@ namespace ChargeLock
                 Site st = s.Sites[i];
                 if (bigOnly && st.Cn.Length < 6 && s.Sites.Length > 8) continue;
                 if (recentSites.Contains(i)) continue;
+                if (s.AnyDetail && !st.Detail) continue;
                 double sc = st.Charging * 1.0 + st.Queue.Count * 2.5 + Math.Min(3.0, st.Cn.Length * 0.1) + rnd.NextDouble() * 4.0;
                 if (sc > bs) { bs = sc; best = i; }
             }
@@ -449,7 +456,7 @@ namespace ChargeLock
         {
             // a big station is not shown whole: the camera comes in on a handful of its bays, so the cars and the markings are big enough to see
             float ex = Math.Min(2f * st.Hw, 46f) + 22f, ey = Math.Min(2f * st.Hh, 30f) + 12f;
-            return Math.Max(14f, Math.Min(110f, Math.Min(Math.Max(380f, W - 470f - 640f) * 0.9f / ex, 0.6f * H / ey) / k0));
+            return Math.Max(14f * zs, Math.Min(110f * zs, Math.Min(Math.Max(380f, W - 470f - 640f) * 0.9f / ex, 0.6f * H / ey) / k0));
         }
 
         void SetupHub(View v)
@@ -471,7 +478,7 @@ namespace ChargeLock
             Site st = s.Sites[si];
             v.Site = si;
             v.Fx = Clamp(st.X, -c.HalfW * 0.7f, c.HalfW * 0.7f); v.Fy = Clamp(st.Y, -c.HalfH * 0.7f, c.HalfH * 0.7f);
-            v.Zoom = 2.7f + (float)rnd.NextDouble() * 1.4f;
+            v.Zoom = (2.7f + (float)rnd.NextDouble() * 1.4f) * zs;
         }
 
         // ---- following a driver
@@ -479,7 +486,7 @@ namespace ChargeLock
         // a driver on the way to a station: a route that is long enough to see and short enough to follow
         bool HaveFollowCandidate()
         {
-            foreach (Car m in s.Cars) if (m.State == 1 && m.Path != null && FollowOk(m)) return true;
+            foreach (Car m in s.Cars) if (m.State == 1 && m.Path != null && FollowOk(m) && (!s.AnyDetail || s.Sites[m.Site].Detail)) return true;
             return false;
         }
 
@@ -496,6 +503,7 @@ namespace ChargeLock
             {
                 if (m.State != 1 || m.Path == null || !FollowOk(m)) continue;
                 Site st = s.Sites[m.Site];
+                if (s.AnyDetail && !st.Detail) continue;
                 double sc = (m.WantDc ? 6.0 : 0.0) + Math.Min(6.0, st.Cn.Length * 0.3) + (m.Soc < 0.25f ? 2.0 : 0.0) + rnd.NextDouble() * 4.0 - Math.Abs(s.RemainingM(m) - 750f) / 400.0;
                 if (sc > bs) { bs = sc; best = m; }
             }
@@ -505,7 +513,7 @@ namespace ChargeLock
             v.C1x = (best.X + site.X) / 2f; v.C1y = (best.Y + site.Y) / 2f;
             float dx = best.X - site.X, dy = best.Y - site.Y, d = (float)Math.Sqrt(dx * dx + dy * dy);
             float freeW = Math.Max(500f, W - 470f - 640f);
-            v.Zoom = Clamp(freeW * 0.80f / (Math.Max(300f, d * 1.35f + 250f) * k0), 2.2f, 9f);
+            v.Zoom = Clamp(freeW * 0.80f / (Math.Max(300f, d * 1.35f + 250f) * k0), 2.2f * zs, 9f * zs);
             v.HubZoom = HubZoomOf(site);
             v.Pad1 = Clamp(((d / 2f + 250f) * v.Zoom * k0) / Math.Min(W, H), 0.2f, 0.6f);
             v.Fx = v.C1x; v.Fy = v.C1y;
@@ -541,7 +549,7 @@ namespace ChargeLock
             }
             v.RouteLen = s.G.PathLength(path);
             v.Site = si; v.Cx = (minx + maxx) / 2f; v.Cy = (miny + maxy) / 2f;
-            v.Zoom = 2.6f;
+            v.Zoom = 2.6f * zs;
             float kk = v.Zoom * k0;
             v.Pad = Clamp(Math.Max(((maxx - minx) / 2f + 200f) * kk / W, ((maxy - miny) / 2f + 200f) * kk / H), 0.25f, 0.6f);
             v.SweepSpeed = v.RouteLen / (13f + (float)rnd.NextDouble() * 6f);
@@ -681,9 +689,9 @@ namespace ChargeLock
         // a soft glow under every station that is delivering, bigger and hotter for more power
         void DrawGlow(Graphics g)
         {
-            if (camZ > 6f) return;
+            if (zn > 6f) return;
             // with thousands of stations only the ones that deliver a lot glow, unless the camera is close
-            double thr = camZ < 1.3f ? 160.0 : camZ < 2.5f ? 70.0 : 8.0;
+            double thr = zn < 1.3f ? 160.0 : zn < 2.5f ? 70.0 : 8.0;
             int glows = 0;
             foreach (Site st in s.Sites)
             {
@@ -694,7 +702,7 @@ namespace ChargeLock
                 double inten = Math.Min(1.0, kw / Math.Max(60.0, st.LimitKw * 0.8));
                 PointF p = S(st.X, st.Y);
                 float rM = 110f + 28f * (float)Math.Sqrt(st.Cn.Length);
-                float r = Math.Min(150f * Math.Max(1f, camZ * 0.8f), rM * camZ * k0 * (0.55f + 0.45f * (float)inten));
+                float r = Math.Min(150f * Math.Max(1f, zn * 0.8f), rM * camZ * k0 * (0.55f + 0.45f * (float)inten));
                 Color hot = Pal.Lerp(Pal.Charging, Pal.Plugging, inten);
                 g.SmoothingMode = SmoothingMode.HighSpeed;
                 g.FillEllipse(Ink.B(Pal.Af(0.06, hot)), p.X - r, p.Y - r, r * 2f, r * 2f);
@@ -712,7 +720,7 @@ namespace ChargeLock
             {
                 Car m = s.Cars[i];
                 if (m.State != 1 || m.Path == null) continue;
-                if (m.X < vx0 || m.X > vx1 || m.Y < vy0 || m.Y > vy1) { if (camZ > 1.5f) continue; }
+                if (m.X < vx0 || m.X > vx1 || m.Y < vy0 || m.Y > vy1) { if (zn > 1.5f) continue; }
                 PointF p = S(m.X, m.Y);
                 int n = Math.Min(m.Path.Count - m.PathI, 70);
                 if (n < 1) continue;
@@ -740,7 +748,7 @@ namespace ChargeLock
             }
             vis.Sort(delegate (int a, int b) { return (s.Sites[b].LoadKw + s.Sites[b].QN * 30.0).CompareTo(s.Sites[a].LoadKw + s.Sites[a].QN * 30.0); });
             // a few thousand stations cannot all be drawn as rings: the busiest are, the rest are a dot coloured by how busy they are
-            int ringBudget = camZ >= 5f ? 160 : camZ >= 2.5f ? 110 : camZ >= 1.4f ? 60 : 30;
+            int ringBudget = zn >= 5f ? 160 : zn >= 2.5f ? 110 : zn >= 1.4f ? 60 : 30;
             List<RectangleF>[] dots = new List<RectangleF>[6];
             for (int k = 0; k < dots.Length; k++) dots[k] = new List<RectangleF>();
             int rank = 0;
@@ -749,7 +757,7 @@ namespace ChargeLock
                 int i = vis[ti];
                 Site st = s.Sites[i];
                 bool followed = cur != null && cur.Site == i && cur.Kind != VAll;
-                bool ring = followed || (rank < ringBudget && (st.Cn.Length >= 3 || camZ >= 2.5f));
+                bool ring = followed || (rank < ringBudget && (st.Cn.Length >= 3 || zn >= 2.5f));
                 PointF p = S(st.X, st.Y);
                 if (!ring)
                 {
@@ -762,10 +770,10 @@ namespace ChargeLock
                 float r = (6f + 1.9f * (float)Math.Sqrt(st.Cn.Length)) * ms;
                 DrawStationMarker(g, st, p, r);
                 rank++;
-                bool label = (camZ > 1.9f && st.Cn.Length >= 2 && rank <= 120) || camZ > 3.5f || (rank <= 6) || (st.Cn.Length >= 12 && camZ > 0.9f && rank <= 40) || followed;
+                bool label = (zn > 1.9f && st.Cn.Length >= 2 && rank <= 120) || zn > 3.5f || (rank <= 6) || (st.Cn.Length >= 12 && zn > 0.9f && rank <= 40) || followed;
                 if (label)
                 {
-                    string nm = (camZ > 1.5f || rank <= 6 || st.Cn.Length >= 12 ? Clip(st.Title, 24) + "  " : "") + st.Busy + "/" + st.Cn.Length + "  " + (int)st.LoadKw + " KW" + (st.QN > 0 ? "  Q" + st.QN : "");
+                    string nm = (zn > 1.5f || rank <= 6 || st.Cn.Length >= 12 ? Clip(st.Title, 24) + "  " : "") + st.Busy + "/" + st.Cn.Length + "  " + (int)st.LoadKw + " KW" + (st.QN > 0 ? "  Q" + st.QN : "");
                     TextBox(g, nm, look.Tiny, Pal.Lerp(Pal.Pale, Pal.Busy(st.Cn.Length > 0 ? (double)st.Busy / st.Cn.Length : 0), 0.35), p.X + r + 6f, p.Y - 7f, 1f);
                 }
             }
@@ -841,7 +849,7 @@ namespace ChargeLock
                 double a = (now - pl.T0).TotalSeconds / 2.6;
                 if (a < 0 || a > 1) continue;
                 PointF p = S(st.X, st.Y);
-                float r = (8f + (float)a * 36f) * ms * (camZ > 6f ? 0.4f : 1f);
+                float r = (8f + (float)a * 36f) * ms * (zn > 6f ? 0.4f : 1f);
                 g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.8, pl.Kind == 0 ? Pal.Free : Pal.Charging), 1.6f), p.X - r, p.Y - r, r * 2f, r * 2f);
             }
         }

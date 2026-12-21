@@ -79,13 +79,23 @@ namespace ChargeLock
             {
                 Poly p = c.Roads[i];
                 if (p.Kind > 5) continue;
-                for (int gx = (int)Math.Floor(p.MinX / LC); gx <= (int)Math.Floor(p.MaxX / LC); gx++)
-                    for (int gy = (int)Math.Floor(p.MinY / LC); gy <= (int)Math.Floor(p.MaxY / LC); gy++)
+                // the cells the street runs through (walking along it, not the whole box round it)
+                long last = long.MinValue;
+                for (int k = 1; k < p.X.Length; k++)
+                {
+                    float ax = p.X[k - 1], ay = p.Y[k - 1], dx = p.X[k] - ax, dy = p.Y[k] - ay;
+                    int steps = Math.Max(1, (int)(Math.Sqrt(dx * dx + dy * dy) / (LC * 0.5f)) + 1);
+                    for (int st = 0; st <= steps; st++)
                     {
-                        List<int> lst; long k = Key(gx, gy);
-                        if (!roadGrid.TryGetValue(k, out lst)) { lst = new List<int>(); roadGrid[k] = lst; }
-                        lst.Add(i);
+                        int gx = (int)Math.Floor((ax + dx * st / steps) / LC), gy = (int)Math.Floor((ay + dy * st / steps) / LC);
+                        long key = Key(gx, gy);
+                        if (key == last) continue;
+                        last = key;
+                        List<int> lst;
+                        if (!roadGrid.TryGetValue(key, out lst)) { lst = new List<int>(); roadGrid[key] = lst; }
+                        if (lst.Count == 0 || lst[lst.Count - 1] != i) lst.Add(i);
                     }
+                }
             }
         }
 
@@ -481,6 +491,39 @@ namespace ChargeLock
 
         // ------------------------------------------------------------------ the choices
 
+        // a station in the open, where no car park is mapped: a small car park of its own beside the nearest street
+        Placement FreeStanding(float x, float y, int n)
+        {
+            int ea, eb; float fx, fy, d;
+            if (!g.NearestEdge(x, y, 200f, out ea, out eb, out fx, out fy, out d)) return null;
+            float tx = g.NX[eb] - g.NX[ea], ty = g.NY[eb] - g.NY[ea], tl = (float)Math.Sqrt(tx * tx + ty * ty);
+            if (tl < 0.5f) return null;
+            tx /= tl; ty /= tl;
+            float nx = -ty, ny = tx;
+            if ((x - fx) * nx + (y - fy) * ny < 0f) { nx = -nx; ny = -ny; }       // the side of the street the station is on
+            int perRow = Math.Max(2, (n + 1) / 2);
+            float len = perRow * BayW + 7f, wid = 2f * BayL + Aisle + 3f;
+            // the car park lies beside the street, a few metres off it, at the station (as near as that allows)
+            float off = Math.Max(wid / 2f + 4f, Math.Min(d, wid / 2f + 24f));
+            float cx = fx + nx * off, cy = fy + ny * off;
+            float along = (x - fx) * tx + (y - fy) * ty;
+            cx += tx * Math.Max(-60f, Math.Min(60f, along)); cy += ty * Math.Max(-60f, Math.Min(60f, along));
+            Poly p = new Poly();
+            p.X = new float[] { cx - tx * len / 2f - nx * wid / 2f, cx + tx * len / 2f - nx * wid / 2f, cx + tx * len / 2f + nx * wid / 2f, cx - tx * len / 2f + nx * wid / 2f, cx - tx * len / 2f - nx * wid / 2f };
+            p.Y = new float[] { cy - ty * len / 2f - ny * wid / 2f, cy + ty * len / 2f - ny * wid / 2f, cy + ty * len / 2f + ny * wid / 2f, cy - ty * len / 2f + ny * wid / 2f, cy - ty * len / 2f - ny * wid / 2f };
+            p.Finish();
+            Lot l = new Lot(); l.P = p; l.Area = len * wid; l.Index = Lots.Count; l.Cx = p.Cx; l.Cy = p.Cy; l.Fill = 0.12f;
+            Lots.Add(l);
+            for (int gx = (int)Math.Floor(p.MinX / LC); gx <= (int)Math.Floor(p.MaxX / LC); gx++)
+                for (int gy = (int)Math.Floor(p.MinY / LC); gy <= (int)Math.Floor(p.MaxY / LC); gy++)
+                {
+                    List<int> lst; long k = Key(gx, gy);
+                    if (!lotGrid.TryGetValue(k, out lst)) { lst = new List<int>(); lotGrid[k] = lst; }
+                    lst.Add(l.Index);
+                }
+            return InLot(l, cx, cy, n, 0f, 0f);
+        }
+
         // a real station: in the car park it stands in (or next to), else on the kerb of the street
         public Placement ForReal(float x, float y, int n, float nodeX, float nodeY)
         {
@@ -490,7 +533,9 @@ namespace ChargeLock
                 Placement pl = InLot(l, x, y, n, nodeX, nodeY);
                 if (pl != null) return pl;
             }
-            return AtKerb(x, y, Math.Min(n, 8));
+            Placement kerb = AtKerb(x, y, Math.Min(n, 8));
+            if (kerb != null) return kerb;
+            return FreeStanding(x, y, n);
         }
 
         // a made up one: big ones in big car parks, small ones in car parks or at a kerb

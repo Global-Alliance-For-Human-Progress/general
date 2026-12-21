@@ -11,7 +11,7 @@
 #
 # This is the only thing that uses the network, and only when you run it: the place name goes to
 # nominatim.openstreetmap.org and the area to overpass-api.de. The saver itself never connects to anything.
-param([string]$Name, [double]$Lat = [double]::NaN, [double]$Lon = [double]::NaN, [switch]$Here, [double]$HalfKm = 0, [switch]$Use)
+param([string]$Name, [double]$Lat = [double]::NaN, [double]$Lon = [double]::NaN, [switch]$Here, [double]$HalfKm = 0, [switch]$Use, [string]$OutRoot)
 $ErrorActionPreference = 'Stop'
 $ci = [Globalization.CultureInfo]::InvariantCulture
 if ($Here) {
@@ -32,7 +32,7 @@ if ([double]::IsNaN($Lat) -or [double]::IsNaN($Lon)) {
     Write-Host "Found $($hit[0].display_name)"
 }
 $slug = ($Name.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
-$out = Join-Path $PSScriptRoot "city\$slug"
+$out = if ($OutRoot) { Join-Path $OutRoot $slug } else { Join-Path $PSScriptRoot "city\$slug" }
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $tool = Join-Path $env:TEMP 'MakeCity.exe'
