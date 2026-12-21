@@ -10,7 +10,7 @@ orbit down to the street, tracks them for a while and breaks into their phone.
   highway, only sharper. Nothing is real and nothing is downloaded. It is the same world every time.
 - **The globe.** Display 1 starts on a globe turning slowly with a counter of everyone on Earth. The count runs on
   with the clock (about 2.2 more people a second from 8,250,000,000 at the start of 2026), so it is never the same
-  number twice, and so are the other big counters. The Machine looks at some places, close and from afar, and picks one
+  number twice, and so are the other big counters. The wall of camera feeds then searches for one face and picks one
   subject: someone on foot or someone in a car, in any of the big cities.
 - **One continuous zoom.** The globe turns to the subject and zooms in until it is nearly flat. Then the flat map fades
   in at exactly the same scale and the zoom carries on through the world, the region, the city and right down to the
@@ -22,10 +22,13 @@ orbit down to the street, tracks them for a while and breaks into their phone.
   listening posts), data tunnels between cities with packets running along them, and a live list of what the
   Machine is breaking into (routers, air traffic radar, SCADA, CCTV hubs). In the city: thousands of cars and
   people (more than half in the middle of the city), every house a device, every traffic light live.
-- **A trail, not a lottery.** The Machine does not jump from place to place on the globe. Every scan is tied to the one
-  before it (a phone call, a wire transfer, a shared device, a flight booking, a SIM swap and so on): a line arcs from
-  the last place to the next with a packet running along it and the reason and the distance written on it, the places
-  already scanned stay marked, and the trail ends at the subject the globe then zooms in on.
+- **God's Eye.** Display 1 is built round the search for one face. The globe turns with the network connecting, then
+  a wall of twenty camera feeds comes up (`Eye.cs`): streets, squares, corridors and roads in day and night, people and
+  cars moving in them, every face boxed and scored against the target's face (a measured wireframe on the left, with a
+  name, the faces compared so far and the cameras online). The feeds keep cutting to other cameras in other cities,
+  possible matches flash amber and are thrown out, then one feed locks on: the face box shrinks onto a person, the score
+  climbs to 99.x %, the feed fills the wall, and the globe turns to that camera's city and zooms down to the street.
+  Nothing is a real camera picture: every scene is painted from a seed.
 - **Tracking and hacking.** The subject is locked on, a satellite beam comes down on them, a terminal runs
   commands and hex dumps, and a ring fills while their phone is attacked in steps, sometimes refused and retried. Then they are classified (irrelevant, relevant,
   possible victim, possible perpetrator, unknown) with a score and what was found. Everything about them is made up.
@@ -59,6 +62,7 @@ and coasts cut through the city. To start in a particular city, put its name in 
 | `WorldSim.cs`, `WorldData.cs` | The world: population, live graphs, pings; the made up countries, cities and highways |
 | `SatScene.cs`, `MapPaint.cs` | The flat map from the world down to the street: the painter (one for every scale), the pictures, the zoom, the people and cars, the target card |
 | `Targets.cs` | The subject: detect, track, break into, classify |
+| `Eye.cs` | God's Eye: the wall of camera feeds, the scenes painted in them, the face boxes and the target's face |
 | `Overlay.cs` | What moves over the world: satellites, ships, bases, data tunnels and the intrusion list |
 | `Dash.cs` | The other displays: registry and subject file |
 | `Sim.cs` | The watch: devices moving on the streets, relevance, threats, assets, what the Machine says |
