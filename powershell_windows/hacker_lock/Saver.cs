@@ -91,7 +91,7 @@ namespace HackerLock
             Frame = new Bitmap(W, H, PixelFormat.Format32bppPArgb);
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            scene = Index == 0 && forced <= 0 ? (Scene)new CityScene(this) : new BlankScene();
+            scene = (forced >= 0 ? forced : Index) == 0 ? (Scene)new CityScene(this) : new DataScene(this);
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;

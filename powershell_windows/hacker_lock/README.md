@@ -2,16 +2,20 @@
 
 A Person of Interest style screensaver, built up one step at a time.
 
-## Where it is now: step 3
+## Where it is now: step 4
 
-Display 1 shows a made up city from above, painted once into one big picture (about 5,000 x 3,000 pixels): districts that
-each have their own street grid (turned a different way, blocks of a different size, some streets that stop part of the
-way), wide avenues and a ring road across them, a river and a lake, parks, and lots and buildings along every block. The
-middle is dense and it thins out towards the edges. The camera drifts slowly over it, and thousands of people (white dots) and cars (amber bars) move along its streets:
-they keep to the streets that are really there, turn at some crossings and turn round where a street ends or the river is.
-They come up near the camera, so the screen is always busy. The other displays are black. The
-"session locked" message is in the top left corner and waking any display locks Windows. Nothing else yet; the next steps
-are added one by one (the white boxes and labels on the people, then the subject).
+- **Display 1** is a made up city from above (districts with their own street grids, avenues and a ring road, a river and
+  a lake, parks, lots and buildings) with the camera drifting over it and thousands of people (white dots) and cars (amber
+  bars) on its streets. They keep to the streets that are really there, people on the pavement and cars in their lane, each
+  going its own way on its own side, and they keep their distance and stop behind the one in front. The Machine puts a box
+  round every one of them (white: irrelevant, yellow: relevant, red: threat) and writes the number of the relevant ones.
+  Every half minute or so it picks one person who matters, the camera goes to them and follows them for a while, with
+  their trail behind them and their file (number, name, class, where, speed, how long) top right, then lets go.
+- **Display 2 and up** show what the Machine knows: the counters (numbers classified, relevant, threats, people and
+  vehicles in view), the list of numbers as they are classified (time, number, name, district, class), how many are
+  classified every second, and the subject being followed now.
+- The "session locked" message is in the top left corner of every display and waking any display locks Windows.
+  The next steps are added one by one (breaking into the subject's phone, then the rest).
 
 Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver (after 10 minutes).
 
@@ -20,7 +24,8 @@ Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver
 | File | What it is |
 | --- | --- |
 | `Program.cs` | Command line modes, the lock on wake, error handling |
-| `City.cs` | The city: the layout, the painting of the big picture, and the camera drifting over it |
+| `City.cs` | The city: the layout, the painting of the big picture, the people and cars, the boxes and the camera following one person |
+| `Intel.cs` | What the Machine knows (counters, the list of classified numbers, the subject) and display 2 |
 | `Saver.cs` | The window, one per display, the colours and fonts, the "session locked" corner |
 | `build.ps1`, `install.ps1`, `uninstall.ps1`, `set-lock.ps1` | Build, install (to `%LOCALAPPDATA%\HackerLock`), remove, and the lock switch |
 
