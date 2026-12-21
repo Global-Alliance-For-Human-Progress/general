@@ -204,6 +204,7 @@ namespace ChargeLock
             int steps = (int)Math.Ceiling(WarmSeconds / Speed / dtw);
             for (int i = 0; i < steps; i++) { v = v.AddMilliseconds(dtw * 1000.0); Step(v, (float)dtw); }
             warming = false;
+            if (PrfOn) System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "chargelock_prof.txt"), "cars " + PrfT[0].ToString("0") + " ms, sites " + PrfT[1].ToString("0") + " ms, seekers " + PrfT[2].ToString("0") + " ms, arrivals+faults+followed " + PrfT[3].ToString("0") + " ms, sample " + PrfT[4].ToString("0") + " ms");
             DateTime now = DateTime.UtcNow;
             last = now; nextSecond = now; nextFault = now.AddSeconds(8); nextStream = now; nextFeed = now.AddSeconds(2); nextFeedLine = now;
             Pulses.Clear(); Feed.Clear(); Stream.Clear();
@@ -346,7 +347,7 @@ namespace ChargeLock
         {
             int conns = 0;
             foreach (Site s in Sites) conns += s.Cn.Length;
-            int nCars = 1400;   // the drivers you see on the streets: a sample of the whole fleet
+            int nCars = 6000;   // the drivers you see on the streets: a sample of the whole fleet
             Cars = new Car[nCars];
             for (int i = 0; i < nCars; i++) Cars[i] = NewCar();
         }
@@ -482,7 +483,7 @@ namespace ChargeLock
             if (m.Wait > 0f) { m.Wait -= ds; m.Cur = 0f; return; }
             float target = m.Spd;
             if (m.Path == null && m.Len - m.T < 30f && G.Adj[m.B].Count >= 3) target *= 0.4f;
-            float aheadV; float gap = GapAhead(m, out aheadV);
+            float aheadV = 0f; float gap = warming ? 1e9f : GapAhead(m, out aheadV);
             if (gap < 34f) target = gap < 8f ? 0f : Math.Min(target, aheadV + (gap - 8f) * 0.7f);
             if (m.Cur < target) m.Cur = Math.Min(target, m.Cur + 2.2f * ds);
             else m.Cur = Math.Max(target, m.Cur - 4f * ds);
@@ -537,6 +538,9 @@ namespace ChargeLock
         }
 
         // one step of the whole simulation (also used to run the day before the start)
+        static readonly bool PrfOn = Environment.GetEnvironmentVariable("CHARGELOCK_PROF") != null;
+        public static readonly double[] PrfT = new double[6];
+
         void Step(DateTime now, float dt)
         {
             double dSim = dt * Speed;
@@ -544,19 +548,26 @@ namespace ChargeLock
             RollHour();
             rhoNow = Rho(Hour);
 
-            BuildCarCells();
+            System.Diagnostics.Stopwatch pw = PrfOn ? System.Diagnostics.Stopwatch.StartNew() : null;
+            if (!warming) BuildCarCells();      // (the day before the start is run without the cars keeping their distance: nobody sees it)
             foreach (Car m in Cars) MoveCar(m, dt, dSim);
+            if (PrfOn) { PrfT[0] += pw.Elapsed.TotalMilliseconds; pw.Restart(); }
             StepSites(now, dt, dSim);
+            if (PrfOn) { PrfT[1] += pw.Elapsed.TotalMilliseconds; pw.Restart(); }
             StepSeekers();
+            if (PrfOn) { PrfT[2] += pw.Elapsed.TotalMilliseconds; pw.Restart(); }
             StepArrivals();
             StepFaults(now);
             StepFollowed(now);
+            if (PrfOn) { PrfT[3] += pw.Elapsed.TotalMilliseconds; pw.Restart(); }
             if (now >= nextFeed) { AddFeed(Ambient()); nextFeed = NextFeedTime(now); }
             if (now >= nextStream) { StreamAmbient(); nextStream = NextStreamTime(now); }
             if (now >= nextSecond)
             {
                 nextSecond = now.AddSeconds(1);
+                System.Diagnostics.Stopwatch sw2 = PrfOn ? System.Diagnostics.Stopwatch.StartNew() : null;
                 Sample();
+                if (PrfOn) PrfT[4] += sw2.Elapsed.TotalMilliseconds;
                 // some cars park for a while and others set off again
                 for (int k = rnd.Next(0, 4); k > 0; k--)
                 {
