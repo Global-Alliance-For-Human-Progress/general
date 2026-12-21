@@ -156,7 +156,11 @@ namespace ChargeLock
             float ang = (float)(Math.Atan2(-dy, dx) * 180.0 / Math.PI);
             float L = 4.4f * kk, Wd = 1.8f * kk;
             Color paint = Art.CarColours[Math.Abs(m.Paint * 3 + m.Id) % Art.CarColours.Length];
-            Art.Car(g, p.X, p.Y, ang, L, Wd, paint, h);
+            // drivers of the rest of the network come out of nowhere and go back into it: they fade in at the gate and out in the street
+            float fade = 1f;
+            if (m.Net && m.State == 3) fade = Math.Min(1f, m.Move * 6f);
+            else if (m.Net && m.State == 5) fade = Math.Min(1f, (1f - m.Move) * 5f);
+            Art.Car(g, p.X, p.Y, ang, L, Wd, paint, h * Pal.Smooth(fade));
             if (m.State == 2) g.DrawRectangle(Ink.P(Pal.Af(0.5 * h, Pal.Queued), 1.2f), p.X - Wd * 0.9f, p.Y - Wd * 0.9f, Wd * 1.8f, Wd * 1.8f);
             if (m.State == 2) { Ink.T(g, (int)Math.Round(m.Soc * 100f) + "%", look.Lab, Pal.Af(h, Pal.Queued), p.X - 10f, p.Y - Wd / 2f - 14f); }
             if (m.State != 4) return;
