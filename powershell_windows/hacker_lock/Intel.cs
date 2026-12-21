@@ -32,6 +32,10 @@ namespace HackerLock
         public static double SubSince;
         public static float SubSpeed;
         public static string Phase = "";
+        public static readonly float[] DotX = new float[4000], DotY = new float[4000];
+        public static readonly byte[] DotK = new byte[4000];      // 0 to 2 a person of that class, 4 to 6 a car
+        public static int DotN;
+        public static float CamX, CamY, CamW, CamH, SubX = -1f, SubY = -1f;
         public static readonly List<string> HackLines = new List<string>();
         public static float HackProgress;
 
@@ -63,7 +67,7 @@ namespace HackerLock
                 if (rnd.Next(10) < 6) Relevant += rnd.Next(1, 40);
                 if (rnd.Next(10) < 3) Threats += rnd.Next(1, 6);
             }
-            if ((now - lastReport).TotalSeconds > 1.2) Report(NewNumber(), NewName(), "DISTRICT " + rnd.Next(1, 19).ToString("00", CultureInfo.InvariantCulture), NewClass());
+            if ((now - lastReport).TotalSeconds > 1.2) Report(NewNumber(), NewName(), "SECTOR " + (char)('A' + rnd.Next(0, 8)) + rnd.Next(1, 7), NewClass());
         }
     }
 
@@ -73,9 +77,77 @@ namespace HackerLock
         readonly SaverForm f;
         readonly Look look;
 
+        readonly CityMap map = CityScene.Ensure();
+        Bitmap thumb;
+        readonly float[] chIn = new float[120], chCar = new float[120], chRel = new float[120];
+        double nextChart;
+
         public DataScene(SaverForm form) { f = form; look = form.Look; }
 
-        public override void Step() { Intel.Tick(); }
+        static void Push(float[] a, float v) { for (int i = 0; i + 1 < a.Length; i++) a[i] = a[i + 1]; a[a.Length - 1] = v; }
+
+        void Chart(Graphics g, RectangleF r, float[] v, string title, Color col, float floor)
+        {
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, r);
+            using (Pen e = new Pen(Color.FromArgb(120, col), 1f)) g.DrawRectangle(e, r.X, r.Y, r.Width, r.Height);
+            float max = floor; foreach (float x in v) max = Math.Max(max, x);
+            PointF[] line = new PointF[v.Length];
+            for (int i = 0; i < v.Length; i++) line[i] = new PointF(r.X + 8f + (r.Width - 16f) * i / (v.Length - 1), r.Bottom - 8f - (r.Height - 34f) * Math.Max(0f, v[i]) / max);
+            PointF[] poly = new PointF[v.Length + 2]; Array.Copy(line, poly, v.Length);
+            poly[v.Length] = new PointF(r.Right - 8f, r.Bottom - 8f); poly[v.Length + 1] = new PointF(r.X + 8f, r.Bottom - 8f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(55, col))) g.FillPolygon(b, poly);
+            using (Pen p = new Pen(col, 1.8f)) g.DrawLines(p, line);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString(title, look.Tiny, b, r.X + 10f, r.Y + 6f);
+            using (SolidBrush b = new SolidBrush(col)) g.DrawString(((int)v[v.Length - 1]).ToString("N0", CultureInfo.InvariantCulture), look.Mid, b, r.Right - 90f, r.Y + 4f);
+        }
+
+        public override void Step()
+        {
+            Intel.Tick();
+            double t = Now();
+            if (t >= nextChart)
+            {
+                nextChart = t + 0.5;
+                Push(chIn, Intel.PeopleInView); Push(chCar, Intel.CarsInView);
+                Push(chRel, Intel.Relevant % 1000 + (Intel.Tracking ? 200 : 0));
+            }
+        }
+
+        void DrawLiveMap(Graphics g, RectangleF r)
+        {
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, r);
+            using (Pen e = new Pen(Color.FromArgb(120, 90, 230, 255), 1f)) g.DrawRectangle(e, r.X, r.Y, r.Width, r.Height);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("THE CITY, LIVE", look.Tiny, b, r.X + 12f, r.Y + 8f);
+            Bitmap src = map.Img;
+            if (src == null) { using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("READING THE CITY...", look.Term, b, r.X + 12f, r.Y + 40f); return; }
+            RectangleF m = new RectangleF(r.X + 8f, r.Y + 28f, r.Width - 16f, r.Height - 36f);
+            float k = Math.Min(m.Width / CityMap.MW, m.Height / CityMap.MH);
+            float mw = CityMap.MW * k, mh = CityMap.MH * k, mx = m.X + (m.Width - mw) / 2f, my = m.Y + (m.Height - mh) / 2f;
+            if (thumb == null || thumb.Width != (int)mw)
+            {
+                if (thumb != null) thumb.Dispose();
+                thumb = new Bitmap((int)mw, (int)mh);
+                using (Graphics tg = Graphics.FromImage(thumb)) { tg.InterpolationMode = InterpolationMode.HighQualityBicubic; tg.DrawImage(src, new Rectangle(0, 0, thumb.Width, thumb.Height), 0, 0, CityMap.MW, CityMap.MH, GraphicsUnit.Pixel); }
+            }
+            g.DrawImageUnscaled(thumb, (int)mx, (int)my);
+            List<RectangleF>[] dots = { new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>() };
+            for (int i = 0; i < Intel.DotN; i++)
+            {
+                int kd = Intel.DotK[i]; float sz = kd >= 4 ? 2.6f : 2f;
+                dots[kd].Add(new RectangleF(mx + Intel.DotX[i] * k - sz / 2f, my + Intel.DotY[i] * k - sz / 2f, sz, sz));
+            }
+            Color[] col = { Color.FromArgb(200, 232, 240, 255), Pal.Yellow, Pal.Red, Color.White, Color.FromArgb(230, 255, 214, 120), Pal.Yellow, Pal.Red };
+            SmoothingMode sm = g.SmoothingMode; g.SmoothingMode = SmoothingMode.HighSpeed;
+            for (int i = 0; i < dots.Length; i++) if (dots[i].Count > 0) using (SolidBrush b = new SolidBrush(col[i])) g.FillRectangles(b, dots[i].ToArray());
+            g.SmoothingMode = sm;
+            // where display 1 is looking
+            using (Pen p = new Pen(Color.FromArgb(220, 90, 230, 255), 1.4f)) g.DrawRectangle(p, mx + Intel.CamX * k, my + Intel.CamY * k, Intel.CamW * k, Intel.CamH * k);
+            if (Intel.SubX >= 0f)
+            {
+                float sx = mx + Intel.SubX * k, sy = my + Intel.SubY * k, rr = 7f + 3f * (float)Math.Sin(Now() * 5.0);
+                using (Pen p = new Pen(Pal.Red, 1.6f)) g.DrawEllipse(p, sx - rr, sy - rr, rr * 2f, rr * 2f);
+            }
+        }
 
         static Color ClassColor(int c) { return c == 2 ? Pal.Red : c == 1 ? Pal.Yellow : Pal.Pale; }
 
@@ -109,8 +181,11 @@ namespace HackerLock
                 using (SolidBrush b = new SolidBrush(cols[i])) g.DrawString(vals[i], look.Big, b, cx + 12f, y + 22f);
             }
 
+            // the city, live: everybody the Machine is watching as a moving dot, and where the camera is
+            DrawLiveMap(g, new RectangleF(36f, 770f, 560f, H - 770f - 50f));
+
             // the list of what has just been classified
-            float tx = 640f, ty = 110f, th = H - ty - 330f;
+            float tx = 640f, ty = 110f, th = H - ty - 480f;
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, tx, ty, W - tx - 480f, th);
             using (Pen e = new Pen(Color.FromArgb(120, 90, 230, 255), 1f)) g.DrawRectangle(e, tx, ty, W - tx - 480f, th);
             using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("TIME          NUMBER         NAME                  WHERE         CLASS", look.Tiny, b, tx + 14f, ty + 10f);
@@ -121,6 +196,9 @@ namespace HackerLock
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(i == 0 ? 255 : 215 - Math.Min(120, i * 5), ClassColor(r.Cls))))
                     g.DrawString(r.Time.PadRight(14) + r.Number.PadRight(15) + r.Name.PadRight(22) + r.Where.PadRight(14) + Intel.ClassName[r.Cls], look.Term, b, tx + 14f, ty + 34f + i * 21f);
             }
+
+            Chart(g, new RectangleF(tx, H - 300f - 138f, (W - tx - 480f) / 2f - 6f, 130f), chIn, "PEOPLE IN VIEW", Pal.Pale, 50f);
+            Chart(g, new RectangleF(tx + (W - tx - 480f) / 2f + 6f, H - 300f - 138f, (W - tx - 480f) / 2f - 6f, 130f), chCar, "VEHICLES IN VIEW", Pal.Yellow, 20f);
 
             // how many are classified every second
             float gx = tx, gy = H - 300f, gw = W - tx - 480f, gh = 250f;
@@ -153,7 +231,7 @@ namespace HackerLock
                 double since = (DateTime.UtcNow - Started).TotalSeconds - Intel.SubSince;
                 string[] lines = {
                     "NAME      " + Intel.SubName, "CLASS     " + Intel.ClassName[Intel.SubClass], "WHERE     " + Intel.SubWhere,
-                    "SPEED     " + (Intel.SubSpeed * 1.3f).ToString("0.0", ci) + " M/S", "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
+                    "SPEED     " + Intel.SubSpeed.ToString("0.0", ci) + " M/S", "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
                 for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(lines[i], look.Term, b, sx + 14f, sy + 120f + i * 24f);
             }
             // what the Machine is doing now, and the break-in as it goes
