@@ -68,7 +68,11 @@ namespace HackerLock
         }
 
         float PpdLo { get { return f.W / 330f; } }
+        const float Kz = 0.6095f * 111320f;   // world pixels a degree when the city picture is at zoom 1: the city and the world line up
         const float PpdHi = 700f;
+        float ZoomLo { get { return PpdLo / Kz; } }
+        float logz1, zoom1;
+        double nextEval;
 
         static float Smooth(float x) { x = Math.Max(0f, Math.Min(1f, x)); return x * x * (3f - 2f * x); }
         static float Lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -266,16 +270,19 @@ namespace HackerLock
         {
             curCity = city; map = MapOf(city);
             walkers.Clear(); lanes.Clear(); junctions.Clear(); trail.Clear();
-            cx = CityMap.MW / 2f; cy = CityMap.MH / 2f; logz = (float)Math.Log(0.5); zoom = 0.5f; tz = 0.5f; tx = cx; ty = cy;
+            cx = CityMap.MW / 2f; cy = CityMap.MH / 2f; logz = (float)Math.Log(ZoomLo); zoom = ZoomLo; tz = 0.5f; tx = cx; ty = cy;
             foreach (FieldAsset a in Ops.Pool[city])
             {
                 a.Placed = Spawn(a.W, 300f + (float)rnd.NextDouble() * (CityMap.MW - 600f), 300f + (float)rnd.NextDouble() * (CityMap.MH - 600f), 10f, false, a.W.Car ? 1 : 0);
                 if (a.Placed) { a.W.V = a.W.Car ? 8f : 1.3f; a.Path = null; }
             }
             foreach (Incident i in Ops.Active) i.Live = false;
-            phase = 0; enterT0 = age; pullOutUntil = age + 1.6; holdUntil = age + 11.0 + rnd.NextDouble() * 7.0;
+            phase = 3; phaseT0 = age; enterT0 = age; pullOutUntil = age + 4.0; holdUntil = age + 12.0 + rnd.NextDouble() * 5.0; nextEval = age + 6.0; logz1 = logz;
             Intel.Map = map;
         }
+
+        // up and away from the city: the picture shrinks until it is a dot on the map of the world
+        void BeginAscent() { phase = 1; phaseT0 = age; logz1 = logz; zoom1 = zoom; }
 
         void LeaveCity()
         {
@@ -298,10 +305,15 @@ namespace HackerLock
         void StartFlight(int dst)
         {
             flying = true; dstCity = dst;
-            fromLon = wlon; fromLat = wlat; fromPpd = wppd;
-            if (dst >= 0) { toLon = Cities.All[dst].Lon; toLat = Cities.All[dst].Lat; toPpd = PpdHi; MapOf(dst); }
-            else { toLon = wlon; toLat = wlat; toPpd = PpdLo; }
-            flightT0 = age; flightDur = dst >= 0 ? 6.5 : 3.0; arriveT0 = -1;
+            fromLon = wlon; fromLat = wlat; fromPpd = PpdLo;
+            if (dst >= 0)
+            {
+                toLon = Cities.All[dst].Lon; toLat = Cities.All[dst].Lat; toPpd = PpdLo; MapOf(dst);
+                double dd = Math.Sqrt((toLon - fromLon) * (toLon - fromLon) + (toLat - fromLat) * (toLat - fromLat));
+                flightDur = Math.Max(1.2, Math.Min(3.2, 1.0 + dd / 60.0));
+            }
+            else { toLon = wlon; toLat = wlat; toPpd = PpdLo; flightDur = 3.0; }
+            flightT0 = age; arriveT0 = -1;
         }
 
         // ------------------------------------------------------------------ what the camera looks at
@@ -309,10 +321,18 @@ namespace HackerLock
         double Interest(Incident i)
         {
             double[] st = { 3, 6, 6.5, 9, 10, 2 };
-            double s = st[i.State] + i.Sev * 1.6 + Math.Min(9.0, (Ops.Now - i.LastSeen) * 0.18) + rnd.NextDouble() * 4.0;
-            if (i.City == curCity) s += 3.5;
-            if (i == focus) s -= 6.0;
+            double s = st[i.State] + i.Sev * 1.6 + Math.Min(9.0, (Ops.Now - i.LastSeen) * 0.18) + i.Bias;
+            if (i.City == curCity) s += 1.5;
             return s;
+        }
+
+        // something somewhere else that is clearly more urgent than what is looked at now
+        bool SomethingBetter()
+        {
+            if (focus == null) return true;
+            double mine = Interest(focus);
+            foreach (Incident i in Ops.Active) if (i != focus && i.State < 5 && Interest(i) > mine + 4.0) return true;
+            return false;
         }
 
         void PickFocus()
@@ -321,18 +341,18 @@ namespace HackerLock
             foreach (Incident i in Ops.Active)
             {
                 if (i.State == 5 && Ops.Now - i.T0 > 4.0) continue;
-                double s = Interest(i);
+                double s = Interest(i) - (i == focus ? 5.0 : 0.0);
                 if (s > bs) { bs = s; best = i; }
             }
-            holdUntil = age + 9.0 + rnd.NextDouble() * 9.0;
+            holdUntil = age + 6.0 + rnd.NextDouble() * 5.0; nextEval = age + 2.0;
             if (best == null)
             {
                 focus = null; Ops.Focus = null;
-                if (phase == 0) { holdUntil = age + 4.0; if (curCity >= 0 && Ops.OpenCount == 0 && Ops.Active.Count == 0) { phase = 1; phaseT0 = age; dstCity = -1; } }
+                if (phase == 0) { holdUntil = age + 4.0; if (curCity >= 0 && Ops.OpenCount == 0 && Ops.Active.Count == 0) { BeginAscent(); dstCity = -1; } }
                 return;
             }
             best.LastSeen = Ops.Now;
-            if (best.City != curCity && phase == 0) { focus = best; Ops.Focus = best; phase = 1; phaseT0 = age; dstCity = best.City; MapOf(best.City); return; }
+            if (best.City != curCity && phase == 0) { focus = best; Ops.Focus = best; BeginAscent(); dstCity = best.City; MapOf(best.City); return; }
             if (phase == 0 && focus != best) pullOutUntil = age + 1.8;
             if (focus != best) trail.Clear();
             focus = best; Ops.Focus = best;
@@ -529,8 +549,8 @@ namespace HackerLock
             {
                 case 0:
                     {
-                        if (map == null || map.Img == null || map.Net == null) { black = 1f; break; }
-                        if (focus == null || age >= holdUntil || (focus.State == 5 && Ops.Now - focus.T0 > 4.5)) PickFocus();
+                        if (map == null || map.Img == null || map.Net == null) break;
+                        if (focus == null || age >= holdUntil || (focus.State == 5 && Ops.Now - focus.T0 > 2.5) || (age >= nextEval && SomethingBetter())) { nextEval = age + 2.0; PickFocus(); }
                         if (phase != 0) break;
                         LiveStep(dt);
                         AimCamera();
@@ -538,7 +558,6 @@ namespace HackerLock
                         cx += (tx - cx) * (1f - (float)Math.Exp(-kp * dt)); cy += (ty - cy) * (1f - (float)Math.Exp(-kp * dt));
                         logz += ((float)Math.Log(tz) - logz) * (1f - (float)Math.Exp(-1.7f * dt));
                         zoom = (float)Math.Exp(logz);
-                        black = 1f - Smooth((float)((age - enterT0) / 0.8));
                         PopulateAndMove(dt);
                         if (focus != null && focus.Subj != null && now >= nextTrail) { nextTrail = now.AddMilliseconds(250); trail.Add(new PointF(focus.Subj.X, focus.Subj.Y)); if (trail.Count > 90) trail.RemoveAt(0); }
                         if (focus != null && focus.Subj != null) { Intel.SubSpeed = focus.Subj.V * focus.Subj.Slow; Intel.SubWhere = Where(focus.Subj); }
@@ -546,20 +565,29 @@ namespace HackerLock
                     break;
                 case 1:
                     {
-                        // going up: the city shrinks and goes dark, then the world
+                        // going up: the city shrinks into a dot on the map of the world, with no break in the picture
                         double t = age - phaseT0;
-                        if (map != null && map.Img != null && map.Net != null)
+                        float e = Smooth((float)(t / 1.8));
+                        logz = Lerp(logz1, (float)Math.Log(ZoomLo), e); zoom = (float)Math.Exp(logz);
+                        float pc = 1f - (float)Math.Exp(-3f * dt);
+                        cx += (CityMap.MW / 2f - cx) * pc; cy += (CityMap.MH / 2f - cy) * pc;
+                        if (t < 0.8) PopulateAndMove(dt);
+                        if (t >= 1.8)
                         {
-                            logz += ((float)Math.Log(0.5) - logz) * (1f - (float)Math.Exp(-2.2f * dt)); zoom = (float)Math.Exp(logz);
-                            cx += (CityMap.MW / 2f - cx) * (1f - (float)Math.Exp(-2f * dt)); cy += (CityMap.MH / 2f - cy) * (1f - (float)Math.Exp(-2f * dt));
-                            PopulateAndMove(dt);
-                        }
-                        black = Smooth((float)(t / 0.9));
-                        if (t >= 0.9)
-                        {
-                            if (curCity >= 0) { wlon = Cities.All[curCity].Lon; wlat = Cities.All[curCity].Lat; wppd = PpdHi; LeaveCity(); }
+                            if (curCity >= 0) { wlon = Cities.All[curCity].Lon; wlat = Cities.All[curCity].Lat; wppd = PpdLo; LeaveCity(); }
                             curCity = -1; phase = 2; phaseT0 = age; StartFlight(dstCity);
                         }
+                    }
+                    break;
+                case 3:
+                    {
+                        // coming down over the next city
+                        double t = age - phaseT0;
+                        float e = Smooth((float)(t / 2.1));
+                        logz = Lerp((float)Math.Log(ZoomLo), (float)Math.Log(0.5), e); zoom = (float)Math.Exp(logz);
+                        cx = CityMap.MW / 2f; cy = CityMap.MH / 2f;
+                        PopulateAndMove(dt);
+                        if (t >= 2.1) { phase = 0; enterT0 = age; pullOutUntil = age; logz = (float)Math.Log(0.5); zoom = 0.5f; }
                     }
                     break;
                 case 2:
@@ -604,35 +632,25 @@ namespace HackerLock
         void StepWorld(float dt)
         {
             black = 0f;
+            wppd = PpdLo;
             if (!flying)
             {
                 // nothing to go to yet: a slow look over the world; the director picks as soon as something turns up
-                wppd = PpdLo; wlon += dt * 0.6; if (wlon > 150) wlon = -150;
-                if (age - phaseT0 < 0.6) black = 1f - Smooth((float)((age - phaseT0) / 0.6));
+                wlon += dt * 0.6; if (wlon > 150) wlon = -150;
                 Incident best = null; double bs = double.MinValue;
                 foreach (Incident i in Ops.Active) { if (i.State == 5) continue; double s = Interest(i); if (s > bs) { bs = s; best = i; } }
-                if (best != null) { focus = best; Ops.Focus = best; best.LastSeen = Ops.Now; StartFlight(best.City); holdUntil = age + 10.0 + rnd.NextDouble() * 8.0; }
+                if (best != null) { focus = best; Ops.Focus = best; best.LastSeen = Ops.Now; StartFlight(best.City); }
                 return;
             }
             double u = Math.Min(1.0, (age - flightT0) / flightDur);
-            float s2 = Smooth((float)((u - 0.12) / 0.76));
+            float s2 = Smooth((float)u);
             wlon = fromLon + (toLon - fromLon) * s2; wlat = fromLat + (toLat - fromLat) * s2;
-            float lo = (float)Math.Log(PpdLo), a = (float)Math.Log(fromPpd), b = (float)Math.Log(toPpd);
-            float mid = Lerp(a, b, (float)u);
-            float w = (float)Math.Pow(Math.Abs(2.0 * u - 1.0), 1.6);
-            wppd = (float)Math.Exp(lo + (mid - lo) * w);
-            black = age - phaseT0 < 0.5 && u < 0.2 ? 1f - Smooth((float)((age - phaseT0) / 0.5)) : 0f;
             if (u >= 1.0)
             {
                 if (dstCity < 0) { flying = false; return; }
                 CityMap m = MapOf(dstCity);
                 if (m.Failed) { Ops.Say("NO IMAGERY OF " + Cities.All[dstCity].Name + ", MOVING ON"); flying = false; dstCity = -1; return; }
-                if (m.Img != null && m.Net != null)
-                {
-                    if (arriveT0 < 0) arriveT0 = age;
-                    black = Smooth((float)((age - arriveT0) / 0.6));
-                    if (age - arriveT0 >= 0.6) { flying = false; EnterCity(dstCity); }
-                }
+                if (m.Img != null && m.Net != null) { flying = false; EnterCity(dstCity); }
             }
         }
 
@@ -711,7 +729,6 @@ namespace HackerLock
             Look look = f.Look;
             if (phase == 2 || map == null || map.Img == null || map.Net == null) DrawWorld(g, look);
             else DrawCity(g, look);
-            if (black > 0.002f) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * Math.Min(1f, black)), 0, 0, 0))) g.FillRectangle(b, 0, 0, f.W, f.H);
         }
 
         // ---- the city
@@ -721,14 +738,38 @@ namespace HackerLock
             g.Clear(Color.Black);
             Bitmap img = map.Img;
             vw = f.W / zoom; vh = f.H / zoom;
-            vx0 = Math.Max(0f, Math.Min(CityMap.MW - vw, cx - vw / 2f)); vy0 = Math.Max(0f, Math.Min(CityMap.MH - vh, cy - vh / 2f));
-            GraphicsState st0 = g.Save();
-            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.SmoothingMode = SmoothingMode.None;
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.DrawImage(img, new RectangleF(0, 0, f.W, f.H), new RectangleF(vx0, vy0, vw, vh), GraphicsUnit.Pixel);
-            g.Restore(st0);
+            vx0 = vw >= CityMap.MW ? (CityMap.MW - vw) / 2f + (cx - CityMap.MW / 2f) : Math.Max(0f, Math.Min(CityMap.MW - vw, cx - vw / 2f));
+            vy0 = vh >= CityMap.MH ? (CityMap.MH - vh) / 2f + (cy - CityMap.MH / 2f) : Math.Max(0f, Math.Min(CityMap.MH - vh, cy - vh / 2f));
+            // from far out the world is under the city: they line up, so going up and down is one continuous move
+            float alpha = 1f;
+            if (zoom < 0.45f)
+            {
+                CityInfo ci0 = Cities.All[curCity];
+                double lon = ci0.Lon + (vx0 + vw / 2f - CityMap.MW / 2f) / Kz, lat = ci0.Lat - (vy0 + vh / 2f - CityMap.MH / 2f) / Kz;
+                WorldMap.Draw(g, f.W, f.H, lon, lat, zoom * Kz, true);
+                DrawPins(g, look, lon, lat, zoom * Kz);
+                alpha = Smooth((float)((Math.Log(zoom) - Math.Log(0.004)) / (Math.Log(0.45) - Math.Log(0.004))));
+            }
+            if (alpha > 0.01f)
+            {
+                GraphicsState st0 = g.Save();
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.SmoothingMode = SmoothingMode.None;
+                float sx0 = Math.Max(0f, vx0), sy0 = Math.Max(0f, vy0), sx1 = Math.Min(CityMap.MW, vx0 + vw), sy1 = Math.Min(CityMap.MH, vy0 + vh);
+                RectangleF src = new RectangleF(sx0, sy0, sx1 - sx0, sy1 - sy0), dst = new RectangleF((sx0 - vx0) * zoom, (sy0 - vy0) * zoom, (sx1 - sx0) * zoom, (sy1 - sy0) * zoom);
+                if (src.Width > 1f && src.Height > 1f)
+                {
+                    if (alpha >= 0.99f) { g.CompositingMode = CompositingMode.SourceCopy; g.DrawImage(img, dst, src, GraphicsUnit.Pixel); }
+                    else
+                        using (System.Drawing.Imaging.ImageAttributes ia = new System.Drawing.Imaging.ImageAttributes())
+                        {
+                            ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix(new float[][] { new float[] { 1, 0, 0, 0, 0 }, new float[] { 0, 1, 0, 0, 0 }, new float[] { 0, 0, 1, 0, 0 }, new float[] { 0, 0, 0, alpha, 0 }, new float[] { 0, 0, 0, 0, 1 } }));
+                            g.DrawImage(img, Rectangle.Round(dst), (int)src.X, (int)src.Y, (int)src.Width, (int)src.Height, GraphicsUnit.Pixel, ia);
+                        }
+                }
+                g.Restore(st0);
+            }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float sc = zoom;
 
@@ -794,9 +835,10 @@ namespace HackerLock
             Intel.DotN = dn; Intel.CamX = vx0; Intel.CamY = vy0; Intel.CamW = vw; Intel.CamH = vh;
             Intel.SubX = focus != null && focus.Subj != null && focus.State >= 2 ? focus.Subj.X : -1f; Intel.SubY = focus != null && focus.Subj != null ? focus.Subj.Y : -1f;
 
-            DrawFocusBanner(g, look);
+            if (phase == 1 || phase == 3) DrawBanner(g, look, "TRANSIT  //  " + (dstCity >= 0 ? Cities.All[dstCity].Name : "THE WORLD"), focus != null ? focus.Tag + "  //  " + focus.Kind + "  //  PRIORITY " + focus.Sev : "", Pal.Yellow);
+            else DrawFocusBanner(g, look);
             DrawIncidentList(g, look);
-            if (focus != null && focus.Subj != null)
+            if (phase == 0 && focus != null && focus.Subj != null)
             {
                 if (focus.State >= 2 && focus.State <= 5) DrawFile(g, look, focus, 1f);
                 if (focus.State == 2) DrawHack(g, look, focus, 1f);
@@ -972,7 +1014,14 @@ namespace HackerLock
                 if (Math.Abs(a.X) < 1e6f && Math.Abs(b.X) < 1e6f)
                     using (Pen p = new Pen(Color.FromArgb(120, Pal.Yellow), 1.4f)) { p.DashStyle = DashStyle.Dash; g.DrawLine(p, a, b); }
             }
-            // the cities and what is happening in them
+            DrawPins(g, look, wlon, wlat, wppd);
+            DrawWorldBanner(g, look);
+        }
+
+        // the cities and what is happening in them
+        void DrawPins(Graphics g, Look look, double wlon, double wlat, float wppd)
+        {
+            float W = f.W, H = f.H;
             for (int c = 0; c < Cities.All.Count; c++)
             {
                 CityInfo ci = Cities.All[c];
@@ -993,11 +1042,15 @@ namespace HackerLock
                 using (SolidBrush plate = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) { SizeF sz = g.MeasureString(t, look.Tiny); g.FillRectangle(plate, p.X + s + 4f, p.Y - 8f, sz.Width, 14f); }
                 using (SolidBrush b = new SolidBrush(open > 0 ? col : Pal.Muted)) g.DrawString(t, look.Tiny, b, p.X + s + 4f, p.Y - 9f);
             }
+        }
+
+        void DrawWorldBanner(Graphics g, Look look)
+        {
             string l1, l2;
             if (flying && dstCity >= 0 && focus != null) { l1 = "TRANSIT  //  " + Cities.All[dstCity].Name; l2 = focus.Tag + "  //  " + focus.Kind + "  //  PRIORITY " + focus.Sev; }
             else if (flying) { l1 = "SURVEYING THE WORLD"; l2 = Ops.OpenCount + " INCIDENTS OPEN"; }
             else { l1 = "SURVEYING THE WORLD"; l2 = "LISTENING  //  " + Cities.All.Count + " CITIES  //  " + Ops.OpenCount + " INCIDENTS OPEN"; }
-            if (flying && dstCity >= 0 && maps.ContainsKey(dstCity) && maps[dstCity].Img == null && age - flightT0 > flightDur) l2 = "ACQUIRING IMAGERY OF " + Cities.All[dstCity].Name + new string('.', (int)(age * 3) % 4);
+            if (flying && dstCity >= 0 && maps.ContainsKey(dstCity) && maps[dstCity].Img == null && age - flightT0 >= flightDur) l2 = "ACQUIRING IMAGERY OF " + Cities.All[dstCity].Name + new string('.', (int)(age * 3) % 4);
             DrawBanner(g, look, l1, l2, flying ? Pal.Yellow : Pal.Green);
             DrawIncidentList(g, look);
         }

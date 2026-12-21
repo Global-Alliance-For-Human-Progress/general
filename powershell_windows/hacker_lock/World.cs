@@ -85,7 +85,7 @@ namespace HackerLock
             // the graticule, a line every so many degrees
             if (grid)
             {
-                double step = ppd > 300 ? 1 : ppd > 60 ? 5 : ppd > 20 ? 10 : 15;
+                double step = ppd > 3000 ? 0.05 : ppd > 300 ? 1 : ppd > 60 ? 5 : ppd > 20 ? 10 : 15;
                 using (Pen gp = new Pen(Color.FromArgb(22, 120, 180, 220), 1f))
                 {
                     for (double lon = Math.Floor((clon - w / 2.0 / ppd) / step) * step; lon <= clon + w / 2.0 / ppd + step; lon += step)
@@ -101,6 +101,7 @@ namespace HackerLock
                     }
                 }
             }
+            if (ppd > 3000f) return;             // so close that only the city picture over it matters
             float lx0 = (float)(clon - w / 2.0 / ppd), lx1 = (float)(clon + w / 2.0 / ppd), ly0 = (float)(clat - h / 2.0 / ppd), ly1 = (float)(clat + h / 2.0 / ppd);
             using (SolidBrush fill = new SolidBrush(Color.FromArgb(18, 30, 42)))
             using (Pen edge = new Pen(Color.FromArgb(70, 110, 150), 1.2f))
