@@ -2,7 +2,7 @@
 
 A Person of Interest style screensaver, built up one step at a time.
 
-## Where it is now: step 6
+## Where it is now: step 7
 
 - **Display 1** is a real city seen from above: Midtown Manhattan, New York, from OpenStreetMap (the streets, buildings, parks,
   rivers, bridges and zebra crossings are where they really are; map data (c) OpenStreetMap contributors, ODbL, in
@@ -13,13 +13,18 @@ A Person of Interest style screensaver, built up one step at a time.
   are drawn at the stop lines. At junctions without lights the car nearer to it goes first. The Machine puts a box round
   every person and car (white irrelevant, yellow relevant, red threat) and writes the number of the relevant ones. Four live
   charts scroll at the bottom right (people and cars in view, numbers classified a second, match confidence, network traffic).
-- **The Machine analyses, then breaks in, then starts again.** The camera starts far out over the whole city with a radar
-  sweep and three candidate places turning up. It dives in on the first, picks out a person, compares them with the target
-  (a percentage climbing, then NO MATCH), pulls out and dives in on the second, then the third is the target: MATCH,
-  a box closing in on them, their file (number, name, class, where, speed, time) top right and a terminal breaking into
-  their phone step by step (silent message, handshake, exploits, one refused and retried, root access, contacts, messages,
-  location history, microphone, COMPROMISED). Then the camera pulls back out over the city and does it all again somewhere
-  else.
+- **The Machine analyses, breaks in, decides, and starts again.** The camera starts far out over the whole city with three
+  candidate places turning up, each placed by the three cell towers that hear the phone (lines from the towers with their
+  signal strength). It dives in on the first, picks out a person, compares them with the target (a percentage climbing, then
+  NO MATCH), pulls out and dives in on the second, then the third is the target: MATCH, a box closing in on them, their file
+  top right and a terminal breaking into their phone step by step. Then the disposition: a threat is either **neutralised**
+  (the nearest field asset is sent over the real streets, with its route, a flashing light and an ETA, arrives and the
+  subject is neutralised) or the file is **handed off** to a law enforcement or intelligence agency (NYPD, FBI or the NSA:
+  packaging, transmitting with packets running out of the picture, received, with a case number); somebody who is only
+  relevant is handed off. Then the camera pulls back out and it all starts again somewhere else.
+- **Assets.** Fourteen of the Machine's own people are in the field all the time, spread over the city on foot and in
+  cars, each a blue diamond with its name; display 2 lists what each is doing.
+- **Vehicles are arrowheads** pointing the way they go and people are dots, with a box and a number on each.
 - **Display 2 and up** show what the Machine knows, all of it moving: the counters, the list of numbers as they are
   classified, a map of the city with every person and car as a moving dot and a frame where display 1 is looking, scrolling
   charts of people and vehicles in view and how many are classified every second, the subject, what the Machine is doing

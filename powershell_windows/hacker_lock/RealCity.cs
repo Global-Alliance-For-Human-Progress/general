@@ -231,6 +231,54 @@ namespace HackerLock
 
         static long GKey(int x, int y) { return ((long)x << 32) ^ (uint)y; }
 
+        // the shortest way between two nodes over the streets cars can use, as the streets to take and which way along each (Dijkstra)
+        public List<int[]> Path(int from, int to)
+        {
+            if (from == to) return new List<int[]>();
+            int n = NX.Length;
+            float[] dist = new float[n]; int[] prevE = new int[n]; bool[] done = new bool[n];
+            for (int i = 0; i < n; i++) { dist[i] = float.MaxValue; prevE[i] = -1; }
+            dist[from] = 0f;
+            // a binary heap of (distance, node)
+            List<float> hk = new List<float>(); List<int> hv = new List<int>();
+            Action<float, int> push = delegate (float k, int v)
+            {
+                hk.Add(k); hv.Add(v); int c = hk.Count - 1;
+                while (c > 0) { int p = (c - 1) / 2; if (hk[p] <= hk[c]) break; float tk = hk[p]; hk[p] = hk[c]; hk[c] = tk; int tv = hv[p]; hv[p] = hv[c]; hv[c] = tv; c = p; }
+            };
+            push(0f, from);
+            int reached = 0;
+            while (hk.Count > 0)
+            {
+                int u = hv[0]; float du = hk[0];
+                int last = hk.Count - 1; hk[0] = hk[last]; hv[0] = hv[last]; hk.RemoveAt(last); hv.RemoveAt(last);
+                int c0 = 0;
+                while (true) { int l = 2 * c0 + 1, r = l + 1, m = c0; if (l < hk.Count && hk[l] < hk[m]) m = l; if (r < hk.Count && hk[r] < hk[m]) m = r; if (m == c0) break; float tk = hk[m]; hk[m] = hk[c0]; hk[c0] = tk; int tv = hv[m]; hv[m] = hv[c0]; hv[c0] = tv; c0 = m; }
+                if (done[u]) continue;
+                done[u] = true; reached++;
+                if (u == to) break;
+                foreach (int ei in At[u])
+                {
+                    NetEdge e = E[ei];
+                    if (!e.CarOk) continue;
+                    int v = e.A == u ? e.B : e.A;
+                    float nd = du + e.Len;
+                    if (nd < dist[v]) { dist[v] = nd; prevE[v] = ei; push(nd, v); }
+                }
+            }
+            if (prevE[to] < 0) return null;
+            List<int[]> path = new List<int[]>();
+            for (int v = to; v != from;)
+            {
+                int ei = prevE[v]; NetEdge e = E[ei];
+                bool fwd = e.B == v;                  // going from A to B ends at v
+                path.Add(new int[] { ei, fwd ? 1 : 0 });
+                v = fwd ? e.A : e.B;
+            }
+            path.Reverse();
+            return path;
+        }
+
         // 0 green, 1 amber, 2 red, for one of the two phases of the lights at a node
         public int Light(int node, int group, double age)
         {
