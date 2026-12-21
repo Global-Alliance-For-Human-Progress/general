@@ -2,33 +2,31 @@
 
 A Person of Interest style screensaver, built up one step at a time.
 
-## Where it is now: step 7
+## Where it is now: step 8, the whole world
 
-- **Display 1** is a real city seen from above: Midtown Manhattan, New York, from OpenStreetMap (the streets, buildings, parks,
-  rivers, bridges and zebra crossings are where they really are; map data (c) OpenStreetMap contributors, ODbL, in
-  `city\newyork`, made by `..\charge_lock\make-city.ps1`). Thousands of people and cars move along the real streets,
-  people on the pavement and cars in their lane, each on the right of the way they go, at about 40 km/h and a brisk walk.
-  Real junctions with at least three streets and a real street among them have traffic lights (two phases of a 30
-  second round): cars stop at a red and queue behind each other, people wait at the kerb for the green, and the lights
-  are drawn at the stop lines. At junctions without lights the car nearer to it goes first. The Machine puts a box round
-  every person and car (white irrelevant, yellow relevant, red threat) and writes the number of the relevant ones. Four live
-  charts scroll at the bottom right (people and cars in view, numbers classified a second, match confidence, network traffic).
-- **The Machine analyses, breaks in, decides, and starts again.** The camera starts far out over the whole city with three
-  candidate places turning up, each placed by the three cell towers that hear the phone (lines from the towers with their
-  signal strength). It dives in on the first, picks out a person, compares them with the target (a percentage climbing, then
-  NO MATCH), pulls out and dives in on the second, then the third is the target: MATCH, a box closing in on them, their file
-  top right and a terminal breaking into their phone step by step. Then the disposition: a threat is either **neutralised**
-  (the nearest field asset is sent over the real streets, with its route, a flashing light and an ETA, arrives and the
-  subject is neutralised) or the file is **handed off** to a law enforcement or intelligence agency (NYPD, FBI or the NSA:
-  packaging, transmitting with packets running out of the picture, received, with a case number); somebody who is only
-  relevant is handed off. Then the camera pulls back out and it all starts again somewhere else.
-- **Assets.** Fourteen of the Machine's own people are in the field all the time, spread over the city on foot and in
-  cars, each a blue diamond with its name; display 2 lists what each is doing.
-- **Vehicles are arrowheads** pointing the way they go and people are dots, with a box and a number on each.
-- **Display 2 and up** show what the Machine knows, all of it moving: the counters, the list of numbers as they are
-  classified, a map of the city with every person and car as a moving dot and a frame where display 1 is looking, scrolling
-  charts of people and vehicles in view and how many are classified every second, the subject, what the Machine is doing
-  now and the break-in as it goes.
+- **The world.** The camera starts far out over the world (coastlines from Natural Earth, public domain, in `world`) and flies to
+  wherever something is happening: out over the ocean, then down over a real city. Ten cities from OpenStreetMap (`city`:
+  New York, London, Paris, Tokyo, Berlin, Dubai, Sao Paulo, Singapore, Sydney, Hong Kong; map data (c) OpenStreetMap
+  contributors, ODbL, made by `..\charge_lock\make-city.ps1`), each with its real streets, buildings, parks, rivers, bridges,
+  zebra crossings and traffic lights. Thousands of people and cars move along the real streets (cars stop at red lights and
+  queue, people wait at the kerb), every one boxed and numbered by the Machine. Only the city on the screen is simulated.
+- **Several threats at the same time, anywhere.** Incidents turn up at random times in random cities (two to six open at once;
+  now and then several in one city together, or an accomplice found while somebody is followed). Each runs through its own
+  stages: DETECTED (an unidentified signal), IDENTIFYING (placed by three cell towers, compared with the target: about one in
+  five turns out not to be a threat and is dismissed), TRACKING (the number, the name, a break into their phone),
+  RESPONDING (assets are sent), INTERCEPT, CLOSED. The camera goes to where the most is happening (the more serious and the
+  more urgent, the more likely) and stays 10 to 20 seconds, so it never does the same thing twice; others go on in the
+  background and are listed on the left.
+- **Assets, not agencies.** Every city has six field assets (blue diamonds with names like `NYC-03`) on foot and in cars.
+  The nearest free one is sent, over the real streets, with its route, a flashing light and an ETA. A serious incident needs
+  two or three; when none is free it waits, and a more serious incident takes an asset from a less serious one. Nothing
+  is handed to anybody else.
+- **It does not always go the same way.** An armed subject can put an asset down (it is out of action for a minute) and the
+  Machine asks for backup; a subject can get into a car and the assets chase them over the streets; they can get away
+  ("CONTACT LOST"); otherwise they are neutralised, detained or surrender, or are warned and watched.
+- **Display 2 and up** are the operations room: the board of every incident with its stage, assets and what it is doing
+  now, what has just happened, the world with a pin for each city and its open incidents, the city on display 1 as a live map
+  with the assets and the incidents, how many assets are busy in every city, and scrolling charts.
 - The "session locked" message is in the top left corner of every display and waking any display locks Windows.
 
 Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver (after 10 minutes).
@@ -39,8 +37,10 @@ Hotkey: **Ctrl+Alt+H** starts it now. By default it is also the idle screensaver
 | --- | --- |
 | `Program.cs` | Command line modes, the lock on wake, error handling |
 | `RealCity.cs` | The real city: the map data, the network of real streets with its traffic lights, and the big picture painted from them |
-| `City.cs` | The people and cars on the streets, the boxes, what the Machine does (survey, analyse, find, break in) and the camera |
-| `Intel.cs` | What the Machine knows (counters, the list of classified numbers, the subject) and display 2 |
+| `World.cs` | The cities and the coastlines of the world |
+| `Ops.cs` | The story: the incidents, their stages, the assets in every city and how things end |
+| `City.cs` | The camera over the world and the cities, the people and cars on the streets, and the picture of the incidents and assets |
+| `Intel.cs` | What the Machine knows (counters, numbers) and display 2 |
 | `Saver.cs` | The window, one per display, the colours and fonts, the "session locked" corner |
 | `build.ps1`, `install.ps1`, `uninstall.ps1`, `set-lock.ps1` | Build, install (to `%LOCALAPPDATA%\HackerLock`), remove, and the lock switch |
 

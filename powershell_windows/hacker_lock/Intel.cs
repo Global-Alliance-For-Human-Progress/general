@@ -26,23 +26,14 @@ namespace HackerLock
         static readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
 
         // the subject
-        public static bool Tracking;
-        public static string SubNumber = "", SubName = "", SubWhere = "";
-        public static int SubClass;
-        public static double SubSince;
+        public static string SubWhere = "";
         public static float SubSpeed;
         public static string Phase = "";
-        public const int AssetCount = 14;
-        public static readonly string[] AssetId = new string[AssetCount], AssetStatus = new string[AssetCount], AssetWhere = new string[AssetCount];
-        public static readonly bool[] AssetBusy = new bool[AssetCount];
-        public static string Outcome = "", OutcomeLine = "";
-        public static float OutcomeP;
+        public static volatile CityMap Map;                      // the city display 1 is over (null while it is in the air)
         public static readonly float[] DotX = new float[4000], DotY = new float[4000];
         public static readonly byte[] DotK = new byte[4000];      // 0 to 2 a person of that class, 4 to 6 a car
         public static int DotN;
         public static float CamX, CamY, CamW, CamH, SubX = -1f, SubY = -1f;
-        public static readonly List<string> HackLines = new List<string>();
-        public static float HackProgress;
 
         public static string NewNumber() { return rnd.Next(100, 900).ToString(CultureInfo.InvariantCulture) + "-" + rnd.Next(10, 99).ToString(CultureInfo.InvariantCulture) + "-" + rnd.Next(1000, 9999).ToString(CultureInfo.InvariantCulture); }
         public static string NewName() { return First[rnd.Next(First.Length)] + " " + Last[rnd.Next(Last.Length)]; }
@@ -76,25 +67,31 @@ namespace HackerLock
         }
     }
 
-    // display 2 and up: the registry, live
+
+    // display 2 and up: what the Machine knows and is doing everywhere, live
     class DataScene : Scene
     {
         readonly SaverForm f;
         readonly Look look;
-
-        readonly CityMap map = CityScene.Ensure();
         Bitmap thumb;
-        readonly float[] chIn = new float[120], chCar = new float[120], chRel = new float[120];
+        CityMap thumbOf;
+        readonly float[] chPeople = new float[120], chCar = new float[120];
         double nextChart;
 
         public DataScene(SaverForm form) { f = form; look = form.Look; }
 
         static void Push(float[] a, float v) { for (int i = 0; i + 1 < a.Length; i++) a[i] = a[i + 1]; a[a.Length - 1] = v; }
 
-        void Chart(Graphics g, RectangleF r, float[] v, string title, Color col, float floor)
+        void Panel(Graphics g, RectangleF r, string title, Color col)
         {
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, r);
             using (Pen e = new Pen(Color.FromArgb(120, col), 1f)) g.DrawRectangle(e, r.X, r.Y, r.Width, r.Height);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString(title, look.Tiny, b, r.X + 12f, r.Y + 8f);
+        }
+
+        void Chart(Graphics g, RectangleF r, float[] v, string title, Color col, float floor)
+        {
+            Panel(g, r, title, col);
             float max = floor; foreach (float x in v) max = Math.Max(max, x);
             PointF[] line = new PointF[v.Length];
             for (int i = 0; i < v.Length; i++) line[i] = new PointF(r.X + 8f + (r.Width - 16f) * i / (v.Length - 1), r.Bottom - 8f - (r.Height - 34f) * Math.Max(0f, v[i]) / max);
@@ -102,7 +99,6 @@ namespace HackerLock
             poly[v.Length] = new PointF(r.Right - 8f, r.Bottom - 8f); poly[v.Length + 1] = new PointF(r.X + 8f, r.Bottom - 8f);
             using (SolidBrush b = new SolidBrush(Color.FromArgb(55, col))) g.FillPolygon(b, poly);
             using (Pen p = new Pen(col, 1.8f)) g.DrawLines(p, line);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString(title, look.Tiny, b, r.X + 10f, r.Y + 6f);
             using (SolidBrush b = new SolidBrush(col)) g.DrawString(((int)v[v.Length - 1]).ToString("N0", CultureInfo.InvariantCulture), look.Mid, b, r.Right - 90f, r.Y + 4f);
         }
 
@@ -113,26 +109,59 @@ namespace HackerLock
             if (t >= nextChart)
             {
                 nextChart = t + 0.5;
-                Push(chIn, Intel.PeopleInView); Push(chCar, Intel.CarsInView);
-                Push(chRel, Intel.Relevant % 1000 + (Intel.Tracking ? 200 : 0));
+                Push(chPeople, Ops.OpenCount); Push(chCar, Ops.Deployed);
             }
         }
 
+        static Color SevColor(int sev) { return sev >= 4 ? Pal.Red : sev == 3 ? Color.FromArgb(255, 120, 50) : sev == 2 ? Pal.Yellow : Pal.Blue; }
+
+        // the world: every city, and where something is going on
+        void DrawWorldMap(Graphics g, RectangleF r)
+        {
+            Panel(g, r, "THE WORLD, LIVE", Color.FromArgb(90, 230, 255));
+            RectangleF m = new RectangleF(r.X + 4f, r.Y + 26f, r.Width - 8f, r.Height - 30f);
+            float ppd = m.Width / 340f;
+            double clon = 10.0, clat = 12.0;
+            GraphicsState st = g.Save();
+            g.SetClip(m);
+            g.TranslateTransform(m.X, m.Y);
+            WorldMap.Draw(g, m.Width, m.Height, clon, clat, ppd, false, false);
+            Incident focus = Ops.Focus;
+            for (int c = 0; c < Cities.All.Count; c++)
+            {
+                CityInfo ci = Cities.All[c];
+                PointF p = WorldMap.ToScreen(ci.Lon, ci.Lat, clon, clat, ppd, m.Width, m.Height);
+                int open = 0, top = 0;
+                foreach (Incident i in Ops.Active) if (i.City == c && i.State < 5) { open++; top = Math.Max(top, i.Sev); }
+                Color col = open == 0 ? Color.FromArgb(120, Pal.Blue) : SevColor(top);
+                if (open > 0)
+                {
+                    float rr = 4f + 10f * (float)((Now() * 0.8 + c * 0.37) % 1.0);
+                    using (Pen e = new Pen(Color.FromArgb((int)(200 * (1.0 - (rr - 4f) / 10f)), col), 1.4f)) g.DrawEllipse(e, p.X - rr, p.Y - rr, rr * 2f, rr * 2f);
+                }
+                using (SolidBrush b = new SolidBrush(col)) g.FillEllipse(b, p.X - 3f, p.Y - 3f, 6f, 6f);
+                if (focus != null && focus.City == c) using (Pen e = new Pen(Pal.Pale, 1.6f)) g.DrawRectangle(e, p.X - 9f, p.Y - 9f, 18f, 18f);
+                using (SolidBrush b = new SolidBrush(open > 0 ? col : Pal.Muted)) g.DrawString(ci.Code + (open > 0 ? " " + open : ""), look.Tiny, b, p.X + 6f, p.Y - 7f);
+            }
+            g.Restore(st);
+        }
+
+        // the city display 1 is over: everybody as a moving dot, and where the camera is
         void DrawLiveMap(Graphics g, RectangleF r)
         {
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, r);
-            using (Pen e = new Pen(Color.FromArgb(120, 90, 230, 255), 1f)) g.DrawRectangle(e, r.X, r.Y, r.Width, r.Height);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("THE CITY, LIVE", look.Tiny, b, r.X + 12f, r.Y + 8f);
-            Bitmap src = map.Img;
-            if (src == null) { using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("READING THE CITY...", look.Term, b, r.X + 12f, r.Y + 40f); return; }
+            CityMap map = Intel.Map;
+            Panel(g, r, map != null && Ops.Focus != null ? "THE CITY, LIVE  //  " + Cities.All[Ops.Focus.City].Name : "THE CITY, LIVE", Color.FromArgb(90, 230, 255));
+            Bitmap src = map == null ? null : map.Img;
+            if (src == null) { using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("DISPLAY 1 IS OVER THE WORLD", look.Term, b, r.X + 12f, r.Y + 40f); return; }
             RectangleF m = new RectangleF(r.X + 8f, r.Y + 28f, r.Width - 16f, r.Height - 36f);
             float k = Math.Min(m.Width / CityMap.MW, m.Height / CityMap.MH);
             float mw = CityMap.MW * k, mh = CityMap.MH * k, mx = m.X + (m.Width - mw) / 2f, my = m.Y + (m.Height - mh) / 2f;
-            if (thumb == null || thumb.Width != (int)mw)
+            if (thumb == null || thumb.Width != (int)mw || thumbOf != map)
             {
                 if (thumb != null) thumb.Dispose();
                 thumb = new Bitmap((int)mw, (int)mh);
                 using (Graphics tg = Graphics.FromImage(thumb)) { tg.InterpolationMode = InterpolationMode.HighQualityBicubic; tg.DrawImage(src, new Rectangle(0, 0, thumb.Width, thumb.Height), 0, 0, CityMap.MW, CityMap.MH, GraphicsUnit.Pixel); }
+                thumbOf = map;
             }
             g.DrawImageUnscaled(thumb, (int)mx, (int)my);
             List<RectangleF>[] dots = { new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>() };
@@ -145,16 +174,22 @@ namespace HackerLock
             SmoothingMode sm = g.SmoothingMode; g.SmoothingMode = SmoothingMode.HighSpeed;
             for (int i = 0; i < dots.Length; i++) if (dots[i].Count > 0) using (SolidBrush b = new SolidBrush(col[i])) g.FillRectangles(b, dots[i].ToArray());
             g.SmoothingMode = sm;
-            // where display 1 is looking
-            using (Pen p = new Pen(Color.FromArgb(220, 90, 230, 255), 1.4f)) g.DrawRectangle(p, mx + Intel.CamX * k, my + Intel.CamY * k, Intel.CamW * k, Intel.CamH * k);
-            if (Intel.SubX >= 0f)
+            // the incidents and the assets sent to them
+            foreach (Incident inc in Ops.Active)
             {
-                float sx = mx + Intel.SubX * k, sy = my + Intel.SubY * k, rr = 7f + 3f * (float)Math.Sin(Now() * 5.0);
-                using (Pen p = new Pen(Pal.Red, 1.6f)) g.DrawEllipse(p, sx - rr, sy - rr, rr * 2f, rr * 2f);
+                if (!inc.Live || inc.Subj == null || Ops.Focus == null || inc.City != Ops.Focus.City) continue;
+                float sx = mx + inc.Subj.X * k, sy = my + inc.Subj.Y * k, rr = 5f + 2f * (float)Math.Sin(Now() * 5.0);
+                using (Pen p = new Pen(SevColor(inc.Sev), 1.6f)) g.DrawEllipse(p, sx - rr, sy - rr, rr * 2f, rr * 2f);
+                foreach (FieldAsset a in inc.Team)
+                {
+                    if (!a.Placed) continue;
+                    float ax = mx + a.W.X * k, ay = my + a.W.Y * k;
+                    using (SolidBrush b = new SolidBrush(Pal.Blue)) g.FillRectangle(b, ax - 2.5f, ay - 2.5f, 5f, 5f);
+                    using (Pen p = new Pen(Color.FromArgb(120, Pal.Blue), 1f)) g.DrawLine(p, ax, ay, sx, sy);
+                }
             }
+            using (Pen p = new Pen(Color.FromArgb(220, 90, 230, 255), 1.4f)) g.DrawRectangle(p, mx + Intel.CamX * k, my + Intel.CamY * k, Intel.CamW * k, Intel.CamH * k);
         }
-
-        static Color ClassColor(int c) { return c == 2 ? Pal.Red : c == 1 ? Pal.Yellow : Pal.Pale; }
 
         public override void Draw(Graphics g)
         {
@@ -162,54 +197,73 @@ namespace HackerLock
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int W = f.W, H = f.H;
             CultureInfo ci = CultureInfo.InvariantCulture;
-            // faint grid
             using (Pen grid = new Pen(Color.FromArgb(14, 120, 170, 210), 1f))
             {
                 for (int x = 0; x < W; x += 60) g.DrawLine(grid, x, 0, x, H);
                 for (int y = 0; y < H; y += 60) g.DrawLine(grid, 0, y, W, y);
             }
-            // the title
-            using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString("THE MACHINE  //  NUMBER REGISTRY", look.Mid, b, 640f, 40f);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("EVERY PERSON IS A NUMBER  //  EVERY NUMBER IS CLASSIFIED", look.Tiny, b, 640f, 70f);
+            using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString("THE MACHINE  //  OPERATIONS", look.Mid, b, 640f, 40f);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("EVERY PERSON IS A NUMBER  //  THE THREATS ARE FOUND, FOLLOWED AND STOPPED", look.Tiny, b, 640f, 70f);
 
             // the counters, left
-            float cx = 36f, cy = 290f;
-            string[] names = { "NUMBERS CLASSIFIED", "RELEVANT", "THREATS", "PEOPLE IN VIEW", "VEHICLES IN VIEW" };
-            string[] vals = { Intel.Classified.ToString("N0", ci), Intel.Relevant.ToString("N0", ci), Intel.Threats.ToString("N0", ci), Intel.PeopleInView.ToString("N0", ci), Intel.CarsInView.ToString("N0", ci) };
-            Color[] cols = { Pal.Pale, Pal.Yellow, Pal.Red, Pal.Blue, Pal.Blue };
+            float cx = 36f, cy = 240f;
+            int fin = Ops.Neutralised + Ops.Detained;
+            string[] names = { "NUMBERS CLASSIFIED", "INCIDENTS OPEN", "ASSETS DEPLOYED", "STOPPED  /  DISMISSED  /  LOST" };
+            string[] vals = { Intel.Classified.ToString("N0", ci), Ops.OpenCount.ToString(ci), Ops.Deployed + " OF " + (Ops.Pool == null ? 0 : Ops.Pool.Length * Ops.AssetsPerCity), fin + " / " + Ops.Dismissed + " / " + Ops.Lost };
+            Color[] cols = { Pal.Pale, Pal.Red, Pal.Blue, Pal.Green };
             for (int i = 0; i < names.Length; i++)
             {
-                float y = cy + i * 92f;
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, cx, y, 560f, 80f);
-                using (Pen e = new Pen(Color.FromArgb(120, cols[i]), 1f)) g.DrawRectangle(e, cx, y, 560f, 80f);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(190, cols[i]))) g.DrawString(names[i], look.Tiny, b, cx + 14f, y + 10f);
-                using (SolidBrush b = new SolidBrush(cols[i])) g.DrawString(vals[i], look.Big, b, cx + 12f, y + 22f);
+                float y = cy + i * 62f;
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, cx, y, 560f, 56f);
+                using (Pen e = new Pen(Color.FromArgb(120, cols[i]), 1f)) g.DrawRectangle(e, cx, y, 560f, 56f);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(190, cols[i]))) g.DrawString(names[i], look.Tiny, b, cx + 14f, y + 6f);
+                using (SolidBrush b = new SolidBrush(cols[i])) g.DrawString(vals[i], look.Mid, b, cx + 14f, y + 24f);
             }
+            float wy = cy + 4 * 62f + 6f, wh = Math.Min(270f, (H - wy - 60f) * 0.48f);
+            DrawWorldMap(g, new RectangleF(36f, wy, 560f, wh));
+            DrawLiveMap(g, new RectangleF(36f, wy + wh + 8f, 560f, H - (wy + wh + 8f) - 50f));
 
-            // the city, live: everybody the Machine is watching as a moving dot, and where the camera is
-            DrawLiveMap(g, new RectangleF(36f, 770f, 560f, H - 770f - 50f));
-
-            // the list of what has just been classified
-            float tx = 640f, ty = 110f, th = H - ty - 480f;
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, tx, ty, W - tx - 480f, th);
-            using (Pen e = new Pen(Color.FromArgb(120, 90, 230, 255), 1f)) g.DrawRectangle(e, tx, ty, W - tx - 480f, th);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("TIME          NUMBER         NAME                  WHERE         CLASS", look.Tiny, b, tx + 14f, ty + 10f);
-            int rows = (int)((th - 40f) / 21f);
-            for (int i = 0; i < rows && i < Intel.Rows.Count; i++)
+            // the incidents, as a board
+            float tx = 640f, tw = W - tx - 480f, ty = 110f;
+            List<Incident> rows = new List<Incident>(Ops.Active);
+            rows.Sort(delegate (Incident a, Incident b) { int c = a.State == 5 ? 1 : 0; int d = b.State == 5 ? 1 : 0; return c != d ? c.CompareTo(d) : b.Sev.CompareTo(a.Sev); });
+            float rowH = 26f;
+            int maxRows = Math.Max(4, Math.Min(10, (int)((H - 640f) / rowH)));
+            float th = 56f + maxRows * rowH;
+            Panel(g, new RectangleF(tx, ty, tw, th), "INCIDENTS  //  ONE LINE EACH, ALL AT THE SAME TIME", Pal.Red);
+            using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("ID         CITY  P  WHAT                    STATE        ASSETS   NOW", look.Tiny, b, tx + 14f, ty + 28f);
+            for (int i = 0; i < maxRows && i < rows.Count; i++)
             {
-                Intel.Row r = Intel.Rows[Intel.Rows.Count - 1 - i];
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(i == 0 ? 255 : 215 - Math.Min(120, i * 5), ClassColor(r.Cls))))
-                    g.DrawString(r.Time.PadRight(14) + r.Number.PadRight(15) + r.Name.PadRight(22) + r.Where.PadRight(14) + Intel.ClassName[r.Cls], look.Term, b, tx + 14f, ty + 34f + i * 21f);
+                Incident inc = rows[i];
+                Color c = inc.State == 5 ? Pal.Muted : SevColor(inc.Sev);
+                float y = ty + 50f + i * rowH;
+                if (inc == Ops.Focus) using (SolidBrush hi = new SolidBrush(Color.FromArgb(45, c))) g.FillRectangle(hi, tx + 3f, y - 2f, tw - 6f, rowH);
+                string what = inc.Kind.Length > 21 ? inc.Kind.Substring(0, 21) : inc.Kind;
+                string now = inc.State == 5 ? inc.Result : inc.Line;
+                int nowMax = Math.Max(10, (int)((tw - 28f) / 8.3f) - 66);
+                if (now.Length > nowMax) now = now.Substring(0, nowMax);
+                string line = inc.Tag.PadRight(11) + Ops.CityOf(inc) + "   " + inc.Sev + "  " + what.PadRight(24) + Ops.StateName[inc.State].PadRight(13) + (inc.Team.Count + "/" + inc.Needed).PadRight(9) + now;
+                using (SolidBrush b = new SolidBrush(c)) g.DrawString(line, look.Term, b, tx + 14f, y);
             }
-
-            Chart(g, new RectangleF(tx, H - 300f - 138f, (W - tx - 480f) / 2f - 6f, 130f), chIn, "PEOPLE IN VIEW", Pal.Pale, 50f);
-            Chart(g, new RectangleF(tx + (W - tx - 480f) / 2f + 6f, H - 300f - 138f, (W - tx - 480f) / 2f - 6f, 130f), chCar, "VEHICLES IN VIEW", Pal.Yellow, 20f);
+            // what has happened, as it happens
+            float ly = ty + th + 8f, lh = H - 440f - ly - 8f;
+            if (lh > 60f)
+            {
+                Panel(g, new RectangleF(tx, ly, tw, lh), "WHAT HAS JUST HAPPENED", Pal.Green);
+                int lr = (int)((lh - 34f) / 19f);
+                for (int i = 0; i < lr && i < Ops.Log.Count; i++)
+                {
+                    string l = Ops.Log[Ops.Log.Count - 1 - i];
+                    Color c = l.Contains("DOWN") || l.Contains("ESCAPED") || l.Contains("LOST") ? Pal.Red : l.Contains("NEUTRALISED") || l.Contains("DETAINED") || l.Contains("SURRENDERED") ? Pal.Green : l.Contains("TAKEN FROM") || l.Contains("BACKUP") ? Pal.Yellow : Pal.Pale;
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(i == 0 ? 255 : 220 - Math.Min(110, i * 8), c))) g.DrawString(l.Length > 92 ? l.Substring(0, 92) : l, look.Small, b, tx + 14f, ly + 30f + i * 19f);
+                }
+            }
+            Chart(g, new RectangleF(tx, H - 300f - 138f, tw / 2f - 6f, 130f), chPeople, "INCIDENTS OPEN", Pal.Red, 6f);
+            Chart(g, new RectangleF(tx + tw / 2f + 6f, H - 300f - 138f, tw / 2f - 6f, 130f), chCar, "ASSETS DEPLOYED", Pal.Blue, 12f);
 
             // how many are classified every second
-            float gx = tx, gy = H - 300f, gw = W - tx - 480f, gh = 250f;
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, gx, gy, gw, gh);
-            using (Pen e = new Pen(Color.FromArgb(120, 90, 230, 255), 1f)) g.DrawRectangle(e, gx, gy, gw, gh);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("CLASSIFIED PER SECOND  //  LAST 2 MINUTES", look.Tiny, b, gx + 14f, gy + 8f);
+            float gx = tx, gy = H - 300f, gw = tw, gh = 250f;
+            Panel(g, new RectangleF(gx, gy, gw, gh), "CLASSIFIED PER SECOND  //  LAST 2 MINUTES", Pal.Blue);
             int max = 1; foreach (int v in Intel.PerSecond) max = Math.Max(max, v);
             float bw = (gw - 28f) / Intel.PerSecond.Length;
             using (SolidBrush b = new SolidBrush(Color.FromArgb(200, Pal.Blue)))
@@ -220,62 +274,54 @@ namespace HackerLock
                 }
             using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("MAX " + max, look.Tiny, b, gx + gw - 70f, gy + 8f);
 
-            // the subject being followed now, right
+            // the one display 1 is looking at, right
             float sx = W - 460f, sy = 110f, sw = 424f;
+            Incident fo = Ops.Focus;
+            Color fc = fo != null ? SevColor(fo.Sev) : Pal.Muted;
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 14, 20))) g.FillRectangle(bg, sx, sy, sw, H - sy - 50f);
-            using (Pen e = new Pen(Color.FromArgb(Intel.Tracking ? 200 : 100, Intel.Tracking ? ClassColor(Intel.SubClass) : Pal.Muted), 1f)) g.DrawRectangle(e, sx, sy, sw, H - sy - 50f);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("SUBJECT", look.Tiny, b, sx + 14f, sy + 10f);
-            if (!Intel.Tracking)
-            {
-                using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("SEARCHING FOR A NUMBER THAT MATTERS", look.Term, b, sx + 14f, sy + 40f);
-            }
+            using (Pen e = new Pen(Color.FromArgb(fo != null ? 200 : 100, fc), 1f)) g.DrawRectangle(e, sx, sy, sw, H - sy - 50f);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("DISPLAY 1 IS ON", look.Tiny, b, sx + 14f, sy + 10f);
+            if (fo == null)
+                using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("SURVEYING THE WORLD", look.Term, b, sx + 14f, sy + 40f);
             else
             {
-                Color c = ClassColor(Intel.SubClass);
-                using (SolidBrush b = new SolidBrush(c)) g.DrawString(Intel.SubNumber, look.Big, b, sx + 12f, sy + 34f);
-                double since = (DateTime.UtcNow - Started).TotalSeconds - Intel.SubSince;
+                using (SolidBrush b = new SolidBrush(fc)) g.DrawString(fo.Tag, look.Big, b, sx + 12f, sy + 30f);
+                double since = Math.Max(0.0, Ops.Now - fo.Born);
                 string[] lines = {
-                    "NAME      " + Intel.SubName, "CLASS     " + Intel.ClassName[Intel.SubClass], "WHERE     " + Intel.SubWhere,
-                    "SPEED     " + Intel.SubSpeed.ToString("0.0", ci) + " M/S", "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
-                for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(lines[i], look.Term, b, sx + 14f, sy + 120f + i * 24f);
+                    "WHAT      " + fo.Kind, "WHERE     " + Cities.All[fo.City].Name, "SUBJECT   " + fo.Name, "NUMBER    " + fo.Num,
+                    "PRIORITY  " + fo.Sev + "   STATE  " + Ops.StateName[fo.State], "OPEN FOR  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
+                for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(lines[i], look.Term, b, sx + 14f, sy + 100f + i * 22f);
+                using (SolidBrush b = new SolidBrush(Pal.Yellow)) g.DrawString(fo.State == 5 ? fo.Result : fo.Line, look.Small, b, sx + 14f, sy + 236f);
             }
-            // what the Machine is doing now
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("NOW", look.Tiny, b, sx + 14f, sy + 262f);
-            using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(Intel.Phase, look.Mid, b, sx + 14f, sy + 280f);
-            // what is done with the subject
-            if (Intel.Outcome.Length > 0)
+            // the assets in every city
+            float ay = sy + 270f;
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ASSETS BY CITY  //  BUSY OF " + Ops.AssetsPerCity, look.Tiny, b, sx + 14f, ay);
+            for (int c = 0; c < Cities.All.Count && Ops.Pool != null; c++)
             {
-                bool kill = Intel.Outcome == "NEUTRALISE";
-                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("DISPOSITION", look.Tiny, b, sx + 14f, sy + 316f);
-                using (SolidBrush b = new SolidBrush(kill ? Pal.Red : Pal.Blue)) g.DrawString(Intel.Outcome, look.Mid, b, sx + 14f, sy + 334f);
-                using (SolidBrush b = new SolidBrush(Pal.Yellow)) g.DrawString(Intel.OutcomeLine, look.Small, b, sx + 14f, sy + 362f);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 255, 255, 255))) g.FillRectangle(b, sx + 14f, sy + 386f, sw - 28f, 5f);
-                using (SolidBrush b = new SolidBrush(kill ? Pal.Red : Pal.Blue)) g.FillRectangle(b, sx + 14f, sy + 386f, (sw - 28f) * Math.Max(0f, Math.Min(1f, Intel.OutcomeP)), 5f);
-            }
-            // the Machine's own people in the field, all of the time
-            float ay = sy + 410f;
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ASSETS IN THE FIELD", look.Tiny, b, sx + 14f, ay);
-            for (int i = 0; i < Intel.AssetCount; i++)
-            {
-                if (Intel.AssetId[i] == null) continue;
-                bool busy = Intel.AssetBusy[i];
-                using (SolidBrush b = new SolidBrush(busy ? Pal.Red : Color.FromArgb(150, 190, 235)))
-                    g.DrawString(Intel.AssetId[i].Substring(6) + "  " + Intel.AssetWhere[i].Substring(7) + "  " + Intel.AssetStatus[i], look.Small, b, sx + 14f, ay + 18f + i * 17f);
-            }
-            // the break in, as it goes
-            if (Intel.HackLines.Count > 0)
-            {
-                float hy = ay + 18f + Intel.AssetCount * 17f + 12f;
-                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("PHONE  //  BREACH " + (int)(Intel.HackProgress * 100f) + "%", look.Tiny, b, sx + 14f, hy);
-                int from = Math.Max(0, Intel.HackLines.Count - 5);
-                for (int i = from; i < Intel.HackLines.Count; i++)
+                int busy = 0, down = 0;
+                foreach (FieldAsset a in Ops.Pool[c]) { if (a.Inc != null) busy++; else if (Ops.Now < a.DownUntil) down++; }
+                float y = ay + 20f + c * 20f;
+                using (SolidBrush b = new SolidBrush(busy > 0 ? Pal.Pale : Pal.Muted)) g.DrawString(Cities.All[c].Code + "  " + Cities.All[c].Name.PadRight(11), look.Small, b, sx + 14f, y);
+                for (int k = 0; k < Ops.AssetsPerCity; k++)
                 {
-                    string line = Intel.HackLines[i];
-                    Color col = line.StartsWith("[+]") ? Color.FromArgb(120, 255, 150) : line.StartsWith("[-]") ? Color.FromArgb(255, 190, 80) : Color.FromArgb(150, 200, 180);
-                    using (SolidBrush b = new SolidBrush(col)) g.DrawString(line.Length > 48 ? line.Substring(0, 48) : line, look.Small, b, sx + 14f, hy + 18f + (i - from) * 17f);
+                    Color sc = k < busy ? Pal.Red : k < busy + down ? Color.FromArgb(120, 120, 120) : Color.FromArgb(70, 140, 220);
+                    using (SolidBrush b = new SolidBrush(sc)) g.FillRectangle(b, sx + 190f + k * 22f, y + 1f, 16f, 12f);
                 }
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 255, 255, 255))) g.FillRectangle(b, sx + 14f, hy + 18f + 5 * 17f + 4f, sw - 28f, 5f);
-                using (SolidBrush b = new SolidBrush(Intel.HackProgress >= 0.99f ? Pal.Green : Pal.Red)) g.FillRectangle(b, sx + 14f, hy + 18f + 5 * 17f + 4f, (sw - 28f) * Math.Min(1f, Intel.HackProgress), 5f);
+                if (down > 0) using (SolidBrush b = new SolidBrush(Pal.Red)) g.DrawString(down + " DOWN", look.Tiny, b, sx + 330f, y + 1f);
+            }
+            // the team of the one on display 1
+            float ty2 = ay + 20f + Cities.All.Count * 20f + 14f;
+            if (fo != null && ty2 < H - 120f)
+            {
+                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ITS ASSETS", look.Tiny, b, sx + 14f, ty2);
+                int shown = 0;
+                foreach (FieldAsset a in fo.Team)
+                {
+                    if (ty2 + 20f + shown * 18f > H - 70f) break;
+                    using (SolidBrush b = new SolidBrush(Pal.Blue)) g.DrawString(a.Id + "  " + a.Status, look.Small, b, sx + 14f, ty2 + 20f + shown * 18f);
+                    shown++;
+                }
+                if (fo.Team.Count == 0) using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString(fo.State <= 2 ? "NONE SENT YET" : "NONE FREE", look.Small, b, sx + 14f, ty2 + 20f);
             }
         }
 

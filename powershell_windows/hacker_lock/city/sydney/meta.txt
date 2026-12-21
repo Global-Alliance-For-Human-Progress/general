@@ -1,0 +1,7 @@
+name=Sydney
+lat0=-33.868800
+lon0=151.209300
+halfw=4200
+halfh=2625
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-21

@@ -63,7 +63,7 @@ namespace HackerLock
         readonly int forced;
         bool shotDone;
         Graphics gf;
-        Scene scene;
+        Scene scene, shadow;   // shadow: only when a test forces display 2 on its own, to run what display 1 would have run
         System.Windows.Forms.Timer timer;
         Point? startMouse;
 
@@ -92,6 +92,7 @@ namespace HackerLock
             gf = Graphics.FromImage(Frame);
             gf.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             scene = (forced >= 0 ? forced : Index) == 0 ? (Scene)new CityScene(this) : new DataScene(this);
+            if (forced >= 1 && !live) shadow = new CityScene(this);
             if (!live) return;
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 33;
@@ -107,6 +108,7 @@ namespace HackerLock
 
         void Advance()
         {
+            if (shadow != null) shadow.Step();
             scene.Step();
             double t = (DateTime.UtcNow - Started).TotalSeconds;
             if (shotPath != null && !shotDone && t > 7)

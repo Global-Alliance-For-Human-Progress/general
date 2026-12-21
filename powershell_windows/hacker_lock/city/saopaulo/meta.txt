@@ -1,0 +1,7 @@
+name=SaoPaulo
+lat0=-23.550500
+lon0=-46.633300
+halfw=4200
+halfh=2625
+source=OpenStreetMap contributors (ODbL)
+fetched=2026-12-21
