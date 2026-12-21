@@ -102,20 +102,33 @@ namespace ChargeLock
         {
             int a = line.IndexOf('|'), b = line.IndexOf('|', a + 1);
             kindText = line.Substring(0, a);
-            string[] nums = line.Substring(b + 1).Split(',');
-            int n = nums.Length / 2;
+            // the numbers are read straight off the line, without making a string for each
+            int count = 1;
+            for (int i = b + 1; i < line.Length; i++) if (line[i] == ',') count++;
+            int n = count / 2;
             Poly p = new Poly();
             p.Name = line.Substring(a + 1, b - a - 1);
             p.X = new float[n]; p.Y = new float[n];
-            int x = 0, y = 0;
+            int pos = b + 1, x = 0, y = 0;
             for (int i = 0; i < n; i++)
             {
-                x += int.Parse(nums[2 * i], Ci); y += int.Parse(nums[2 * i + 1], Ci);
+                x += ReadInt(line, ref pos); y += ReadInt(line, ref pos);
                 p.X[i] = x / 10f; p.Y[i] = y / 10f;
             }
             p.Kind = int.Parse(kindText, Ci);
             p.Finish();
             return p;
+        }
+
+        // the next whole number of the line (may be negative), and the place after the comma that ends it
+        static int ReadInt(string s, ref int pos)
+        {
+            bool neg = false;
+            if (pos < s.Length && s[pos] == '-') { neg = true; pos++; }
+            int v = 0;
+            while (pos < s.Length && s[pos] != ',') { v = v * 10 + (s[pos] - '0'); pos++; }
+            pos++;
+            return neg ? -v : v;
         }
 
         static void ReadPolys(string dir, string file, List<Poly> into)
@@ -145,12 +158,18 @@ namespace ChargeLock
                     else if (k == "halfh") c.HalfH = float.Parse(v, Ci);
                     else if (k == "source") c.Source = v;
                 }
-            ReadPolys(dir, "buildings.txt", c.Buildings);
-            ReadPolys(dir, "roads.txt", c.Roads);
-            ReadPolys(dir, "water.txt", c.Water);
-            ReadPolys(dir, "green.txt", c.Green);
-            ReadPolys(dir, "parking.txt", c.Lots);
-            ReadPolys(dir, "spaces.txt", c.Spaces);
+            // the layers are read side by side
+            List<float[]> trees = c.Trees, crossings = c.Crossings;
+            System.Threading.Tasks.Parallel.Invoke(
+                delegate () { ReadPolys(dir, "buildings.txt", c.Buildings); },
+                delegate () { ReadPolys(dir, "roads.txt", c.Roads); },
+                delegate () { ReadPolys(dir, "water.txt", c.Water); ReadPolys(dir, "green.txt", c.Green); },
+                delegate () { ReadPolys(dir, "parking.txt", c.Lots); ReadPolys(dir, "spaces.txt", c.Spaces); },
+                delegate ()
+                {
+                    foreach (string line in Lines(dir, "trees.txt")) { string[] xy = line.Split(','); trees.Add(new float[] { int.Parse(xy[0], Ci) / 10f, int.Parse(xy[1], Ci) / 10f }); }
+                    foreach (string line in Lines(dir, "crossings.txt")) { string[] xy = line.Split(','); crossings.Add(new float[] { int.Parse(xy[0], Ci) / 10f, int.Parse(xy[1], Ci) / 10f }); }
+                });
             string bx = Path.Combine(dir, "boxes.txt");
             if (File.Exists(bx))
                 foreach (string l in File.ReadAllLines(bx))
@@ -158,8 +177,6 @@ namespace ChargeLock
                     string[] q = l.Split('|')[0].Split(',');
                     if (q.Length == 4) c.Boxes.Add(new float[] { float.Parse(q[0], Ci), float.Parse(q[1], Ci), float.Parse(q[2], Ci), float.Parse(q[3], Ci) });
                 }
-            foreach (string line in Lines(dir, "trees.txt")) { string[] xy = line.Split(','); c.Trees.Add(new float[] { int.Parse(xy[0], Ci) / 10f, int.Parse(xy[1], Ci) / 10f }); }
-            foreach (string line in Lines(dir, "crossings.txt")) { string[] xy = line.Split(','); c.Crossings.Add(new float[] { int.Parse(xy[0], Ci) / 10f, int.Parse(xy[1], Ci) / 10f }); }
             foreach (string line in Lines(dir, "places.txt"))
             {
                 string[] f = line.Split('|');

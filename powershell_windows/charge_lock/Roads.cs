@@ -98,7 +98,7 @@ namespace ChargeLock
                         if ((NodeModes[a] & 1) == 0 || (InBig != null && a < InBig.Length && !InBig[a])) continue;
                         foreach (Edge e in Adj[a])
                         {
-                            if ((e.Mode & 1) == 0) continue;
+                            if ((e.Mode & 1) == 0 || e.To < a) continue;      // each street once
                             int b = e.To;
                             float ax = NX[a], ay = NY[a], sx = NX[b] - ax, sy = NY[b] - ay, L2 = sx * sx + sy * sy;
                             if (L2 < 0.01f) continue;

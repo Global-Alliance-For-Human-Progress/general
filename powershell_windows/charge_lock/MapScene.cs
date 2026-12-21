@@ -26,7 +26,7 @@ namespace ChargeLock
 
     // A picture that is still to be painted.
     // (it is painted a strip at a time, one strip per frame, so the frames do not stall)
-    class BakeReq { public float Fx, Fy, Z, Pad; public Level L; public int Strip; }
+    class BakeReq { public float Fx, Fy, Z, Pad; public Level L; public int Strip; public volatile bool Started, Finished; }
 
     // What the camera is looking at for a while.
     class View
@@ -263,32 +263,63 @@ namespace ChargeLock
                 else
                 {
                     ready = false; broken = true;
-                    if (!Queued(cx, cy, z)) { BakeReq r = new BakeReq(); r.Fx = cx; r.Fy = cy; r.Z = z; r.Pad = Math.Min(pad, 0.12f); bakeQueue.Add(r); }
+                    if (!Queued(cx, cy, z)) { BakeReq r = new BakeReq(); r.Fx = cx; r.Fy = cy; r.Z = z; r.Pad = Math.Min(pad, 0.12f); lock (bakeQueue) bakeQueue.Add(r); }
                 }
             }
             if (HaveTile(cx, cy, zoom)) { if (!broken) rz = zoom; }
             else
             {
                 ready = false;
-                if (!Queued(cx, cy, zoom)) { BakeReq r = new BakeReq(); r.Fx = cx; r.Fy = cy; r.Z = zoom; r.Pad = pad; bakeQueue.Add(r); }
+                if (!Queued(cx, cy, zoom)) { BakeReq r = new BakeReq(); r.Fx = cx; r.Fy = cy; r.Z = zoom; r.Pad = pad; lock (bakeQueue) bakeQueue.Add(r); }
             }
             rz = Math.Min(rz, zoom);
             return ready;
         }
+        // the pictures are painted by a thread of their own, so the screen never waits for one
+        System.Threading.Thread bakeThread;
+        volatile BakeReq painting;
+        volatile bool bakeStop;
+
         void DisposeTiles()
         {
             foreach (Level l in tiles) l.Bmp.Dispose();
-            foreach (BakeReq r in bakeQueue) if (r.L != null) r.L.Bmp.Dispose();
+            // a picture that is being painted is let finish before it is thrown away
+            for (int i = 0; i < 2000 && painting != null; i++) System.Threading.Thread.Sleep(2);
+            foreach (BakeReq r in bakeQueue) if (r.L != null) { try { r.L.Bmp.Dispose(); } catch (Exception) { } }
             tiles.Clear(); bakeQueue.Clear(); curLevel = null;
+        }
+
+        void BakeWorker()
+        {
+            PointF p = FramePoint();
+            while (!bakeStop)
+            {
+                BakeReq r = null;
+                lock (bakeQueue) { foreach (BakeReq q in bakeQueue) if (!q.Started) { r = q; break; } if (r != null) r.Started = true; }
+                if (r == null) { System.Threading.Thread.Sleep(8); continue; }
+                painting = r;
+                try
+                {
+                    r.L = BeginBake(r.Fx, r.Fy, r.Z, p.X, p.Y, r.Pad);
+                    for (int i = 0; i <= Strips && !bakeStop; i++) BakeStrip(r.L, i);
+                }
+                catch (Exception ex) { Program.Log(ex); }
+                r.Finished = true;
+                painting = null;
+            }
         }
 
         void StepBake()
         {
-            if (bakeQueue.Count == 0) return;
-            BakeReq r = bakeQueue[0];
-            if (r.L == null) { PointF p = FramePoint(); r.L = BeginBake(r.Fx, r.Fy, r.Z, p.X, p.Y, r.Pad); }
-            BakeStrip(r.L, r.Strip++);
-            if (r.Strip > Strips) { bakeQueue.RemoveAt(0); tiles.Add(r.L); }
+            if (bakeThread == null)
+            {
+                bakeThread = new System.Threading.Thread(BakeWorker);
+                bakeThread.IsBackground = true; bakeThread.Priority = System.Threading.ThreadPriority.BelowNormal; bakeThread.Start();
+            }
+            lock (bakeQueue)
+            {
+                while (bakeQueue.Count > 0 && bakeQueue[0].Finished) { BakeReq r = bakeQueue[0]; bakeQueue.RemoveAt(0); if (r.L != null) tiles.Add(r.L); }
+            }
         }
 
         // how far inside the picture's edge the screen is (negative: the picture's edge would show)
@@ -641,6 +672,26 @@ namespace ChargeLock
 
         // ------------------------------------------------------------------ drawing
 
+        static readonly bool PrfOn = Environment.GetEnvironmentVariable("CHARGELOCK_PROF") != null;
+        readonly double[] prfD = new double[24];
+        int prfFrames;
+        static readonly string[] PartNames = { "DrawGlow(g);", "DrawRoutes(g, kk);", "DrawCars(g, kk);", "DrawSites(g, kk);", "DrawAlerts(g);", "DrawPulses(g);", "DrawHubDetail(g, kk);", "DrawFocus(g, kk);", "DrawLens(g);", "DrawTitle(g);", "DrawViewCard(g);", "DrawScale(g, kk);", "f.DrawLockBox(g);", "f.DrawFeed(g, s.Feed, CHARGING  //  LIVE EVENTS, 36, H - 36 - (9 * 19 + 50), 760, 9);", "DrawNetwork(g);", "f.DrawHud(g);" };
+
+        // one part of the picture, timed when CHARGELOCK_PROF is set
+        void Part(int i, Graphics g, Action a)
+        {
+            if (!PrfOn) { Gfx.Part(g, a); return; }
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+            Gfx.Part(g, a);
+            prfD[i] += sw.Elapsed.TotalMilliseconds;
+            if (i == 0 && (++prfFrames % 150) == 0)
+            {
+                System.Text.StringBuilder sb = new System.Text.StringBuilder("frames " + prfFrames + "\r\n");
+                for (int k = 0; k < PartNames.Length; k++) sb.AppendLine(PartNames[k].PadRight(28) + (prfD[k] / prfFrames).ToString("0.00") + " ms");
+                System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "chargelock_draw.txt"), sb.ToString());
+            }
+        }
+
         public override void Draw(Graphics g)
         {
             g.ResetTransform(); g.ResetClip();
@@ -657,22 +708,22 @@ namespace ChargeLock
             taken.Add(new RectangleF(30f, H - 36f - (9 * 19 + 50) - 36f, 790f, 9 * 19 + 90));   // the live events
             taken.Add(new RectangleF((640f + (W - 480f)) / 2f - 330f, 30f, 660f, 100f));        // the title of the view
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Gfx.Part(g, delegate { DrawGlow(g); });
-            Gfx.Part(g, delegate { DrawRoutes(g, kk); });
-            Gfx.Part(g, delegate { DrawCars(g, kk); });
-            Gfx.Part(g, delegate { DrawSites(g, kk); });
-            Gfx.Part(g, delegate { DrawAlerts(g); });
-            Gfx.Part(g, delegate { DrawPulses(g); });
-            Gfx.Part(g, delegate { DrawHubDetail(g, kk); });
-            Gfx.Part(g, delegate { DrawFocus(g, kk); });
-            Gfx.Part(g, delegate { DrawLens(g); });
-            Gfx.Part(g, delegate { DrawTitle(g); });
-            Gfx.Part(g, delegate { DrawViewCard(g); });
-            Gfx.Part(g, delegate { DrawScale(g, kk); });
-            Gfx.Part(g, delegate { f.DrawLockBox(g); });
-            Gfx.Part(g, delegate { f.DrawFeed(g, s.Feed, "CHARGING  //  LIVE EVENTS", 36, H - 36 - (9 * 19 + 50), 760, 9); });
-            Gfx.Part(g, delegate { DrawNetwork(g); });
-            Gfx.Part(g, delegate { f.DrawHud(g); });
+            Part(0, g, delegate { DrawGlow(g); });
+            Part(1, g, delegate { DrawRoutes(g, kk); });
+            Part(2, g, delegate { DrawCars(g, kk); });
+            Part(3, g, delegate { DrawSites(g, kk); });
+            Part(4, g, delegate { DrawAlerts(g); });
+            Part(5, g, delegate { DrawPulses(g); });
+            Part(6, g, delegate { DrawHubDetail(g, kk); });
+            Part(7, g, delegate { DrawFocus(g, kk); });
+            Part(8, g, delegate { DrawLens(g); });
+            Part(9, g, delegate { DrawTitle(g); });
+            Part(10, g, delegate { DrawViewCard(g); });
+            Part(11, g, delegate { DrawScale(g, kk); });
+            Part(12, g, delegate { f.DrawLockBox(g); });
+            Part(13, g, delegate { f.DrawFeed(g, s.Feed, "CHARGING  //  LIVE EVENTS", 36, H - 36 - (9 * 19 + 50), 760, 9); });
+            Part(14, g, delegate { DrawNetwork(g); });
+            Part(15, g, delegate { f.DrawHud(g); });
         }
 
         // text on a dark strip, kept out of the way of other labels; returns false if there was no room
@@ -721,10 +772,12 @@ namespace ChargeLock
 
         void DrawRoutes(Graphics g, float kk)
         {
+            int stride = zn < 1.5f ? 6 : zn < 5f ? 2 : 1;
             for (int i = 0; i < s.Cars.Length; i++)
             {
                 Car m = s.Cars[i];
                 if (m.State != 1 || m.Path == null) continue;
+                if (m != s.Followed && stride > 1 && (m.Id % stride) != 0) continue;     // from far out a few of the ways are enough
                 if (m.X < vx0 || m.X > vx1 || m.Y < vy0 || m.Y > vy1) { if (zn > 1.5f) continue; }
                 PointF p = S(m.X, m.Y);
                 int n = Math.Min(m.Path.Count - m.PathI, 70);
@@ -739,6 +792,8 @@ namespace ChargeLock
 
         // ---- the stations
 
+        int siteFrame; List<int> visOrder;
+
         void DrawSites(Graphics g, float kk)
         {
             float ms = Ms();
@@ -751,7 +806,12 @@ namespace ChargeLock
                 if (HubDetailAmount(st, kk) > 0.5f) continue;
                 vis.Add(i);
             }
-            vis.Sort(delegate (int a, int b) { return (s.Sites[b].LoadKw + s.Sites[b].QN * 30.0).CompareTo(s.Sites[a].LoadKw + s.Sites[a].QN * 30.0); });
+            if ((siteFrame++ % 8) == 0 || visOrder == null || visOrder.Count != vis.Count)
+            {
+                vis.Sort(delegate (int a, int b) { return (s.Sites[b].LoadKw + s.Sites[b].QN * 30.0).CompareTo(s.Sites[a].LoadKw + s.Sites[a].QN * 30.0); });
+                visOrder = new List<int>(vis);
+            }
+            else vis = visOrder.FindAll(delegate (int i) { Site q = s.Sites[i]; return q.X >= vx0 && q.X <= vx1 && q.Y >= vy0 && q.Y <= vy1 && HubDetailAmount(q, kk) <= 0.5f; });
             // a few thousand stations cannot all be drawn as rings: the busiest are, the rest are a dot coloured by how busy they are
             int ringBudget = zn >= 5f ? 160 : zn >= 2.5f ? 110 : zn >= 1.4f ? 60 : 30;
             List<RectangleF>[] dots = new List<RectangleF>[6];
@@ -861,37 +921,27 @@ namespace ChargeLock
 
         // ---- the drivers
 
+        // every driver is a dot (no car pictures: there are thousands of them, and a dot says as much)
+        readonly List<RectangleF>[] carDots = { new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>(), new List<RectangleF>() };
+
         void DrawCars(Graphics g, float kk)
         {
-            bool detail = kk > 0.75f;
-            float carLen = Math.Max(3f, 4.2f * kk), carW = Math.Max(2f, 1.8f * kk);
+            float k = camZ * k0;
+            foreach (List<RectangleF> l in carDots) l.Clear();
+            float basic = kk > 0.3f ? 3.6f : 2.8f;
             foreach (Car m in s.Cars)
             {
                 if (m.X < vx0 || m.X > vx1 || m.Y < vy0 || m.Y > vy1) continue;
-                if (m.State >= 2 && m.Site >= 0 && HubDetailAmount(s.Sites[m.Site], kk) > 0.5f) continue;   // drawn in the close-up
-                if (m.State == 4 && !detail) continue;                    // charging: the station marker shows it
-                PointF p = S(m.X, m.Y);
-                Color col; float al;
-                switch (m.State)
-                {
-                    case 0: col = Color.FromArgb(140, 175, 220); al = 0.7f; break;
-                    case 1: col = Pal.Cyan; al = 1f; break;
-                    case 2: col = Pal.Queued; al = 1f; break;
-                    case 3: col = Pal.Plugging; al = 1f; break;
-                    case 4: col = Pal.Charging; al = 1f; break;
-                    default: col = Pal.Free; al = 0.9f; break;
-                }
-                if (detail && kk * 4.2f > 16f && (m.State == 0 || m.State == 1 || m.State == 5))
-                    Art.Car(g, p.X, p.Y, (float)(Math.Atan2(m.State == 5 ? -m.Hy : -m.Vy, m.State == 5 ? m.Hx : m.Vx) * 180.0 / Math.PI), carLen, carW, Art.CarColours[Math.Abs(m.Paint * 3 + m.Id) % Art.CarColours.Length], 1f);
-                else if (detail && (m.State == 0 || m.State == 1 || m.State == 5))
-                    g.DrawLine(Ink.P(Pal.Af(al, col), carW), p.X - (m.State == 5 ? m.Hx : m.Vx) * carLen / 2f, p.Y + (m.State == 5 ? m.Hy : m.Vy) * carLen / 2f, p.X + (m.State == 5 ? m.Hx : m.Vx) * carLen / 2f, p.Y - (m.State == 5 ? m.Hy : m.Vy) * carLen / 2f);
-                else
-                {
-                    float sz = m.State == 1 ? 5.4f : m.State == 0 ? 3.2f : 4f;
-                    g.FillRectangle(Ink.B(Pal.Af(al, col)), p.X - sz / 2f, p.Y - sz / 2f, sz, sz);
-                    if (m.State == 1) g.DrawRectangle(Ink.P(Pal.Af(0.5, Pal.White), 1f), p.X - sz / 2f - 1.5f, p.Y - sz / 2f - 1.5f, sz + 3f, sz + 3f);
-                }
+                if (m.State == 4 && kk < 0.75f) continue;                    // charging: the station marker shows it
+                float sx = camAx + k * (m.X - camFx), sy = camAy - k * (m.Y - camFy);
+                float sz = m.State == 1 ? 5.4f : m.State == 0 ? basic : 4.4f;
+                carDots[m.State].Add(new RectangleF(sx - sz / 2f, sy - sz / 2f, sz, sz));
             }
+            Color[] col = { Pal.Af(0.75, Color.FromArgb(140, 175, 220)), Pal.Cyan, Pal.Queued, Pal.Plugging, Pal.Charging, Pal.Af(0.9, Pal.Free) };
+            SmoothingMode sm = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.HighSpeed;
+            for (int i = 0; i < carDots.Length; i++) if (carDots[i].Count > 0) g.FillRectangles(Ink.B(col[i]), carDots[i].ToArray());
+            g.SmoothingMode = sm;
         }
 
         // the driver the dashboards follow, and the one the camera follows

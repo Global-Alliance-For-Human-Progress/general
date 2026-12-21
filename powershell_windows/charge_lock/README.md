@@ -2,8 +2,7 @@
 
 A live view of electric charging in the whole of Switzerland: the charging stations and the drivers who
 use them, and nothing else. The map is real (OpenStreetMap: streets, buildings, water, trees, crossings, the car parks
-and every real charging station with its connectors). From far away it is dim, so the stations and the cars stand out;
-as the camera comes close it turns into what an aerial photograph of the same place shows. The numbers are made up, but they
+and every real charging station with its connectors). The map is dim at every scale, so the stations and the drivers stand out: every driver is a dot, every station a ring. The numbers are made up, but they
 follow one consistent simulation, so what the map shows and what the graphs show always agree.
 
 ## The size of the network
@@ -18,16 +17,14 @@ and look for a station when their battery is low, and the "on the way" and "on t
 are scaled from them. A few hundred charge points are out of service at any time. At the start the whole day before
 is simulated (about six seconds).
 
-## Where the bays are
+## Where the bays are (in the simulation)
 
 No bay floats in a box. Every charging bay is on a real car park of the city (the polygons and the mapped parking
 bays of OpenStreetMap), laid out the way a car park is: rows of bays aligned with the car park (or with the bays that
 are mapped in it), two rows nose to nose with an aisle between, a charger post at the head of each bay, the way in
 from the street. The small stations are along the kerb of a real street, parallel to it, on the side traffic keeps to.
 Real stations stand where the map says they do, the rest of the network on real car parks and kerbs, at most about
-40% of a car park. Close up you see asphalt, kerbs and pavements, painted lines, zebra crossings where the map has
-them, the other cars parked in the free bays and along the kerb, roofs with shadows, trees and water; the charging bays
-are green. Cars drive in from the street, along the aisle and into their bay, and out again. On the street they keep their distance and stop behind the car in front; drivers of the rest of the network fade in at the gate and out in the street. A car park gives at most about a fifth of its bays to charging, and a station has at most 16 connectors.
+40% of a car park. The map stays dim and plain at every scale (no pictures of cars, roofs or parked cars: with thousands of drivers a dot says as much, and it keeps the picture smooth).
 
 Cars only drive where a street is. The street is cut at the spot nearest to the car park (or to the first bay at the
 kerb) and the cars turn in right there, never from some far corner across the map: a car park that is more than 30 m
@@ -97,7 +94,7 @@ The map is the whole country (`city\switzerland`): the main roads (motorways dow
 towns and villages and every charging station of OpenStreetMap all over Switzerland, and, in the big cities (Zurich, Bern,
 Basel, Geneva, Lausanne, Lucerne, St. Gallen, Winterthur, Lugano), every street, building, car park, parking bay, tree and
 crossing for about 8 x 5 km round the middle. The camera comes down from the whole country to a single bay (a dive takes
-a number of pictures, each sharper than the last, so the first dive takes a while; it never comes closer than about 0.25 m a pixel, because from nearer the cars and bays would not look right). Stations outside the cities, where no
+a number of pictures, each sharper than the last, so the first dive takes a while; it never comes closer than about 0.75 m a pixel). Stations outside the cities, where no
 car park is mapped, get a small car park of their own beside the nearest street. The number plates are those of the cantons.
 
     pwsh -File make-switzerland-cities.ps1     download the big cities into data-src\<city>    (about an hour)
@@ -148,3 +145,10 @@ simulate at the start, default 24), `CHARGELOCK_SIZE` (e.g. `1536x864`, the size
 
 Install: `pwsh -File install.ps1`. The lock on wake starts off while testing (`set-lock.ps1 on` turns it on).
 The map is real; the charging, the drivers and everything else on it are made up.
+
+## Starting
+
+The map is read, the road network built, the 23,599 charge points placed and half a day before the start run in the
+background (about 15 seconds) while every display shows a loading screen: the country coming together, a dot for every
+charge point as it is placed, a sweep, and how far it has got. Waking the screen during that locks Windows as usual.
+The pictures of the map for the camera dives are painted by a thread of their own, so the screen never waits for one.

@@ -27,7 +27,7 @@ namespace ChargeLock
         // the real map. real: 0 is the dim map, 1 the photograph
         void Paint(Graphics g, float fx, float fy, float ax, float ay, float kk, float x0, float y0, float x1, float y1)
         {
-            float real = Pal.Smooth((kk - 0.5f) / 1.1f);
+            float real = 0f;   // the dim map at every scale: no aerial picture (roofs, markings, parked cars, trees)
             RectangleF clip = g.ClipBounds;
             int maxCls = MaxClass(kk);
             g.SmoothingMode = SmoothingMode.HighSpeed;
