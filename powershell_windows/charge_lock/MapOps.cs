@@ -20,6 +20,8 @@ namespace ChargeLock
         public int Depot = -1;
         public int Alt = -1;                  // the station the drivers are sent to
         public bool Applied;
+        public PointF[] Route; public float[] Cum;   // the technician's way over the real roads (metres east/north) and the distance at each point
+        public float RouteLen;
         public float OffX, OffY, W, H;
         public bool Placed;
     }
@@ -62,6 +64,40 @@ namespace ChargeLock
             int best = 0; float bd = float.MaxValue;
             for (int i = 0; i < depots.Length; i++) { float dx = s.Sites[depots[i]].X - s.Sites[site].X, dy = s.Sites[depots[i]].Y - s.Sites[site].Y, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } }
             return best;
+        }
+
+        const float TechSpeed = 22f;   // metres a second on the road (80 km/h on average, motorways and villages)
+
+        // the way a technician takes from the depot to the station: over the real roads, at the speed of a van. Returns the
+        // seconds it takes on the screen (the day runs Sim.Speed times faster than the clock).
+        double PlanTechnician(Issue i)
+        {
+            Site d = s.Sites[depots[i.Depot]], st = s.Sites[i.Site];
+            List<PointF> pts = new List<PointF>();
+            pts.Add(new PointF(d.X, d.Y));
+            int a = s.G.Nearest(d.X, d.Y, 1, true), b = s.G.Nearest(st.X, st.Y, 1, true);
+            List<int> path = a >= 0 && b >= 0 ? s.G.Path(a, b, 1) : null;
+            if (path != null) foreach (int n in path) pts.Add(new PointF(s.G.NX[n], s.G.NY[n]));
+            pts.Add(new PointF(st.X, st.Y));
+            i.Route = pts.ToArray();
+            i.Cum = new float[i.Route.Length];
+            for (int k = 1; k < i.Route.Length; k++) { float dx = i.Route[k].X - i.Route[k - 1].X, dy = i.Route[k].Y - i.Route[k - 1].Y; i.Cum[k] = i.Cum[k - 1] + (float)Math.Sqrt(dx * dx + dy * dy); }
+            i.RouteLen = i.Cum[i.Cum.Length - 1];
+            if (path == null) i.RouteLen *= 1.4f;   // no road found: a detour as long as a road usually makes
+            return Math.Max(6.0, Math.Min(120.0, i.RouteLen / TechSpeed / s.Speed + 2.0));
+        }
+
+        // where the technician is, as a share (0 to 1) of the way
+        static PointF RoutePoint(Issue i, float u)
+        {
+            float want = Math.Max(0f, Math.Min(1f, u)) * i.Cum[i.Cum.Length - 1];
+            for (int k = 1; k < i.Route.Length; k++)
+                if (i.Cum[k] >= want || k == i.Route.Length - 1)
+                {
+                    float seg = Math.Max(0.001f, i.Cum[k] - i.Cum[k - 1]), t = Math.Max(0f, Math.Min(1f, (want - i.Cum[k - 1]) / seg));
+                    return new PointF(i.Route[k - 1].X + (i.Route[k].X - i.Route[k - 1].X) * t, i.Route[k - 1].Y + (i.Route[k].Y - i.Route[k - 1].Y) * t);
+                }
+            return i.Route[i.Route.Length - 1];
         }
 
         // another station with room, near the one with the queue
@@ -134,7 +170,7 @@ namespace ChargeLock
                         if (t >= i.Dur)
                         {
                             if (i.ByCode) { Repair(i); solvedByCode++; fixTimes.Add(now - i.Born); SetState(i, 5, 4.5, "SOLVED BY THE CONTROL CODE: " + i.Fix); }
-                            else { i.Depot = NearestDepot(i.Site); SetState(i, 3, 11.0 + rnd.NextDouble() * 9.0, "AUTO FIX FAILED, TECHNICIAN SENT"); }
+                            else { i.Depot = NearestDepot(i.Site); double travel = PlanTechnician(i); SetState(i, 3, travel, "AUTO FIX FAILED, TECHNICIAN SENT"); }
                         }
                         break;
                     case 3: if (t >= i.Dur) SetState(i, 4, 3.0 + rnd.NextDouble() * 2.0, "REPAIRING ON SITE"); break;
@@ -191,12 +227,20 @@ namespace ChargeLock
                 if ((i.State == 3 || i.State == 4) && i.Depot >= 0)
                 {
                     Site d = s.Sites[depots[i.Depot]]; PointF dp = S(d.X, d.Y);
-                    float u = i.State == 4 ? 1f : Pal.Smooth((float)((now - i.StateT0) / i.Dur));
-                    PointF tp = new PointF(dp.X + (p.X - dp.X) * u, dp.Y + (p.Y - dp.Y) * u);
+                    float u = i.State == 4 ? 1f : (float)Math.Min(1.0, (now - i.StateT0) / i.Dur);
+                    PointF tw = RoutePoint(i, u), tp = S(tw.X, tw.Y);
+                    // the road it takes, the part still to go dashed and the part behind it solid
+                    PointF[] way = new PointF[i.Route.Length];
+                    for (int k = 0; k < way.Length; k++) way[k] = S(i.Route[k].X, i.Route[k].Y);
+                    using (Pen lp = new Pen(Pal.Af(0.55, Pal.Violet), 1.6f)) { lp.DashStyle = DashStyle.Dash; g.DrawLines(lp, way); }
+                    List<PointF> done = new List<PointF>(); done.Add(way[0]);
+                    float want = u * i.Cum[i.Cum.Length - 1];
+                    for (int k = 1; k < way.Length && i.Cum[k] < want; k++) done.Add(way[k]);
+                    done.Add(tp);
+                    if (done.Count > 1) g.DrawLines(Ink.P(Pal.Af(0.95, Pal.Violet), 2.4f), done.ToArray());
                     PointF[] tri = { new PointF(dp.X, dp.Y - 7f), new PointF(dp.X + 6f, dp.Y + 5f), new PointF(dp.X - 6f, dp.Y + 5f) };
                     g.FillPolygon(Ink.B(Pal.Af(0.9, Pal.Muted)), tri);
                     if (On(dp, 100f)) Ink.T(g, "DEPOT  " + Clip(d.Title, 14), look.Tiny, Pal.Af(0.8, Pal.Muted), dp.X + 9f, dp.Y - 7f);
-                    using (Pen lp = new Pen(Pal.Af(0.7, Pal.Violet), 1.4f)) { lp.DashStyle = DashStyle.Dash; g.DrawLine(lp, dp, p); }
                     g.FillRectangle(Ink.B(Pal.Violet), tp.X - 4.5f, tp.Y - 4.5f, 9f, 9f);
                     g.DrawRectangle(Ink.P(Pal.White, 1.2f), tp.X - 4.5f, tp.Y - 4.5f, 9f, 9f);
                     if (i.State == 3) Ink.T(g, "ETA " + (int)Math.Max(1.0, i.Dur - (now - i.StateT0)) + " S", look.Tiny, Pal.Violet, tp.X + 8f, tp.Y - 6f);
@@ -213,9 +257,7 @@ namespace ChargeLock
                 float al = i.State == 5 ? (float)(1.0 - Pal.Smooth((float)((age - 2.8) / 1.7))) : 1f;
                 if (al < 0.03f) continue;
                 g.FillEllipse(Ink.B(Pal.Af(0.16 * al, c)), p.X - r, p.Y - r, r * 2f, r * 2f);
-                g.DrawEllipse(Ink.P(Pal.Af(0.5 * al, c), 1.4f), p.X - r, p.Y - r, r * 2f, r * 2f);
-                if (i.State < 5) Hud.Reticle(g, p.X, p.Y, r + 5f, now + i.Id, c, al);
-                if (i.State <= 1) { float rr = r + 6f + (float)((now * 18.0) % 22.0); g.DrawEllipse(Ink.P(Pal.Af(0.6 * al * (1.0 - (rr - r - 6f) / 22.0), c), 1.6f), p.X - rr, p.Y - rr, rr * 2f, rr * 2f); }
+                g.DrawEllipse(Ink.P(Pal.Af(al, c), 2.2f), p.X - r, p.Y - r, r * 2f, r * 2f);
                 if (i.State == 5) { g.DrawLine(Ink.P(Pal.Af(al, Pal.Free), 3f), p.X - 5f, p.Y, p.X - 1f, p.Y + 4f); g.DrawLine(Ink.P(Pal.Af(al, Pal.Free), 3f), p.X - 1f, p.Y + 4f, p.X + 6f, p.Y - 5f); }
                 // the label, where there is room
                 string l1 = "#" + i.Id + "  " + i.Kind, l2 = StateText[i.State] + "  //  " + i.Step;
