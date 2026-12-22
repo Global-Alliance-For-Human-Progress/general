@@ -389,34 +389,55 @@ namespace HackerLock
             w.E = ei; w.Fwd = rnd.Next(2) == 0; w.T = w.Fwd ? along : e.Len - along; w.Car = true; Place(w);
         }
 
-        // the asset gets a way over the streets to the subject: it takes the time it should, but never drives like a madman
+        // the asset gets a way over the streets to the subject: it takes the time it should, but never drives like a madman.
+        // A new plan never moves the asset: it carries on along the street it is on, in the direction it is going (or, when it has
+        // no plan yet, drives off from where it stands towards the nearer end of its street), so a chase that is re-planned
+        // every couple of seconds does not throw it back to the start of its street each time.
         bool PlanRoute(FieldAsset a, Incident inc)
         {
             RoadNet net = map.Net;
             Walker s = inc.Subj;
             if (s == null) return false;
-            float ax = a.W.CX / map.S - map.City.HalfW, ay = map.City.HalfH - a.W.CY / map.S, sx = s.CX / map.S - map.City.HalfW, sy = map.City.HalfH - s.CY / map.S;
-            float al, d1, sl, d2;
-            int aei = net.Nearest(ax, ay, true, out al, out d1), sei = net.Nearest(sx, sy, true, out sl, out d2);
-            if (aei < 0 || sei < 0) return false;
-            NetEdge ae = net.E[aei], se = net.E[sei];
-            int from = al < ae.Len / 2f ? ae.A : ae.B, to = sl < se.Len / 2f ? se.A : se.B;
-            List<int[]> path = net.Path(from, to);
-            if (path == null || path.Count == 0) return false;
+            float sx = s.CX / map.S - map.City.HalfW, sy = map.City.HalfH - s.CY / map.S, sl, d2;
+            int sei = net.Nearest(sx, sy, true, out sl, out d2);
+            if (sei < 0) return false;
+            NetEdge se = net.E[sei];
+            int to = sl < se.Len / 2f ? se.A : se.B;
+            bool keep = a.Path != null && a.PathI < a.Path.Count && a.W.E >= 0 && a.W.E < net.E.Length && net.E[a.W.E].CarOk;
+            int curE, from; bool curFwd; float curT;
+            if (keep)
             {
-                float l0 = 0f; foreach (int[] st0 in path) l0 += net.E[st0[0]].Len;
+                curE = a.W.E; curFwd = a.W.Fwd; curT = a.W.T;
+                NetEdge ce = net.E[curE]; from = curFwd ? ce.B : ce.A;
+            }
+            else
+            {
+                float ax = a.W.CX / map.S - map.City.HalfW, ay = map.City.HalfH - a.W.CY / map.S, al, d1;
+                int aei = net.Nearest(ax, ay, true, out al, out d1);
+                if (aei < 0) return false;
+                NetEdge ae = net.E[aei];
+                from = al < ae.Len / 2f ? ae.A : ae.B;
+                curE = aei; curFwd = from == ae.B; curT = curFwd ? al : ae.Len - al;
+            }
+            List<int[]> path = net.Path(from, to);
+            if (path == null) return false;
+            path.Insert(0, new int[] { curE, curFwd ? 1 : 0 });
+            float len = 0f; foreach (int[] st in path) len += net.E[st[0]].Len;
+            len -= curT;
+            if (!keep)
+            {
                 float osx = (a.W.X - vx0) * zoom, osy = (a.W.Y - vy0) * zoom;
                 bool seen = osx > -60f && osy > -60f && osx < f.W + 60f && osy < f.H + 60f;
-                if (l0 / 26f > 40f && !seen && !inc.Fleeing && a.Reloc < 2)
+                if (len / 26f > 40f && !seen && !inc.Fleeing && a.Reloc < 2)
                 {
                     a.Reloc++;
                     if (Spawn(a.W, s.X, s.Y, 520f, false, 1)) return PlanRoute(a, inc);
                 }
             }
-            a.W.E = aei; a.W.Fwd = from == ae.A; a.W.T = 0f; a.W.Car = true;
-            float len = 0f; foreach (int[] st in path) len += net.E[st[0]].Len;
+            a.W.E = curE; a.W.Fwd = curFwd; a.W.T = curT; a.W.Car = true;
             a.Path = path; a.PathI = 0; a.PathLen = len; a.OnSite = false;
             a.Speed = inc.Fleeing ? 22f : Math.Max(9f, Math.Min(26f, len / (float)Math.Max(3.0, a.ArriveAt - age)));
+            Place(a.W);
             return true;
         }
 
@@ -466,7 +487,12 @@ namespace HackerLock
                     if (inc.State == 3 || inc.State == 4)
                     {
                         bool chase = inc.Fleeing && inc.State == 3;
-                        if (a.Path == null || (chase && age >= a.Replan)) { if (!PlanRoute(a, inc)) { a.OnSite = true; a.Path = null; } a.Replan = age + 2.0; }
+                        if (a.Path == null ? age >= a.Replan : (chase && age >= a.Replan))
+                        {
+                            bool had = a.Path != null;
+                            if (!PlanRoute(a, inc) && !had) { a.OnSite = true; a.Path = null; }
+                            a.Replan = age + 2.0;
+                        }
                         if (a.Path != null) MoveAlongPath(a, dt);
                     }
                     float dx = a.W.CX - s.CX, dy = a.W.CY - s.CY;
