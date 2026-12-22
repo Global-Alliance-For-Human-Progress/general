@@ -380,7 +380,7 @@ namespace ChargeLock
             float w = 430f, h = 206f, x = W - 36f - w, y = H - 36f - h;
             Hud.Panel(g, x, y, w, h, Pal.Cyan, 1.0, 14f);
             double hour = s.Hour;
-            Ink.T(g, "DAY " + s.Clock(), look.Mid, Pal.Pale, x + 14f, y + 8f);
+            Ink.T(g, DateTime.Now.ToString("ddd dd MMM  HH:mm", CultureInfo.InvariantCulture).ToUpperInvariant(), look.Mid, Pal.Pale, x + 14f, y + 8f);
             Ink.R(g, Sim.PhaseName(hour), look.Tiny, Pal.Cyan, x + w - 14f, y + 14f);
             // drivers arriving at the stations, hour by hour over the last 24 hours
             RectangleF r = new RectangleF(x + 14f, y + 42f, w - 28f, 40f);
