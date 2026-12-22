@@ -47,7 +47,7 @@ $s.TargetPath = Join-Path $dir "$exeName.exe"
 $s.Arguments = '/s'
 $s.Hotkey = $hotkey
 $s.WindowStyle = 7
-$s.Description = "Start $name now (Person of Interest in a made up world)"
+$s.Description = "Start $name now (a wall of busy terminals)"
 $s.Save()
 
 Write-Host "Installed $name to $dir. $hotkey starts it now."

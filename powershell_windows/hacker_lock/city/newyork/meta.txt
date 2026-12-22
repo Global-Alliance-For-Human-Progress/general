@@ -1,7 +1,0 @@
-name=NewYork
-lat0=40.754900
-lon0=-73.984000
-halfw=4200
-halfh=2625
-source=OpenStreetMap contributors (ODbL)
-fetched=2026-12-21
