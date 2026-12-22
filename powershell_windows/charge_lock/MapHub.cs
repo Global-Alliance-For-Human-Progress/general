@@ -203,10 +203,8 @@ namespace ChargeLock
         {
             float lineH = 19f, ch = chart != null ? 92f : 0f;
             float h = 40f + lines.Length * lineH + ch + 8f;
-            g.FillRectangle(Ink.B(Pal.Af(0.74 * alpha, Pal.Black)), x, y, w, h);
-            g.DrawRectangle(Ink.P(Pal.Af(0.8 * alpha, accent), 1.4f), x, y, w, h);
-            g.FillRectangle(Ink.B(Pal.Af(alpha, accent)), x, y, 4f, h);
-            Ink.T(g, title, look.Tiny, Pal.Af(alpha, accent), x + 16f, y + 10f);
+            Hud.Panel(g, x, y, w, h, accent, alpha, 12f);
+            Hud.Title(g, look.Tiny, title, accent, x + 16f, y + 10f, w, alpha);
             for (int i = 0; i < lines.Length; i++) Ink.T(g, lines[i], look.Small, Pal.Af(alpha, cols != null && i < cols.Length ? cols[i] : Pal.Pale), x + 16f, y + 34f + i * lineH);
             if (chart != null && chart.Count > 3)
             {
@@ -336,9 +334,7 @@ namespace ChargeLock
             Car fc = (cur != null && cur.Kind == VFollow && cur.F != null) ? cur.F : feat;
             bool shown = fc != null && fc.Site >= 0 && fc.Conn >= 0 && fc.State >= 3 && fc.State <= 5;
             float h = shown ? 190f : 36f;
-            g.FillRectangle(Ink.B(Pal.Af(0.74 * a, Pal.Black)), x, y, w, h);
-            g.DrawRectangle(Ink.P(Pal.Af(0.8 * a, Pal.Charging), 1.4f), x, y, w, h);
-            g.FillRectangle(Ink.B(Pal.Af(a, Pal.Charging)), x, y, 4f, h);
+            Hud.Panel(g, x, y, w, h, Pal.Charging, a, 12f);
             if (fc == null || fc.Site < 0 || fc.Conn < 0 || fc.State < 3 || fc.State > 5)
             {
                 Ink.T(g, fc != null && fc.State < 3 ? "CHARGE CURVE: THE DRIVER IS NOT CHARGING YET" : "FOLLOWED CAR: NONE CHARGING", look.Tiny, Pal.Af(a, Pal.Muted), x + 16f, y + 10f);
@@ -382,8 +378,7 @@ namespace ChargeLock
         {
             CultureInfo ci = CultureInfo.InvariantCulture;
             float w = 430f, h = 206f, x = W - 36f - w, y = H - 36f - h;
-            g.FillRectangle(Ink.B(Pal.Af(0.74, Pal.Black)), x, y, w, h);
-            g.DrawRectangle(Ink.P(Pal.Af(0.6, Pal.Pale), 1f), x, y, w, h);
+            Hud.Panel(g, x, y, w, h, Pal.Cyan, 1.0, 14f);
             double hour = s.Hour;
             Ink.T(g, "DAY " + s.Clock(), look.Mid, Pal.Pale, x + 14f, y + 8f);
             Ink.R(g, Sim.PhaseName(hour), look.Tiny, Pal.Cyan, x + w - 14f, y + 14f);
