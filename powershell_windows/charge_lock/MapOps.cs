@@ -34,6 +34,7 @@ namespace ChargeLock
         double nextIssue, lastIssueT = -1.0, nextOpsScan;
         int[] depots;
         static readonly string[] StateText = { "DETECTED", "DIAGNOSING", "FIXING BY ITSELF", "TECHNICIAN ON THE WAY", "TECHNICIAN ON SITE", "SOLVED" };
+        static readonly int[] FixCmd = { 0, 1, 6, 0, 3, 0 };   // the kind of remote command each fix is (Ops.cs: reset, unlock, firmware, trigger)
         static readonly string[] FaultFixes = { "OCPP RESET SENT", "CONNECTOR UNLOCK SENT", "FIRMWARE ROLLBACK TO 2.6.4", "METER RESTARTED", "CHARGE POINT RE-AUTHORISED", "CONTACTOR CYCLED" };
 
         void PickDepots()
@@ -140,6 +141,8 @@ namespace ChargeLock
             int techs = 0; foreach (Issue o in issues) if (!o.ByCode && o.State < 5) techs++;
             if (techs >= 3) i.ByCode = true;
             issues.Add(i); opened++;
+            Site es = s.Sites[site];
+            s.Ev(SevOf(i), "ALARM", "#" + i.Id + "  " + (type == 0 ? es.Id + "*" + (conn + 1) : es.Id) + "  " + kind.Substring(kind.IndexOf("  ") + 2).Trim() + " RAISED");
         }
 
         void SetState(Issue i, int state, double dur, string step)
@@ -174,20 +177,23 @@ namespace ChargeLock
                             else if (i.Type == 1) { i.Alt = NearbyFree(i.Site); i.Fix = i.Alt >= 0 ? "SENDING DRIVERS TO " + Clip(s.Sites[i.Alt].Title, 22) : "RAISING THE POWER PER CAR"; }
                             else i.Fix = "RAISING THE LIMIT, REBALANCING";
                             SetState(i, 2, 2.6 + rnd.NextDouble() * 2.0, i.Fix);
+                            s.Ev(Sev.Info, "CONTROL", "#" + i.Id + "  " + i.Fix);
+                            s.CountCmd(i.Type == 0 ? FixCmd[Math.Max(0, Array.IndexOf(FaultFixes, i.Fix))] : 4, true);
                         }
                         break;
                     case 2:
                         if (t >= i.Dur)
                         {
-                            if (i.ByCode) { Repair(i); solvedByCode++; fixTimes.Add(now - i.Born); SetState(i, 5, 4.5, "SOLVED BY THE CONTROL CODE: " + i.Fix); }
-                            else { i.Depot = NearestDepot(i.Site); double travel = PlanTechnician(i); SetState(i, 3, travel, "AUTO FIX FAILED, TECHNICIAN SENT"); }
+                            if (i.ByCode) { Repair(i); solvedByCode++; fixTimes.Add(now - i.Born); SetState(i, 5, 4.5, "SOLVED BY THE CONTROL CODE: " + i.Fix); s.Ev(Sev.Ok, "CONTROL", "#" + i.Id + "  SOLVED BY THE CONTROL CODE IN " + Span(now - i.Born)); }
+                            else { i.Depot = NearestDepot(i.Site); double travel = PlanTechnician(i); SetState(i, 3, travel, "AUTO FIX FAILED, TECHNICIAN SENT"); s.CountCmd(0, false); s.Ev(Sev.Crit, "DISPATCH", "#" + i.Id + "  AUTO FIX FAILED, TECHNICIAN SENT FROM " + Clip(s.Sites[depots[i.Depot]].Title, 18) + ", ETA " + Span(travel)); }
                         }
                         break;
-                    case 3: if (t >= i.Dur) SetState(i, 4, 3.0 + rnd.NextDouble() * 2.0, "REPAIRING ON SITE"); break;
-                    case 4: if (t >= i.Dur) { Repair(i); solvedByTech++; fixTimes.Add(now - i.Born); SetState(i, 5, 4.5, "SOLVED BY A TECHNICIAN"); } break;
+                    case 3: if (t >= i.Dur) { SetState(i, 4, 3.0 + rnd.NextDouble() * 2.0, "REPAIRING ON SITE"); s.Ev(Sev.Info, "DISPATCH", "#" + i.Id + "  TECHNICIAN ON SITE AT " + s.Sites[i.Site].Id); } break;
+                    case 4: if (t >= i.Dur) { Repair(i); solvedByTech++; fixTimes.Add(now - i.Born); SetState(i, 5, 4.5, "SOLVED BY A TECHNICIAN"); s.Ev(Sev.Ok, "DISPATCH", "#" + i.Id + "  SOLVED BY A TECHNICIAN IN " + Span(now - i.Born)); } break;
                     case 5: if (t >= i.Dur) { issues.RemoveAt(n); n--; } break;
                 }
             }
+            { int c0, w0, i0; OpenCounts(out c0, out w0, out i0); s.OpenCrit = c0; s.OpenWarn = w0; }
             // new ones: a connector that has just failed, a queue, a station that has hit its limit
             if (now < nextOpsScan) return;
             nextOpsScan = now + 0.4;
@@ -215,9 +221,68 @@ namespace ChargeLock
             nextIssue = now + 1.0;
         }
 
+        // how serious an incident is: a connector that is out of service with a safety fault, or that needs a technician, is critical
+        static int SevOf(Issue i)
+        {
+            if (i.State == 5) return Sev.Ok;
+            if (i.Type == 2) return Sev.Info;
+            if (i.Type == 1) return Sev.Warn;
+            if (i.State >= 3 || i.Kind.Contains("GROUND") || i.Kind.Contains("OVERCURRENT") || i.Kind.Contains("TEMPERATURE")) return Sev.Crit;
+            return Sev.Warn;
+        }
+
         static Color StateColor(int st) { return st == 0 ? Pal.Fault : st == 1 ? Pal.Amber : st == 2 ? Pal.Cyan : st == 3 || st == 4 ? Pal.Violet : Pal.Free; }
 
-        // the issues on the map: a marker on the station, a label, and the way a technician comes
+        // how many are open, by severity
+        void OpenCounts(out int crit, out int warn, out int info)
+        {
+            crit = 0; warn = 0; info = 0;
+            foreach (Issue i in issues)
+            {
+                if (i.State >= 5) continue;
+                int sv = SevOf(i);
+                if (sv >= Sev.Crit) crit++; else if (sv == Sev.Warn) warn++; else info++;
+            }
+        }
+
+        // short names for the table
+        static string TypeName(Issue i) { return i.Type == 0 ? "FAULT" : i.Type == 1 ? "QUEUE" : "LIMIT"; }
+
+        // where the callout of an incident goes: near the station, in the first place that is free
+        bool PlaceCallout(Issue i, PointF p, float bw, float bh)
+        {
+            float[] dist = { 30f, 70f, 120f };
+            double[] ang = { -0.6, 0.6, Math.PI + 0.6, Math.PI - 0.6, -1.4, 1.4, Math.PI + 1.4, Math.PI - 1.4, 0.0, Math.PI };
+            foreach (float d in dist)
+                foreach (double a in ang)
+                {
+                    float cx = p.X + d * (float)Math.Cos(a), cy = p.Y + d * (float)Math.Sin(a);
+                    float ox = Math.Cos(a) >= 0 ? cx : cx - bw, oy = cy - bh / 2f;
+                    RectangleF rc = new RectangleF(ox, oy, bw, bh);
+                    if (rc.Left < 8f || rc.Right > W - 8f || rc.Top < 8f || rc.Bottom > H - 8f) continue;
+                    RectangleF pad = new RectangleF(rc.X - 4f, rc.Y - 4f, rc.Width + 8f, rc.Height + 8f);
+                    bool free = true;
+                    foreach (RectangleF t in taken) if (t.IntersectsWith(pad)) { free = false; break; }
+                    if (!free) continue;
+                    i.OffX = rc.X - p.X; i.OffY = rc.Y - p.Y; i.W = bw; i.H = bh; i.Placed = true;
+                    taken.Add(pad);
+                    return true;
+                }
+            return false;
+        }
+
+        // the callouts that are placed keep their room, so that nothing else is drawn on them
+        void ReserveCallouts()
+        {
+            foreach (Issue i in issues)
+            {
+                if (!i.Placed) continue;
+                Site st = s.Sites[i.Site]; PointF p = S(st.X, st.Y);
+                taken.Add(new RectangleF(p.X + i.OffX - 4f, p.Y + i.OffY - 4f, i.W + 8f, i.H + 8f));
+            }
+        }
+
+        // the issues on the map: a marker on the station (a ring that stays until it is fixed), a callout for the few that matter most, and the way a technician comes
         void DrawIssues(Graphics g)
         {
             double now = Secs();
@@ -250,79 +315,109 @@ namespace ChargeLock
                     if (done.Count > 1) g.DrawLines(Ink.P(Pal.Af(0.95, Pal.Violet), 2.4f), done.ToArray());
                     PointF[] tri = { new PointF(dp.X, dp.Y - 7f), new PointF(dp.X + 6f, dp.Y + 5f), new PointF(dp.X - 6f, dp.Y + 5f) };
                     g.FillPolygon(Ink.B(Pal.Af(0.9, Pal.Muted)), tri);
-                    if (On(dp, 100f)) Ink.T(g, "DEPOT  " + Clip(d.Title, 14), look.Tiny, Pal.Af(0.8, Pal.Muted), dp.X + 9f, dp.Y - 7f);
+                    if (On(dp, 100f)) TextBox(g, "DEPOT " + Clip(d.Title, 14), look.Lab, Pal.Af(0.9, Pal.Muted), dp.X + 9f, dp.Y - 7f, 1f);
                     g.FillRectangle(Ink.B(Pal.Violet), tp.X - 4.5f, tp.Y - 4.5f, 9f, 9f);
                     g.DrawRectangle(Ink.P(Pal.White, 1.2f), tp.X - 4.5f, tp.Y - 4.5f, 9f, 9f);
-                    if (i.State == 3) Ink.T(g, "ETA " + Span(Math.Max(1.0, i.Dur - (now - i.StateT0))), look.Tiny, Pal.Violet, tp.X + 8f, tp.Y - 6f);
+                    if (i.State == 3) TextBox(g, "ETA " + Span(Math.Max(1.0, i.Dur - (now - i.StateT0))), look.Tiny, Pal.Violet, tp.X + 8f, tp.Y - 6f, 1f);
                 }
             }
-            foreach (Issue i in issues)
+            // the callouts go to the newest that are still open, at most four at a time
+            List<Issue> byNew = new List<Issue>(issues);
+            byNew.Sort(delegate (Issue a, Issue b2) { int c1 = a.State == 5 ? 1 : 0, c2 = b2.State == 5 ? 1 : 0; if (c1 != c2) return c1.CompareTo(c2); int s1 = SevOf(a), s2 = SevOf(b2); return s1 != s2 ? s2.CompareTo(s1) : b2.Born.CompareTo(a.Born); });
+            int callouts = 0;
+            foreach (Issue i in byNew)
             {
                 Site st = s.Sites[i.Site]; PointF p = S(st.X, st.Y);
                 if (!On(p, 40f)) continue;
-                Color c = StateColor(i.State);
-                double age = now - i.StateT0;
-                float pulse = (float)(0.5 + 0.5 * Math.Sin(now * 5.0 + i.Id));
-                float r = (12f + (i.State == 5 ? (float)Math.Min(1.0, age / 0.7) * 16f : 3f * pulse)) * ms;
+                int sv = SevOf(i); Color c = Sev.Col(sv);
+                double age = now - i.StateT0, since = now - i.Born;
+                float pulse = (float)(0.5 + 0.5 * Math.Sin(now * 4.0 + i.Id));
+                float r = (11f + (i.State == 5 ? (float)Math.Min(1.0, age / 0.7) * 14f : 2.5f * pulse)) * ms;
                 float al = i.State == 5 ? (float)(1.0 - Pal.Smooth((float)((age - 2.8) / 1.7))) : 1f;
                 if (al < 0.03f) continue;
-                g.FillEllipse(Ink.B(Pal.Af(0.16 * al, c)), p.X - r, p.Y - r, r * 2f, r * 2f);
-                g.DrawEllipse(Ink.P(Pal.Af(al, c), 2.2f), p.X - r, p.Y - r, r * 2f, r * 2f);
-                if (i.State == 5) { g.DrawLine(Ink.P(Pal.Af(al, Pal.Free), 3f), p.X - 5f, p.Y, p.X - 1f, p.Y + 4f); g.DrawLine(Ink.P(Pal.Af(al, Pal.Free), 3f), p.X - 1f, p.Y + 4f, p.X + 6f, p.Y - 5f); }
-                // the label, where there is room
-                string l1 = "#" + i.Id + "  " + i.Kind, l2 = StateText[i.State] + "  //  " + i.Step;
-                SizeF s1 = g.MeasureString(l1, look.Small), s2 = g.MeasureString(l2, look.Tiny);
-                float bw = Math.Max(s1.Width, s2.Width) + 22f, bh = s1.Height + s2.Height + 6f;
-                if (!i.Placed)
+                g.FillEllipse(Ink.B(Pal.Af(0.14 * al, c)), p.X - r, p.Y - r, r * 2f, r * 2f);
+                g.DrawEllipse(Ink.P(Pal.Af(al, c), 2f), p.X - r, p.Y - r, r * 2f, r * 2f);
+                // a critical one sends out a ping now and then, until it is fixed
+                if (sv >= Sev.Crit)
                 {
-                    float[][] offs = { new float[] { 24f, -40f }, new float[] { 24f, 22f }, new float[] { -24f - bw, -40f }, new float[] { -24f - bw, 22f }, new float[] { 40f, -90f }, new float[] { -40f - bw, 70f }, new float[] { 30f, 80f }, new float[] { -30f - bw, -90f } };
-                    foreach (float[] o in offs)
-                    {
-                        RectangleF rc = new RectangleF(p.X + o[0], p.Y + o[1], bw, bh);
-                        if (rc.Left < 8f || rc.Right > W - 8f || rc.Top < 8f || rc.Bottom > H - 8f) continue;
-                        bool free = true;
-                        foreach (RectangleF t in taken) if (t.IntersectsWith(rc)) { free = false; break; }
-                        if (free) { i.OffX = o[0]; i.OffY = o[1]; i.W = bw; i.H = bh; i.Placed = true; taken.Add(rc); break; }
-                    }
-                    if (!i.Placed) { Ink.T(g, "#" + i.Id, look.Tiny, Pal.Af(al, c), p.X + 8f, p.Y - r - 14f); continue; }
+                    float ph = (float)((now * 0.45 + i.Id * 0.37) % 1.0);
+                    float rp = r + ph * 30f * ms;
+                    g.DrawEllipse(Ink.P(Pal.Af(0.7 * (1f - ph), c), 1.4f), p.X - rp, p.Y - rp, rp * 2f, rp * 2f);
                 }
-                RectangleF b = new RectangleF(p.X + i.OffX, p.Y + i.OffY, Math.Max(bw, i.W), i.H);
+                if (i.State == 5) { g.DrawLine(Ink.P(Pal.Af(al, Pal.Free), 3f), p.X - 5f, p.Y, p.X - 1f, p.Y + 4f); g.DrawLine(Ink.P(Pal.Af(al, Pal.Free), 3f), p.X - 1f, p.Y + 4f, p.X + 6f, p.Y - 5f); }
+                // the callout, if there is still a place for it
+                bool show = (i.State < 5 || age < 3.5) && callouts < 4;
+                if (!show) i.Placed = false;              // only four callouts at a time; the others give back their room
+                if (show && !i.Placed)
+                {
+                    float bw = Math.Max(250f, g.MeasureString("#" + i.Id + "  " + Clip(i.Kind, 38), look.Tiny).Width + 72f), bh = 42f;
+                    if (!PlaceCallout(i, p, bw, bh)) show = false;
+                }
+                if (show) callouts++;
+                if (!show)
+                {
+                    if (i.State < 5) TextBox(g, "#" + i.Id, look.Lab, Pal.Af(al, c), p.X + r + 3f, p.Y - 7f, 1f);
+                    continue;
+                }
+                RectangleF b = new RectangleF(p.X + i.OffX, p.Y + i.OffY, i.W, i.H);
                 float ex = i.OffX > 0f ? b.X : b.Right, ey = b.Y + b.Height / 2f;
-                g.DrawLine(Ink.P(Pal.Af(0.7 * al, c), 1.2f), p.X, p.Y, ex, ey);
-                Hud.Panel(g, b, c, al, 8f);
-                Ink.T(g, l1, look.Small, Pal.Af(al, Pal.Pale), b.X + 12f, b.Y + 2f);
-                Ink.T(g, l2, look.Tiny, Pal.Af(al, c), b.X + 12f, b.Y + 4f + s1.Height);
+                float fade = (float)Pal.Smooth((float)(since / 0.4)) * al;
+                g.DrawLine(Ink.P(Pal.Af(0.7 * fade, c), 1.2f), p.X, p.Y, ex, ey);
+                Hud.Panel(g, b, c, fade, 8f);
+                Ui.SevTag(g, look, sv, b.X + 12f, b.Y + 5f, fade);
+                Ink.T(g, "#" + i.Id + "  " + Clip(i.Kind, 38), look.Tiny, Pal.Af(fade, Pal.Pale), b.X + 54f, b.Y + 5f);
+                string l2 = StateText[i.State] + (i.State == 3 ? "  ETA " + Span(Math.Max(1.0, i.Dur - age)) : i.State == 5 ? "" : "  " + Clip(i.Step, 24));
+                Ink.T(g, Clip(l2, 46), look.Lab, Pal.Af(fade, c), b.X + 54f, b.Y + 23f);
             }
         }
 
-        // the panel on the right: what is open, how it is going, how it is being fixed
+        // the panel on the right: what is open and how serious it is, how it is being fixed, and what has just been solved
         void DrawOpsPanel(Graphics g)
         {
-            float w = 430f, x = W - 36f - w, y = 376f, rh = 25f;
-            int rows = 8;
-            float h = 92f + rows * rh;
-            Hud.Panel(g, x, y, w, h, Pal.Cyan, 1.0, 14f);
+            RectangleF pr = rInc;
+            float x = pr.X, y = pr.Y, w = pr.Width, rh = 22f;
+            int rows = (int)((pr.Height - 104f) / rh);
+            Hud.Panel(g, x, y, w, pr.Height, Pal.Cyan, 1.0, 14f);
             Hud.Title(g, look.Tiny, "INCIDENT RESPONSE", Pal.Cyan, x + 12f, y + 8f, w, 1.0);
-            int open = 0; foreach (Issue i in issues) if (i.State < 5) open++;
+            int crit, warn, info; OpenCounts(out crit, out warn, out info);
+            Ui.Tag(g, look.Lab, "CRIT " + crit, Sev.Col(Sev.Crit), x + w - 14f - 3f * 46f, y + 8f, 44f, crit > 0 ? 1.0 : 0.45);
+            Ui.Tag(g, look.Lab, "WARN " + warn, Sev.Col(Sev.Warn), x + w - 14f - 2f * 46f, y + 8f, 44f, warn > 0 ? 1.0 : 0.45);
+            Ui.Tag(g, look.Lab, "INFO " + info, Sev.Col(Sev.Info), x + w - 14f - 46f, y + 8f, 44f, info > 0 ? 1.0 : 0.45);
             double med = 0.0;
-            if (fixTimes.Count > 0) { List<double> c = new List<double>(fixTimes); c.Sort(); med = c[c.Count / 2]; }
+            if (fixTimes.Count > 0) { List<double> c0 = new List<double>(fixTimes); c0.Sort(); med = c0[c0.Count / 2]; }
             int solved = solvedByCode + solvedByTech;
-            Ink.T(g, "OPEN " + open + "   SOLVED " + solved + "   BY THE CODE " + (solved > 0 ? (int)(100.0 * solvedByCode / solved) : 100) + "%   MEDIAN FIX " + Span(med), look.Tiny, Pal.Pale, x + 12f, y + 28f);
-            float bw = w - 24f; float codeW = solved > 0 ? bw * solvedByCode / solved : bw;
-            g.FillRectangle(Ink.B(Pal.Af(0.9, Pal.Cyan)), x + 12f, y + 48f, codeW, 5f);
-            g.FillRectangle(Ink.B(Pal.Af(0.9, Pal.Violet)), x + 12f + codeW, y + 48f, bw - codeW, 5f);
-            Ink.T(g, "CODE", look.Tiny, Pal.Cyan, x + 12f, y + 56f); Ink.R(g, "TECHNICIANS", look.Tiny, Pal.Violet, x + w - 12f, y + 56f);
+            int techs = 0; foreach (Issue i in issues) if ((i.State == 3 || i.State == 4)) techs++;
+            Ink.T(g, "SOLVED " + solved + "   MEDIAN FIX " + Span(med) + "   MTTR " + (s.MttrMin > 0 ? Ui.N0(s.MttrMin) + " MIN" : "-") + "   TECHNICIANS " + techs + "/3", look.Lab, Pal.Muted, x + 14f, y + 32f);
+            float bw = w - 28f; float codeW = solved > 0 ? bw * solvedByCode / solved : bw;
+            g.FillRectangle(Ink.B(Pal.Af(0.9, Pal.Cyan)), x + 14f, y + 50f, codeW, 4f);
+            g.FillRectangle(Ink.B(Pal.Af(0.9, Pal.Violet)), x + 14f + codeW, y + 50f, bw - codeW, 4f);
+            Ink.T(g, "BY THE CODE " + (solved > 0 ? (int)(100.0 * solvedByCode / solved) : 100) + "%", look.Lab, Pal.Cyan, x + 14f, y + 57f);
+            Ink.R(g, "BY TECHNICIANS " + (solved > 0 ? 100 - (int)(100.0 * solvedByCode / solved) : 0) + "%", look.Lab, Pal.Violet, x + w - 14f, y + 57f);
+            float hy = y + 78f;
+            float cSev = x + 24f, cId = x + 60f, cSite = x + 102f, cType = x + 184f, cState = x + w - 54f;
+            Ink.T(g, "SEV", look.Lab, Pal.Muted, cSev, hy); Ink.T(g, "ID", look.Lab, Pal.Muted, cId, hy); Ink.T(g, "CHARGE POINT", look.Lab, Pal.Muted, cSite, hy); Ink.T(g, "TYPE", look.Lab, Pal.Muted, cType, hy);
+            Ink.R(g, "STATE", look.Lab, Pal.Muted, cState, hy); Ink.R(g, "AGE", look.Lab, Pal.Muted, x + w - 14f, hy);
+            g.DrawLine(Ink.P(Pal.Af(0.3, Pal.Muted), 1f), x + 12f, hy + 15f, x + w - 12f, hy + 15f);
             List<Issue> list = new List<Issue>(issues);
-            list.Sort(delegate (Issue a, Issue b2) { int c1 = a.State == 5 ? 1 : 0, c2 = b2.State == 5 ? 1 : 0; return c1 != c2 ? c1.CompareTo(c2) : a.Born.CompareTo(b2.Born); });
+            list.Sort(delegate (Issue a, Issue b2) { int c1 = a.State == 5 ? 1 : 0, c2 = b2.State == 5 ? 1 : 0; if (c1 != c2) return c1.CompareTo(c2); int s1 = SevOf(a), s2 = SevOf(b2); return s1 != s2 ? s2.CompareTo(s1) : a.Born.CompareTo(b2.Born); });
             double now = Secs();
             for (int k = 0; k < rows && k < list.Count; k++)
             {
-                Issue i = list[k]; float ry = y + 76f + k * rh; Color c = StateColor(i.State);
-                g.FillRectangle(Ink.B(c), x + 12f, ry + 2f, 4f, rh - 8f);
-                Ink.T(g, "#" + i.Id + "  " + Clip(s.Sites[i.Site].Id, 10) + "  " + Clip(i.Type == 0 ? "FAULT" : i.Type == 1 ? "QUEUE" : "LIMIT", 6), look.Small, Pal.Pale, x + 24f, ry);
-                Ink.R(g, StateText[i.State] + "  " + Span(now - i.Born), look.Tiny, c, x + w - 12f, ry + 2f);
+                Issue i = list[k]; float ry = hy + 20f + k * rh; int sv = SevOf(i); Color c = Sev.Col(sv);
+                double born = now - i.Born;
+                float slide = (float)(1.0 - Pal.Smooth((float)(born / 0.45))) * 60f;
+                double al = Pal.Smooth((float)(born / 0.3));
+                double fl = Ui.Flash(born);
+                if (fl > 0.01) g.FillRectangle(Ink.B(Pal.Af(0.22 * fl, c)), x + 12f, ry - 2f, w - 24f, rh - 2f);
+                g.FillRectangle(Ink.B(Pal.Af(al, c)), x + 14f + slide, ry, 4f, rh - 6f);
+                Ink.T(g, Sev.Tag(sv), look.Lab, Pal.Af(al, c), cSev + slide, ry + 1f);
+                Ink.T(g, "#" + i.Id, look.Small, Pal.Af(al, Pal.Pale), cId + slide, ry);
+                Ink.T(g, Clip(s.Sites[i.Site].Id, 8) + (i.Conn >= 0 ? "*" + (i.Conn + 1) : ""), look.Small, Pal.Af(al, Pal.Pale), cSite + slide, ry);
+                Ink.T(g, TypeName(i), look.Lab, Pal.Af(al, Pal.Muted), cType + slide, ry + 1f);
+                Ink.R(g, StateText[i.State].Replace("TECHNICIAN ", "TECH. "), look.Lab, Pal.Af(al, c), cState + slide, ry + 1f);
+                Ink.R(g, Span(now - i.Born), look.Lab, Pal.Af(al, Pal.Muted), x + w - 14f, ry + 1f);
             }
-            if (list.Count == 0) Ink.T(g, "NOTHING OPEN", look.Small, Pal.Muted, x + 24f, y + 76f);
+            if (list.Count == 0) Ink.T(g, "NOTHING OPEN", look.Small, Pal.Muted, x + 24f, hy + 22f);
         }
     }
 }

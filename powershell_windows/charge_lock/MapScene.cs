@@ -94,6 +94,7 @@ namespace ChargeLock
             Ladder = lad.ToArray();
             baseLevel = Bake(0f, 0f, 1f, W / 2f, H / 2f, 0.2f);
             camAx = W / 2f; camAy = H / 2f;
+            Layout();
         }
 
         double Secs() { return (DateTime.UtcNow - f.Started).TotalSeconds; }
@@ -196,6 +197,7 @@ namespace ChargeLock
             camLast = now; camReady = true;
             Direct();
             StepBake();
+            SetViewBounds();
             StepAlerts();
             StepOps();
             // each channel is a critically damped spring toward where the director wants it, so every move eases in and out
@@ -220,6 +222,13 @@ namespace ChargeLock
                 camAx = W / 2f; camAy = H / 2f;
             }
             StepHubTrace(now);
+        }
+
+        void SetViewBounds()
+        {
+            float kk = camZ * k0;
+            vx0 = camFx + (0f - camAx) / kk - 40f; vx1 = camFx + (W - camAx) / kk + 40f;
+            vy1 = camFy + (camAy - 0f) / kk + 40f; vy0 = camFy - (H - camAy) / kk - 40f;
         }
 
         // Pulling out: the camera first rises straight up from where it is, and only slides toward the middle of the city once it is high enough,
@@ -698,16 +707,10 @@ namespace ChargeLock
             g.CompositingMode = CompositingMode.SourceOver;
             DrawLand(g);
             float kk = camZ * k0;
-            vx0 = camFx + (0f - camAx) / kk - 40f; vx1 = camFx + (W - camAx) / kk + 40f;
-            vy1 = camFy + (camAy - 0f) / kk + 40f; vy0 = camFy - (H - camAy) / kk - 40f;
+            SetViewBounds();
             taken.Clear();
-            taken.Add(new RectangleF(30f, 30f, 600f, 250f));                    // the lock message
-            taken.Add(new RectangleF(W - 470f, 26f, 440f, 70f));                // the clock and camera
-            taken.Add(new RectangleF(W - 480f, 100f, 460f, cur != null && (cur.Kind == VHub || cur.Kind == VFollow) ? 560f : 330f));   // the card for the view
-            taken.Add(new RectangleF(W - 480f, H - 250f, 460f, 220f));          // the network box
-            taken.Add(new RectangleF(W - 480f, 370f, 460f, 304f));              // the incident response panel
-            taken.Add(new RectangleF(30f, H - 36f - (9 * 19 + 50) - 36f, 790f, 9 * 19 + 90));   // the live events
-            taken.Add(new RectangleF((640f + (W - 480f)) / 2f - 330f, 30f, 660f, 100f));        // the title of the view
+            ReservePanels();                                                    // the panels at the edges and the callouts that are placed
+            if (cur != null && (cur.Kind == VHub || cur.Kind == VFollow)) taken.Add(new RectangleF(W - 480f, 100f, 460f, 560f));   // the card of the driver
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Part(0, g, delegate { DrawGlow(g); });
             Part(1, g, delegate { DrawRoutes(g, kk); });
@@ -722,9 +725,11 @@ namespace ChargeLock
             Part(9, g, delegate { DrawTitle(g); });
             Part(10, g, delegate { DrawViewCard(g); });
             Part(17, g, delegate { DrawOpsPanel(g); });
+            Part(18, g, delegate { DrawOperators(g); });
             Part(11, g, delegate { DrawScale(g, kk); });
             Part(12, g, delegate { f.DrawLockBox(g); });
-            Part(13, g, delegate { f.DrawFeed(g, s.Feed, "CHARGING  //  LIVE EVENTS", 36, H - 36 - (9 * 19 + 50), 760, 9); });
+            Part(19, g, delegate { DrawStrip(g); });
+            Part(13, g, delegate { DrawTicker(g); });
             Part(14, g, delegate { DrawNetwork(g); });
             Part(15, g, delegate { f.DrawHud(g); });
         }
@@ -863,7 +868,7 @@ namespace ChargeLock
                 float r = (6f + 1.9f * (float)Math.Sqrt(st.Cn.Length)) * ms;
                 DrawStationMarker(g, st, p, r);
                 rank++;
-                bool label = (zn > 1.9f && st.Cn.Length >= 2 && rank <= 120) || zn > 3.5f || (rank <= 6) || (st.Cn.Length >= 12 && zn > 0.9f && rank <= 40) || followed;
+                bool label = zn > 1.5f && ((zn > 1.9f && st.Cn.Length >= 2 && rank <= 120) || zn > 3.5f || followed);
                 if (label)
                 {
                     string nm = (zn > 1.5f || rank <= 6 || st.Cn.Length >= 12 ? Clip(st.Title, 24) + "  " : "") + st.Busy + "/" + st.Cn.Length + "  " + (int)st.LoadKw + " KW" + (st.QN > 0 ? "  Q" + st.QN : "");
@@ -942,9 +947,9 @@ namespace ChargeLock
                 double a = (now - pl.T0).TotalSeconds / 2.6;
                 if (a < 0 || a > 1) continue;
                 PointF p = S(st.X, st.Y);
-                float r = (10f + (float)a * 60f) * ms * (zn > 6f ? 0.4f : 1f);
+                float r = (8f + (float)a * 36f) * ms * (zn > 6f ? 0.4f : 1f);
                 Color pc = pl.Kind == 0 ? Pal.Free : Pal.Charging;
-                g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.8, pc), 1.6f), p.X - r, p.Y - r, r * 2f, r * 2f);
+                g.DrawEllipse(Ink.P(Pal.Af((1.0 - a) * 0.6, pc), 1.2f), p.X - r, p.Y - r, r * 2f, r * 2f);
             }
         }
 
@@ -957,13 +962,13 @@ namespace ChargeLock
         {
             float k = camZ * k0;
             foreach (List<RectangleF> l in carDots) l.Clear();
-            float basic = kk > 0.3f ? 3.6f : 2.8f;
+            float basic = kk > 0.3f ? 3.0f : 2.0f;
             foreach (Car m in s.Cars)
             {
                 if (m.X < vx0 || m.X > vx1 || m.Y < vy0 || m.Y > vy1) continue;
                 if (m.State == 4 && kk < 0.75f) continue;                    // charging: the station marker shows it
                 float sx = camAx + k * (m.X - camFx), sy = camAy - k * (m.Y - camFy);
-                float sz = m.State == 1 ? 5.4f : m.State == 0 ? basic : 4.4f;
+                float sz = m.State == 1 ? 4.2f : m.State == 0 ? basic : 4.4f;
                 carDots[m.State].Add(new RectangleF(sx - sz / 2f, sy - sz / 2f, sz, sz));
             }
             // a short streak behind each driver that is moving: from far away this is what shows that anything moves
@@ -979,11 +984,11 @@ namespace ChargeLock
                 }
                 SmoothingMode sm0 = g.SmoothingMode;
                 g.SmoothingMode = SmoothingMode.HighSpeed;
-                if (tail0.PointCount > 1) g.DrawPath(Ink.P(Pal.Af(0.45, Color.FromArgb(140, 175, 220)), 1.2f), tail0);
+                if (tail0.PointCount > 1) g.DrawPath(Ink.P(Pal.Af(0.22, Color.FromArgb(140, 175, 220)), 1.0f), tail0);
                 if (tail1.PointCount > 1) g.DrawPath(Ink.P(Pal.Af(0.8, Pal.Cyan), 1.6f), tail1);
                 g.SmoothingMode = sm0;
             }
-            Color[] col = { Pal.Af(0.75, Color.FromArgb(140, 175, 220)), Pal.Cyan, Pal.Queued, Pal.Plugging, Pal.Charging, Pal.Af(0.9, Pal.Free) };
+            Color[] col = { Pal.Af(0.34, Color.FromArgb(140, 175, 220)), Pal.Af(0.9, Pal.Cyan), Pal.Queued, Pal.Plugging, Pal.Charging, Pal.Af(0.9, Pal.Free) };
             SmoothingMode sm = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.HighSpeed;
             for (int i = 0; i < carDots.Length; i++) if (carDots[i].Count > 0) g.FillRectangles(Ink.B(col[i]), carDots[i].ToArray());
@@ -1043,7 +1048,7 @@ namespace ChargeLock
             float m = nice[nice.Length - 1];
             foreach (float n in nice) if (n * kk >= 90f) { m = n; break; }
             float px = m * kk;
-            float x = 36f + 20f, y = H - 36f - (9 * 19 + 50) - 24f;
+            float x = 36f + 20f, y = rTick.Y - 24f;
             Pen p = Ink.P(Pal.Af(0.75, Pal.Pale), 1.5f);
             g.DrawLine(p, x, y, x + px, y);
             g.DrawLine(p, x, y - 4f, x, y + 4f);
@@ -1054,7 +1059,7 @@ namespace ChargeLock
         // the title of the view, top middle, for the first few seconds of it
         void DrawTitle(Graphics g)
         {
-            if (cur == null || phase == 1) return;
+            if (cur == null || phase == 1 || cur.Kind == VAll) return;
             double age = Secs() - viewT0;
             if (age < 0 || age > 7.5) return;
             float a = Pal.Smooth((float)(age / 0.8)) * (1f - Pal.Smooth((float)((age - 6.0) / 1.5)));
