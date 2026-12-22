@@ -163,3 +163,10 @@ The map is read, the road network built, the 23,599 charge points placed and hal
 background (about 15 seconds) while every display shows a loading screen: the country coming together, a dot for every
 charge point as it is placed, a sweep, and how far it has got. Waking the screen during that locks Windows as usual.
 The pictures of the map for the camera dives are painted by a thread of their own, so the screen never waits for one.
+
+## Activity all over the country
+
+The drivers on the map start in the cities (next to the buildings) and spread over the whole country, one cell of roads as
+likely as the next, so Valais, Graubuenden, central Switzerland and Ticino have drivers on the road too. The rings and glows on
+the map are shared out a few to a cell, the busiest first, so the middle and the south light up as much as the cities, and a
+session at a station with few stations around it is shown as a ring more often than one in a city.

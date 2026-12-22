@@ -61,6 +61,7 @@ namespace HackerLock
         public static double Now;
         public static readonly List<Incident> Active = new List<Incident>();
         public static List<FieldAsset>[] Pool;
+        public static int WatchA = -1, WatchB = -1;       // the places the camera is in or on its way to (set by the scene): a field site slot is not given a new place while it is watched
         public static readonly List<string> Log = new List<string>();
         public static int Opened, Dismissed, Neutralised, Detained, Escaped, Lost;
         public static readonly float[] HistActive = new float[120], HistDeployed = new float[120], HistAlerts = new float[120];
@@ -87,6 +88,7 @@ namespace HackerLock
             for (int c = 0; c < n; c++)
             {
                 Pool[c] = new List<FieldAsset>();
+                if (Cities.All[c].Site) continue;
                 for (int i = 0; i < AssetsPerCity; i++)
                 {
                     FieldAsset a = new FieldAsset(); a.City = c; a.Id = Cities.All[c].Code + "-" + (i + 1).ToString("00", CultureInfo.InvariantCulture);
@@ -96,6 +98,59 @@ namespace HackerLock
             }
             nextTarget = 0;
         }
+
+        // the assets of a field site, new for every place
+        static void MakeAssets(int c)
+        {
+            List<FieldAsset> l = new List<FieldAsset>();
+            for (int i = 0; i < AssetsPerCity; i++)
+            {
+                FieldAsset a = new FieldAsset(); a.City = c; a.Id = Cities.All[c].Code + "-" + (i + 1).ToString("00", CultureInfo.InvariantCulture);
+                a.W.Car = rnd.Next(3) != 0; a.W.V = a.W.Car ? 8f : 1.3f;
+                l.Add(a);
+            }
+            Pool[c] = l;
+        }
+
+        // a free field site slot, given a new place anywhere on land: its own streets are made up for it
+        static int NewSite()
+        {
+            int best = -1; double bt = double.MaxValue;
+            for (int c = Cities.RealCount; c < Cities.All.Count; c++)
+            {
+                if (c == WatchA || c == WatchB) continue;
+                bool busy = false; foreach (Incident i in Active) if (i.City == c) { busy = true; break; }
+                if (busy) continue;
+                double t = Cities.All[c].Used ? Cities.All[c].LastUsed : -1.0;
+                if (t < bt) { bt = t; best = c; }
+            }
+            if (best < 0) return -1;
+            CityInfo ci = Cities.All[best];
+            double lon, lat; string name;
+            WorldMap.RandomPlace(rnd, out lon, out lat, out name);
+            ci.Lon = lon; ci.Lat = lat; ci.Name = name; ci.Seed = rnd.Next(); ci.Kind = rnd.Next(3);
+            string fk = Environment.GetEnvironmentVariable("HL_SITEKIND");   // test only: always this kind of place
+            if (fk != null) ci.Kind = int.Parse(fk, CultureInfo.InvariantCulture); ci.Gen++; ci.Used = true; ci.LastUsed = Now;
+            ci.Coord = Math.Abs(lat).ToString("0.0", CultureInfo.InvariantCulture) + (lat < 0 ? "S " : "N ") + Math.Abs(lon).ToString("0.0", CultureInfo.InvariantCulture) + (lon < 0 ? "W" : "E");
+            string code = name.StartsWith("NR ") ? name.Substring(3).Replace(" ", "") : "RMT";
+            ci.Code = (code + "XX").Substring(0, 2) + (char)('0' + (best - Cities.RealCount));
+            MakeAssets(best);
+            return best;
+        }
+
+        // where the next incident is: in one of the real cities, or out at some spot in the world
+        static int PickPlace()
+        {
+            if (Cities.UseSites && (Cities.OnlySites || rnd.NextDouble() < 0.65))
+            {
+                int s = NewSite();
+                if (s >= 0) return s;
+            }
+            return rnd.Next(Cities.RealCount);
+        }
+
+        // how many assets the Machine has in the places it has
+        public static int AssetTotal { get { int n = 0; for (int c = 0; c < Pool.Length; c++) if (Cities.Visible(c)) n += Pool[c].Count; return n; } }
 
         public static int Deployed { get { int d = 0; foreach (List<FieldAsset> l in Pool) foreach (FieldAsset a in l) if (a.Inc != null) d++; return d; } }
         public static int OpenCount { get { int d = 0; foreach (Incident i in Active) if (i.Open) d++; return d; } }
@@ -119,7 +174,9 @@ namespace HackerLock
             i.Kind = kind ?? k[rnd.Next(k.Length)];
             i.Name = Intel.NewName(); i.Num = Intel.NewNumber(); i.Cls = sev >= 3 ? 2 : 1;
             i.Fp = rnd.NextDouble() < 0.22; i.Flees = sev >= 2 && rnd.NextDouble() < 0.4; i.Armed = sev >= 3 && rnd.NextDouble() < 0.55;
-            i.Needed = sev == 1 ? 1 : sev == 2 ? 1 + rnd.Next(2) : sev == 3 ? 2 : 2 + rnd.Next(2);
+            // one asset is usually enough; the more serious, the more often it takes more (and any one of them can still ask for backup on site)
+            double nr = rnd.NextDouble();
+            i.Needed = sev <= 2 ? 1 : sev == 3 ? (nr < 0.75 ? 1 : 2) : (nr < 0.5 ? 1 : nr < 0.88 ? 2 : 3);
             i.Bias = (float)(rnd.NextDouble() * 3.5); i.State = 0; i.T0 = Now; i.Dur = Rnd(4, 8); i.Born = Now; i.LastSeen = Now - rnd.Next(30);
             i.X = x; i.Y = y;
             i.Compare = i.Fp ? Rnd(0.2, 0.55) : Rnd(0.93, 0.995);
@@ -213,6 +270,15 @@ namespace HackerLock
                 TryAssign(i);
                 return;
             }
+            if (i.Team.Count == 1 && i.Needed == 1 && i.Sev >= 2 && !i.Fleeing && rnd.NextDouble() < 0.2)
+            {
+                i.Needed = 2;
+                Say("[" + CityOf(i) + "] " + i.Team[0].Id + " ON SITE  " + i.Tag + " NOT ALONE  BACKUP REQUESTED");
+                Enter(i, 3, 0); i.Line = i.Team[0].Id + " NEEDS BACKUP";
+                foreach (FieldAsset a in i.Team) a.ArriveAt = Now;
+                TryAssign(i);
+                return;
+            }
             if (i.Flees && i.Tries < 2 && rnd.NextDouble() < 0.6)
             {
                 i.Tries++; i.Fleeing = true; Escaped++;
@@ -240,9 +306,9 @@ namespace HackerLock
             else if (now >= nextSpawn && OpenCount < target)
             {
                 nextSpawn = now + Rnd(5, 17);
-                int city = rnd.Next(Cities.All.Count);
+                int city = PickPlace();
                 Spawn(city, 1 + (int)(Math.Pow(rnd.NextDouble(), 0.8) * 4), null, Rnd(700, CityMap.MW - 700), Rnd(500, CityMap.MH - 500));
-                if (rnd.NextDouble() < 0.1 && Cities.All.Count > 0) { surgeCity = city; surgeLeft = 1 + rnd.Next(3); nextSurge = now + Rnd(3, 6); Say("[" + Cities.All[city].Code + "] COORDINATED ACTIVITY IN THE CITY"); }
+                if (rnd.NextDouble() < 0.1) { surgeCity = city; surgeLeft = 1 + rnd.Next(3); nextSurge = now + Rnd(3, 6); Say("[" + Cities.All[city].Code + "] COORDINATED ACTIVITY IN THE AREA"); }
             }
             // the more serious ones are served first
             Active.Sort(delegate (Incident a, Incident b) { int c = b.Sev.CompareTo(a.Sev); return c != 0 ? c : a.Id.CompareTo(b.Id); });

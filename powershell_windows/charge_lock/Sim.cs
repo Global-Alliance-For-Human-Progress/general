@@ -98,6 +98,7 @@ namespace ChargeLock
         public int Cap, Node;
         public bool Gen;                  // made up to fill the network (the real stations come from the map)
         public float Pop = 1f;            // how busy this place is compared with the others
+        public float PulseP = 1f / 12f;   // how often a session here is shown as a ring on the map: more where there are few stations around, so the country is not dark outside the cities
         public int VQ;                    // drivers of the network waiting for a connector here
         public int QN { get { return Queue.Count + VQ; } }
         public Conn[] Cn;
@@ -307,6 +308,10 @@ namespace ChargeLock
                 if (s.Detail) AnyDetail = true;
             }
             Sites = ok.ToArray();
+            // a ring on the map for a share of the sessions: more of them where few stations are near
+            Dictionary<long, int> dens = new Dictionary<long, int>();
+            foreach (Site q in Sites) { long k = CellKey((int)Math.Floor(q.X / 14000f), (int)Math.Floor(q.Y / 14000f)); int n0; dens.TryGetValue(k, out n0); dens[k] = n0 + 1; }
+            foreach (Site q in Sites) { int n0 = dens[CellKey((int)Math.Floor(q.X / 14000f), (int)Math.Floor(q.Y / 14000f))]; q.PulseP = Math.Max(1f / 12f, Math.Min(1f, 0.6f / (float)Math.Sqrt(n0))); }
         }
 
         void MakeConnectors(Site s)
@@ -361,9 +366,22 @@ namespace ChargeLock
             int conns = 0;
             foreach (Site s in Sites) conns += s.Cn.Length;
             int nCars = 6000;   // the drivers you see on the streets: a sample of the whole fleet
+            // where drivers start: in the cities (next to the buildings) and spread over the whole country, one cell of roads as likely as the next,
+            // so the middle and the south of the country have drivers on the road too and not only the big cities
+            carCells0.Clear();
+            foreach (int n in G.CarNodes)
+            {
+                long k = CellKey((int)Math.Floor(G.NX[n] / 10000f), (int)Math.Floor(G.NY[n] / 10000f));
+                List<int> l; if (!carCells0.TryGetValue(k, out l)) { l = new List<int>(); carCells0[k] = l; }
+                l.Add(n);
+            }
+            carCellList = new List<List<int>>(carCells0.Values);
             Cars = new Car[nCars];
             for (int i = 0; i < nCars; i++) Cars[i] = NewCar();
         }
+
+        readonly Dictionary<long, List<int>> carCells0 = new Dictionary<long, List<int>>();
+        List<List<int>> carCellList;
 
         Car NewCar()
         {
@@ -373,7 +391,12 @@ namespace ChargeLock
             m.Fac = 0.8f + (float)rnd.NextDouble() * 0.4f;
             m.Paint = rnd.Next(6);
             int start = G.CarNodes[rnd.Next(G.CarNodes.Count)];
-            if (rnd.Next(100) < 85 && City.Buildings.Count > 0)
+            if (carCellList != null && carCellList.Count > 0 && rnd.Next(100) < 62)
+            {
+                List<int> cell = carCellList[rnd.Next(carCellList.Count)];
+                start = cell[rnd.Next(cell.Count)];
+            }
+            else if (rnd.Next(100) < 85 && City.Buildings.Count > 0)
             {
                 Poly bl = City.Buildings[rnd.Next(City.Buildings.Count)];
                 int near = G.Nearest(bl.Cx, bl.Cy, 1, true);
@@ -701,7 +724,7 @@ namespace ChargeLock
                     {
                         m.State = 4; m.SessStart = SimSec; m.Frozen = true;
                         RecordStart(s, m, slot);
-                        if (!m.Net || rnd.Next(12) == 0) Pulses.Add(MakePulse(si, 0));
+                        if (!m.Net || rnd.NextDouble() < s.PulseP) Pulses.Add(MakePulse(si, 0));
                         if (!m.Net || rnd.Next(12) == 0) AddStream("[OCPP] <- StartTransaction " + s.Id + "*" + (cj + 1) + " idTag RFID-" + rnd.Next(0x100000, 0xFFFFFF).ToString("X6") + " meterStart " + rnd.Next(1000, 90000));
                         FeedLine("[OK] " + m.Plate + " PLUGGED IN AT " + Clip(s.Title, 26) + " *" + (cj + 1) + "  " + (int)Math.Round(m.Soc * 100f) + "% " + (c.Dc ? "DC" : "AC"), m.Net ? 0.04 : 0.5);
                     }
@@ -887,7 +910,7 @@ namespace ChargeLock
             int cj = Array.IndexOf(s.Cn, c);
             if (!m.Net || rnd.Next(12) == 0) AddStream("[OCPP] <- StopTransaction " + s.Id + "*" + (cj + 1) + " " + m.SessKwh.ToString("0.0", CultureInfo.InvariantCulture) + " kWh meterStop " + rnd.Next(1000, 90000));
             msgAcc += 2;
-            if (!m.Net || rnd.Next(3) == 0) Pulses.Add(MakePulse(si, 1));
+            if (!m.Net || rnd.NextDouble() < Math.Min(1f, s.PulseP * 4f)) Pulses.Add(MakePulse(si, 1));
             if (done)
             {
                 RecordDone(s, m, c);
