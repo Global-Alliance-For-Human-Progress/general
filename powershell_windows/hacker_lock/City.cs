@@ -326,15 +326,6 @@ namespace HackerLock
             return s;
         }
 
-        // something somewhere else that is clearly more urgent than what is looked at now
-        bool SomethingBetter()
-        {
-            if (focus == null) return true;
-            double mine = Interest(focus);
-            foreach (Incident i in Ops.Active) if (i != focus && i.State < 5 && Interest(i) > mine + 4.0) return true;
-            return false;
-        }
-
         void PickFocus()
         {
             Incident best = null; double bs = double.MinValue;
@@ -550,7 +541,8 @@ namespace HackerLock
                 case 0:
                     {
                         if (map == null || map.Img == null || map.Net == null) break;
-                        if (focus == null || age >= holdUntil || (focus.State == 5 && Ops.Now - focus.T0 > 2.5) || (age >= nextEval && SomethingBetter())) { nextEval = age + 2.0; PickFocus(); }
+                        // the camera stays on its incident until it is closed (State 5); only then does it look for the next one
+                        if (focus == null || (focus.State == 5 && Ops.Now - focus.T0 > 2.5)) { nextEval = age + 2.0; PickFocus(); }
                         if (phase != 0) break;
                         LiveStep(dt);
                         AimCamera();

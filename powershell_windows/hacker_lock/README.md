@@ -15,7 +15,7 @@ A Person of Interest style screensaver, built up one step at a time.
   stages: DETECTED (an unidentified signal), IDENTIFYING (placed by three cell towers, compared with the target: about one in
   five turns out not to be a threat and is dismissed), TRACKING (the number, the name, a break into their phone),
   RESPONDING (assets are sent), INTERCEPT, CLOSED. The camera goes to where the most is happening (the more serious and the
-  more urgent, the more likely) and stays 10 to 20 seconds, so it never does the same thing twice; others go on in the
+  more urgent, the more likely) and stays on it until it is closed, never leaving for something more urgent; others go on in the
   background and are listed on the left.
 - **Assets, not agencies.** Every city has six field assets (blue diamonds with names like `NYC-03`) on foot and in cars.
   The nearest free one is sent, over the real streets, with its route, a flashing light and an ETA. A serious incident needs
