@@ -2,6 +2,8 @@
 // and puts that on the screen. Step 1: every display is black with the "session locked" message in the top left
 // corner, and waking any display locks Windows.
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -140,10 +142,13 @@ namespace HackerLock
             Init(false);
             DateTime end = DateTime.UtcNow.AddSeconds(seconds);
             double lastShot = 0; int n = 0;
+            string shots = Environment.GetEnvironmentVariable("HL_SHOTS");     // test only: also save a picture at these seconds
+            List<double> shotAt = new List<double>(); if (shots != null) foreach (string q in shots.Split(',')) shotAt.Add(double.Parse(q, CultureInfo.InvariantCulture));
             while (DateTime.UtcNow < end)
             {
                 Advance();
                 double t = (DateTime.UtcNow - Started).TotalSeconds;
+                if (shotAt.Count > 0 && t >= shotAt[0]) { DrawFrame(); Frame.Save(path.Replace(".png", "_" + (int)shotAt[0] + ".png"), ImageFormat.Png); shotAt.RemoveAt(0); }
                 if (folder != null && t - lastShot >= 0.5)
                 {
                     lastShot = t;
