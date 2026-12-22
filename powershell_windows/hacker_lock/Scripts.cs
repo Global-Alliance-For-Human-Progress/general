@@ -17,6 +17,7 @@ namespace HackerLock
         public static string B(string s) { return Col("B", s); }
         public static string C(string s) { return Col("C", s); }
         public static string K(string s) { return Col("K", s); }
+        public static string M(string s) { return Col("M", s); }
         public static string W(string s) { return Col("W", s); }
         public static string Bg(char c, string s) { return "\u0001" + c + s + "\u00010"; }
     }
@@ -68,12 +69,22 @@ namespace HackerLock
         public static Node Any() { return Nodes[R.Next(Nodes.Count)]; }
     }
 
-    static class Scripts
+    static partial class Scripts
     {
         static readonly Random R = Net.R;
         delegate Sx Maker(Pane p);
-        static readonly Maker[] Makers = { Packets, HexView, Decrypt, Monitor, SysLog, Disasm, Build, Sweep, Transfer, Uplink, Stream };
+        class MK { public Maker M; public int Fam; public MK(Maker m, int fam) { M = m; Fam = fam; } }
+        // families: 0 network, 1 raw data, 2 monitors, 3 logs, 4 code, 5 progress, 6 tables and repls, 7 traces
+        static readonly MK[] Mk = {
+            new MK(Packets, 0), new MK(Sweep, 0), new MK(Connections, 0), new MK(Mtr, 0),
+            new MK(HexView, 1), new MK(Stream, 1),
+            new MK(Monitor, 2), new MK(Uplink, 2), new MK(Gpu, 2), new MK(Bandwidth, 2), new MK(Vmstat, 2),
+            new MK(SysLog, 3), new MK(Journal, 3), new MK(Dmesg, 3), new MK(DockerLogs, 3),
+            new MK(Disasm, 4), new MK(CodeView, 4), new MK(GitDiff, 4),
+            new MK(Decrypt, 5), new MK(Transfer, 5), new MK(Build, 5),
+            new MK(SqlQuery, 6), new MK(IPython, 6), new MK(Strace, 7) };
         static readonly Dictionary<Pane, int> current = new Dictionary<Pane, int>();
+        static readonly List<int> recent = new List<int>();
         const string Ps = "`Gkali@hackbox`0:`B~/ops`0$ ";
 
         static double Rd(double a, double b) { return a + R.NextDouble() * (b - a); }
@@ -82,15 +93,31 @@ namespace HackerLock
         static string Ip() { return Net.Prefix + Ri(2, 250); }
         static string Pick(params string[] a) { return a[R.Next(a.Length)]; }
 
+        // the next session of a pane: not one that is running in any pane, not one of the last few, and from a family that is not
+        // already on the screen if there is a choice
         public static void Start(Pane p, bool clear)
         {
             Net.Init();
-            int idx;
-            List<int> free = new List<int>();
-            for (int i = 0; i < Makers.Length; i++) { bool used = false; foreach (int v in current.Values) if (v == i) used = true; if (!used) free.Add(i); }
-            idx = free.Count > 0 ? free[R.Next(free.Count)] : R.Next(Makers.Length);
+            current.Remove(p);
+            int idx = -1;
+            for (int pass = 0; pass < 3 && idx < 0; pass++)
+            {
+                List<int> best = new List<int>(); int bestScore = int.MaxValue;
+                for (int i = 0; i < Mk.Length; i++)
+                {
+                    if (current.ContainsValue(i)) continue;
+                    if (pass == 0 && recent.Contains(i)) continue;
+                    if (pass == 1 && recent.IndexOf(i) >= recent.Count - 3 && recent.Contains(i)) continue;
+                    int score = 0; foreach (int v in current.Values) if (Mk[v].Fam == Mk[i].Fam) score++;
+                    if (score < bestScore) { bestScore = score; best.Clear(); }
+                    if (score == bestScore) best.Add(i);
+                }
+                if (best.Count > 0) idx = best[R.Next(best.Count)];
+            }
+            if (idx < 0) idx = R.Next(Mk.Length);
             current[p] = idx;
-            Sx s = Makers[idx](p);
+            recent.Add(idx); while (recent.Count > 10) recent.RemoveAt(0);
+            Sx s = Mk[idx].M(p);
             List<Act> list = new List<Act>();
             if (clear)
             {
@@ -219,14 +246,14 @@ namespace HackerLock
                 int mn = (int)(mem / 31.2 * (cols - 24));
                 o.Add("Mem" + T.B("[") + T.G(new string('|', mn)) + T.Y(new string('|', 2)) + new string(' ', Math.Max(0, cols - 6 - 11 - 2 - mn)) + T.K(mem.ToString("0.00", CultureInfo.InvariantCulture) + "G/31.2G") + T.B("]"));
                 o.Add("Tasks: " + T.W("211") + ", " + T.W("1043") + " thr; " + T.G("4") + " running  Load: " + T.W("3.12 2.88 2.41") + "  Up: " + T.W("12d 03:41"));
-                o.Add(T.Bg('g', "`k" + "  PID USER      PRI  NI  VIRT   RES   SHR S CPU%-MEM%   TIME+  Command".PadRight(cols)));
+                o.Add(T.Bg('g', "`k" + "  PID USER    PRI  VIRT   RES S  CPU% MEM%     TIME+ Command".PadRight(cols)));
                 for (int i = 0; i < cmds.Length; i++) cpu[i] = Math.Max(0, Math.Min(399, cpu[i] + Rd(-8, 8)));
                 List<int> order = new List<int>(); for (int i = 0; i < cmds.Length; i++) order.Add(i);
                 order.Sort(delegate (int a, int b) { return cpu[b].CompareTo(cpu[a]); });
                 foreach (int i in order)
                 {
                     if (o.Count >= rows - 1) break;
-                    o.Add(pid[i].ToString().PadLeft(5) + " " + "kali".PadRight(9) + " 20   0 " + (1 + i % 5).ToString("0.0").PadLeft(5) + "G " + (300 + i * 41).ToString().PadLeft(5) + "M " + (12000 + i * 33).ToString().PadLeft(5) + " " + (cpu[i] > 5 ? T.G("R") : "S") + " " + (cpu[i] > 5 ? T.G(cpu[i].ToString("0.0", CultureInfo.InvariantCulture).PadLeft(5)) : cpu[i].ToString("0.0", CultureInfo.InvariantCulture).PadLeft(5)) + " " + ((i * 1.7) % 9).ToString("0.0").PadLeft(5) + " " + ("1:" + (10 + i * 3).ToString("00") + "." + Ri(10, 99)).PadLeft(9) + " " + cmds[i].Substring(0, Math.Min(cmds[i].Length, Math.Max(8, cols - 69))));
+                    o.Add(pid[i].ToString().PadLeft(5) + " " + "kali".PadRight(6) + " 20 " + (1 + i % 5).ToString("0.0").PadLeft(4) + "G " + (300 + i * 41).ToString().PadLeft(4) + "M " + (cpu[i] > 5 ? T.G("R") : "S") + " " + (cpu[i] > 5 ? T.G(cpu[i].ToString("0.0", CultureInfo.InvariantCulture).PadLeft(5)) : cpu[i].ToString("0.0", CultureInfo.InvariantCulture).PadLeft(5)) + " " + ((i * 1.7) % 9).ToString("0.0").PadLeft(4) + " " + ("1:" + (10 + i * 3).ToString("00") + "." + Ri(10, 99)).PadLeft(8) + " " + cmds[i].Substring(0, Math.Min(cmds[i].Length, Math.Max(6, cols - 52))));
                 }
                 while (o.Count < rows - 1) o.Add("");
                 o.Add(T.W("F1") + T.Bg('c', "`kHelp  ") + T.W("F2") + T.Bg('c', "`kSetup ") + T.W("F3") + T.Bg('c', "`kSearch") + T.W("F4") + T.Bg('c', "`kFilter") + T.W("F5") + T.Bg('c', "`kTree  ") + T.W("F6") + T.Bg('c', "`kSortBy") + T.W("F9") + T.Bg('c', "`kKill  ") + T.W("F10") + T.Bg('c', "`kQuit"));
@@ -248,11 +275,13 @@ namespace HackerLock
                 "sshd[{P}]: pam_unix(sshd:session): session opened for user deploy(uid=1001) by (uid=0)", "CRON[{P}]: (root) CMD (/usr/local/bin/rotate-shards.sh)",
                 "kernel: [{U}] eth0: Link is Up - 10Gbps/Full - flow control rx/tx", "systemd[1]: logrotate.service: Deactivated successfully.", "dhclient[{P}]: DHCPREQUEST for {IP} on eth0 to 10.10.0.1 port 67",
                 "ntpd[{P}]: adjusting local clock by -0.000412s", "postgres[{P}]: [{Q}-1] LOG:  checkpoint starting: time", "postgres[{P}]: [{Q}-2] LOG:  checkpoint complete: wrote 412 buffers (2.5%)",
-                "kernel: [{U}] audit: type=1400 audit({U}:{N}): apparmor=\"ALLOWED\" operation=\"open\" profile=\"snap.core\"", "systemd[1]: Starting Daily apt download activities...", "dockerd[{P}]: time=\"{Y}\" level=info msg=\"ignoring event\" module=libcontainerd" };
-            int count = Ri(90, 200);
+                "kernel: [{U}] audit: type=1400 audit({U}:{N}): apparmor=\"ALLOWED\" operation=\"open\" profile=\"snap.core\"", "systemd[1]: Starting Daily apt download activities...", "dockerd[{P}]: time=\"{Y}\" level=info msg=\"ignoring event\" module=libcontainerd",
+                "systemd[1]: Reloading.", "kernel: [{U}] TCP: out of memory -- consider tuning tcp_mem", "sudo: deploy : TTY=pts/2 ; PWD=/srv/store ; USER=root ; COMMAND=/usr/bin/systemctl restart relay", "systemd-resolved[{P}]: Using degraded feature set UDP instead of UDP+EDNS0 for DNS server 10.10.0.2.", "kernel: [{U}] nf_conntrack: expectation table full", "snapd[{P}]: storehelpers.go:769: cannot refresh: snap has no updates available", "smartd[{P}]: Device: /dev/nvme0, SMART Usage Attribute: 194 Temperature_Celsius changed from 61 to 63", "rsyslogd: [origin software=\"rsyslogd\" swVersion=\"8.2112.0\"] rsyslogd was HUPed", "chronyd[{P}]: Selected source 10.10.0.4", "kernel: [{U}] Out of memory: Killed process {P} (worker) total-vm:2412044kB" };
+            int count = Ri(45, 90);
+            Cycle cy = new Cycle(msgs.Length);
             for (int i = 0; i < count; i++)
             {
-                string m = msgs[R.Next(msgs.Length)];
+                string m = msgs[cy.Next()];
                 m = m.Replace("{N}", Ri(1000, 99999).ToString()).Replace("{P}", Ri(500, 60000).ToString()).Replace("{IP}", Ip()).Replace("{Q}", Ri(20000, 60000).ToString()).Replace("{H}", Hex(43)).Replace("{U}", Ri(100000, 999999) + "." + Ri(100, 999));
                 s.L("{S} " + host + " " + m, R.NextDouble() < 0.2 ? Rd(0.6, 1.6) : Rd(0.05, 0.4));
             }
@@ -290,11 +319,14 @@ namespace HackerLock
             Sx s = Begin("build", "make -j16");
             string[] dirs = { "core", "net", "crypto", "store", "relay", "util", "proto" };
             string[] files = { "session", "frame", "buffer", "cipher", "queue", "socket", "route", "index", "codec", "pool", "timer", "hash", "log", "config", "stream" };
-            int total = Ri(60, 140);
+            List<string> pairs = new List<string>();
+            foreach (string dd in dirs) foreach (string ff in files) pairs.Add(dd + "/" + ff);
+            for (int k = pairs.Count - 1; k > 0; k--) { int j = R.Next(k + 1); string tmp = pairs[k]; pairs[k] = pairs[j]; pairs[j] = tmp; }
+            int total = Math.Min(pairs.Count, Ri(60, 105));
             for (int i = 1; i <= total; i++)
             {
                 int pct = i * 100 / total;
-                string d = dirs[R.Next(dirs.Length)], f = files[R.Next(files.Length)];
+                string d = pairs[i - 1].Split('/')[0], f = pairs[i - 1].Split('/')[1];
                 bool cpp = R.NextDouble() < 0.5;
                 s.L(T.G("[" + pct.ToString().PadLeft(3) + "%]") + " Building " + (cpp ? "CXX" : "C") + " object src/" + d + "/CMakeFiles/" + d + ".dir/" + f + (cpp ? ".cpp.o" : ".c.o"), Rd(0.02, 0.2));
                 if (R.NextDouble() < 0.03) s.L(T.Y("src/" + d + "/" + f + ".c:" + Ri(10, 400) + ":" + Ri(3, 40) + ": warning: unused variable 'tmp' [-Wunused-variable]"), 0.05);

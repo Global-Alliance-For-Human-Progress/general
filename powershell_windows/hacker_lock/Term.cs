@@ -47,6 +47,7 @@ namespace HackerLock
         public int CurCol = -1, CurRow = -1;
         public string Prompt = "";
         public bool Finished;
+        public IPainter Painter;            // a pane that draws itself instead of running a session
         readonly List<string> rows = new List<string>();
         readonly Queue<Act> acts = new Queue<Act>();
         string cur;                         // the line being typed (prompt and text), null while a command runs
@@ -131,6 +132,7 @@ namespace HackerLock
 
         public void Step(double dt)
         {
+            if (Painter != null) { Painter.Step(dt); return; }
             if (loop != null)
             {
                 loopT += dt;
@@ -185,6 +187,13 @@ namespace HackerLock
         // draws the pane into its own picture, only when something has changed
         public void Render(Look look, float cw, int rh, Font font)
         {
+            if (Painter != null)
+            {
+                if ((DateTime.UtcNow - lastRender).TotalMilliseconds < 40) return;
+                lastRender = DateTime.UtcNow; CurRow = -1;
+                using (Graphics pg = Graphics.FromImage(Img)) { pg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; Painter.Draw(pg, W, H); }
+                return;
+            }
             if (!dirty && Img != null) return;
             if ((DateTime.UtcNow - lastRender).TotalMilliseconds < 45) return;
             lastRender = DateTime.UtcNow; dirty = false;
@@ -311,7 +320,12 @@ namespace HackerLock
                 p.Resize(x, y, w, h, (int)((w - 6) / cw), (h - 4) / rh);
                 panes.Add(p);
             }
-            foreach (Pane p in panes) { Scripts.Start(p, false); FastForward(p, 4 + rnd.NextDouble() * 40); }
+            // display 1 has the machine that looks at people, in its biggest pane that is not under the lock box
+            Pane ana = null;
+            if (index == 0) foreach (Pane p in panes) if (p.X > 0 && (ana == null || p.W * p.H > ana.W * ana.H)) ana = p;
+            if (ana != null) { ana.Painter = new Analysis(); ana.Painter.Size(ana.W, ana.H); ana.Name = "machine"; }
+            foreach (Pane p in panes) if (p != ana) { Scripts.Start(p, false); FastForward(p, 4 + rnd.NextDouble() * 40); }
+            if (ana != null) for (double q = 0; q < 25; q += 0.05) ana.Step(0.05);
             active = 0; nextActive = 6 + rnd.NextDouble() * 10;
         }
 
@@ -325,7 +339,7 @@ namespace HackerLock
             foreach (Pane p in panes)
             {
                 p.Step(dt);
-                if (p.Finished) Scripts.Start(p, true);
+                if (p.Finished && p.Painter == null) Scripts.Start(p, true);
             }
             if (age >= nextActive) { active = (active + 1 + rnd.Next(Math.Max(1, panes.Count - 1))) % panes.Count; nextActive = age + 7 + rnd.NextDouble() * 16; }
         }
