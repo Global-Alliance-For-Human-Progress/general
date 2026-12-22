@@ -12,8 +12,43 @@ namespace HackerLock
     static class Intel
     {
         public static readonly string[] ClassName = { "IRRELEVANT", "RELEVANT", "THREAT" };
-        public static readonly string[] First = { "MARCUS", "ELENA", "DOMINIC", "SOFIA", "KENJI", "AMARA", "LUCAS", "NADIA", "VIKTOR", "IRENE", "TOMAS", "LEILA", "RAFAEL", "MEI", "JONAS", "AIDA", "PETER", "YUKI", "OMAR", "HANNA" };
-        public static readonly string[] Last = { "VARGA", "OKAFOR", "MORENO", "HALLORAN", "TANAKA", "BRANDT", "SOUZA", "KOVAC", "ADEYEMI", "LINDQVIST", "REYES", "ARDEN", "FISCHER", "NOVAK", "CHEN", "ROSSI", "DUBOIS", "KHAN" };
+        // names and the national ID format of the place: a number in Kenya does not look like one in the USA
+        static readonly string[][] FirstBy = {
+            new string[] { "JAMES", "MICHAEL", "ROBERT", "SARAH", "JENNIFER", "DAVID", "EMILY", "DANIEL", "ASHLEY", "BRIAN", "RACHEL", "KEVIN", "LAURA", "TYLER", "MEGAN" },
+            new string[] { "CARLOS", "LUCIA", "DIEGO", "VALENTINA", "MATEO", "CAMILA", "JUAN", "SOFIA", "RAFAEL", "ISABELLA", "ANDRES", "MARIANA", "PEDRO", "ELENA", "TOMAS" },
+            new string[] { "LUKAS", "ANNA", "MARCO", "SOPHIE", "JONAS", "LAURA", "THOMAS", "ELENA", "STEFAN", "MARIE", "PIERRE", "GIULIA", "MARKUS", "HANNA", "NICOLAS" },
+            new string[] { "OMAR", "FATIMA", "YOUSSEF", "LEILA", "KARIM", "NADIA", "HASSAN", "AMIRA", "IBRAHIM", "SALMA", "TAREK", "MARIAM", "KHALED", "ZEINAB", "SAMIR" },
+            new string[] { "KOFI", "AMARA", "TUNDE", "NIA", "JOSEPH", "GRACE", "DANIEL", "AISHA", "PETER", "FATOU", "MOSES", "ZAINAB", "SAMUEL", "AMINA", "BRIAN" },
+            new string[] { "ARJUN", "PRIYA", "RAHUL", "ANANYA", "VIKRAM", "MEERA", "AMIT", "NEHA", "SANJAY", "ANJALI", "IMRAN", "AYESHA", "ROHAN", "SUNITA", "FARHAN" },
+            new string[] { "WEI", "MEI", "KENJI", "YUKI", "MINJUN", "SEOYEON", "HIRO", "LING", "TAKESHI", "JIAN", "HANA", "ANH", "LIN", "DAISUKE", "MINH" },
+            new string[] { "OLIVER", "CHLOE", "NOAH", "MIA", "LIAM", "GRACE", "JACK", "SIENNA", "ETHAN", "ZOE", "AROHA", "SIONE", "NGAIRE", "HUGO", "RUBY" } };
+        static readonly string[][] LastBy = {
+            new string[] { "SMITH", "JOHNSON", "WILLIAMS", "BROWN", "MILLER", "DAVIS", "WILSON", "ANDERSON", "TAYLOR", "THOMAS", "MOORE", "CLARK", "WALKER", "HALL" },
+            new string[] { "GARCIA", "RODRIGUEZ", "MARTINEZ", "LOPEZ", "HERNANDEZ", "GONZALEZ", "PEREZ", "SANCHEZ", "RAMIREZ", "TORRES", "FLORES", "SOUZA", "SILVA", "COSTA" },
+            new string[] { "MULLER", "SCHMID", "WEBER", "FISCHER", "ROSSI", "BIANCHI", "DUBOIS", "MARTIN", "MEYER", "KOWALSKI", "NOVAK", "JANSEN", "ANDERSSON", "BERNARD" },
+            new string[] { "HASSAN", "IBRAHIM", "KHALIL", "NASSER", "MANSOUR", "HADDAD", "SAID", "FARAH", "RAHMAN", "AZIZ", "YOUSEF", "ABDI", "BENALI", "SALEH" },
+            new string[] { "OKAFOR", "ADEYEMI", "MENSAH", "KAMAU", "ODHIAMBO", "NKOSI", "DLAMINI", "TRAORE", "DIALLO", "OKONKWO", "MWANGI", "OTIENO", "BANDA", "TEMBO" },
+            new string[] { "SHARMA", "PATEL", "SINGH", "KUMAR", "GUPTA", "KHAN", "REDDY", "NAIR", "IYER", "MEHTA", "JOSHI", "AHMED", "VERMA", "RAO" },
+            new string[] { "WANG", "LI", "ZHANG", "CHEN", "TANAKA", "SATO", "KIM", "PARK", "NGUYEN", "SUZUKI", "LIU", "TRAN", "YAMADA", "LEE" },
+            new string[] { "SMITH", "JONES", "WILLIAMS", "TAYLOR", "BROWN", "WILSON", "KING", "WHITE", "TAMA", "NGATA", "KAUFANA", "CAMPBELL", "MORGAN", "SCOTT" } };
+
+        // 0 North America, 1 Latin America, 2 Europe, 3 Middle East and North Africa, 4 Africa, 5 South Asia, 6 East Asia, 7 Oceania
+        public static int RegionOf(double lon, double lat)
+        {
+            if (lat < -10 && lon > 110) return 7;
+            if (lon > 110 && lat < 0) return 7;
+            if (lon < -30) { if (lat > 32 || (lat > 24 && lon > -100)) return 0; return 1; }
+            if (lat > 50 && lon > 45 && lon <= 95) return 2;
+            if (lon >= -30 && lon <= 45 && lat >= 35) return 2;
+            if (lon >= -20 && lon <= 62 && lat >= 12 && lat < 35) return 3;
+            if (lon >= -20 && lon <= 55 && lat < 12) return 4;
+            if (lon > 45 && lon <= 62 && lat < 12) return 4;
+            if (lon > 45 && lon <= 62) return 3;
+            if (lon > 62 && lon <= 95) return 5;
+            if (lon > 95 && lat > 0) return 6;
+            if (lon > 95) return 7;
+            return 2;
+        }
 
         public class Row { public string Time, Number, Name, Where; public int Cls; }
 
@@ -35,8 +70,25 @@ namespace HackerLock
         public static int DotN;
         public static float CamX, CamY, CamW, CamH, SubX = -1f, SubY = -1f;
 
-        public static string NewNumber() { return rnd.Next(100, 900).ToString(CultureInfo.InvariantCulture) + "-" + rnd.Next(10, 99).ToString(CultureInfo.InvariantCulture) + "-" + rnd.Next(1000, 9999).ToString(CultureInfo.InvariantCulture); }
-        public static string NewName() { return First[rnd.Next(First.Length)] + " " + Last[rnd.Next(Last.Length)]; }
+        static string Digits(int n) { string t = ""; for (int i = 0; i < n; i++) t += rnd.Next(10); return t; }
+        public static string NewNumber() { return NewNumber(rnd.Next(8)); }
+        public static string NewNumber(int region)
+        {
+            CultureInfo ci = CultureInfo.InvariantCulture;
+            switch (region)
+            {
+                case 0: return rnd.Next(100, 900).ToString(ci) + "-" + rnd.Next(10, 99).ToString(ci) + "-" + rnd.Next(1000, 9999).ToString(ci);         // social security number
+                case 1: return Digits(3) + "." + Digits(3) + "." + Digits(3) + "-" + Digits(2);                                                           // taxpayer number
+                case 2: return "756." + Digits(4) + "." + Digits(4) + "." + Digits(2);                                                                    // national insurance number
+                case 3: return "1" + Digits(3) + " " + Digits(4) + " " + Digits(4) + " " + Digits(2);                                                    // national ID number
+                case 4: return Digits(4) + " " + Digits(4) + " " + Digits(3);                                                                             // national ID number
+                case 5: return Digits(4) + " " + Digits(4) + " " + Digits(4);                                                                             // 12 digit ID
+                case 6: return Digits(4) + " " + Digits(4) + " " + Digits(4);                                                                             // 12 digit ID
+                default: return Digits(3) + " " + Digits(3) + " " + Digits(3);                                                                            // tax file number
+            }
+        }
+        public static string NewName() { return NewName(rnd.Next(8)); }
+        public static string NewName(int region) { string[] f = FirstBy[region], l = LastBy[region]; return f[rnd.Next(f.Length)] + " " + l[rnd.Next(l.Length)]; }
         public static int NewClass() { int r = rnd.Next(100); return r < 90 ? 0 : r < 98 ? 1 : 2; }
 
         // a number has been classified
@@ -203,13 +255,13 @@ namespace HackerLock
                 for (int x = 0; x < W; x += 60) g.DrawLine(grid, x, 0, x, H);
                 for (int y = 0; y < H; y += 60) g.DrawLine(grid, 0, y, W, y);
             }
-            using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString("THE MACHINE  //  OPERATIONS", look.Mid, b, 640f, 40f);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("EVERY PERSON IS A NUMBER  //  THE THREATS ARE FOUND, FOLLOWED AND STOPPED", look.Tiny, b, 640f, 70f);
+            using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString("OPERATIONS CENTRE  //  LIVE", look.Mid, b, 640f, 40f);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("INCIDENTS, UNITS AND SIGNALS  //  ALL SITES", look.Tiny, b, 640f, 70f);
 
             // the counters, left
             float cx = 36f, cy = 240f;
             int fin = Ops.Neutralised + Ops.Detained;
-            string[] names = { "NUMBERS CLASSIFIED", "INCIDENTS OPEN", "ASSETS DEPLOYED", "STOPPED  /  DISMISSED  /  LOST" };
+            string[] names = { "RECORDS PROCESSED", "INCIDENTS OPEN", "UNITS DEPLOYED", "CLOSED  /  DISMISSED  /  LOST" };
             string[] vals = { Intel.Classified.ToString("N0", ci), Ops.OpenCount.ToString(ci), Ops.Deployed + " OF " + (Ops.Pool == null ? 0 : Ops.AssetTotal), fin + " / " + Ops.Dismissed + " / " + Ops.Lost };
             Color[] cols = { Pal.Pale, Pal.Red, Pal.Blue, Pal.Green };
             for (int i = 0; i < names.Length; i++)
@@ -231,8 +283,8 @@ namespace HackerLock
             float rowH = 26f;
             int maxRows = Math.Max(4, Math.Min(10, (int)((H - 640f) / rowH)));
             float th = 56f + maxRows * rowH;
-            Panel(g, new RectangleF(tx, ty, tw, th), "INCIDENTS  //  ONE LINE EACH, ALL AT THE SAME TIME", Pal.Red);
-            using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("ID         CITY  P  WHAT                    STATE        ASSETS   NOW", look.Tiny, b, tx + 14f, ty + 28f);
+            Panel(g, new RectangleF(tx, ty, tw, th), "INCIDENTS  //  ALL SITES", Pal.Red);
+            using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("ID         SITE  P  TYPE                    STATE        UNITS    NOW", look.Tiny, b, tx + 14f, ty + 28f);
             for (int i = 0; i < maxRows && i < rows.Count; i++)
             {
                 Incident inc = rows[i];
@@ -250,21 +302,21 @@ namespace HackerLock
             float ly = ty + th + 8f, lh = H - 440f - ly - 8f;
             if (lh > 60f)
             {
-                Panel(g, new RectangleF(tx, ly, tw, lh), "WHAT HAS JUST HAPPENED", Pal.Green);
+                Panel(g, new RectangleF(tx, ly, tw, lh), "DISPATCH LOG", Pal.Green);
                 int lr = (int)((lh - 34f) / 19f);
                 for (int i = 0; i < lr && i < Ops.Log.Count; i++)
                 {
                     string l = Ops.Log[Ops.Log.Count - 1 - i];
-                    Color c = l.Contains("DOWN") || l.Contains("ESCAPED") || l.Contains("LOST") ? Pal.Red : l.Contains("NEUTRALISED") || l.Contains("DETAINED") || l.Contains("SURRENDERED") ? Pal.Green : l.Contains("TAKEN FROM") || l.Contains("BACKUP") || l.Contains("THREAT LEVEL") ? Pal.Yellow : Pal.Pale;
+                    Color c = l.Contains("DOWN") || l.Contains("ESCAPED") || l.Contains("LOST") ? Pal.Red : l.Contains("ARRESTED") || l.Contains("SURRENDERED") || l.Contains("HOSPITAL") ? Pal.Green : l.Contains("TAKEN FROM") || l.Contains("BACKUP") || l.Contains("PURSUIT LEVEL") ? Pal.Yellow : Pal.Pale;
                     using (SolidBrush b = new SolidBrush(Color.FromArgb(i == 0 ? 255 : 220 - Math.Min(110, i * 8), c))) g.DrawString(l.Length > 92 ? l.Substring(0, 92) : l, look.Small, b, tx + 14f, ly + 30f + i * 19f);
                 }
             }
             Chart(g, new RectangleF(tx, H - 300f - 138f, tw / 2f - 6f, 130f), chPeople, "INCIDENTS OPEN", Pal.Red, 6f);
-            Chart(g, new RectangleF(tx + tw / 2f + 6f, H - 300f - 138f, tw / 2f - 6f, 130f), chCar, "ASSETS DEPLOYED", Pal.Blue, 12f);
+            Chart(g, new RectangleF(tx + tw / 2f + 6f, H - 300f - 138f, tw / 2f - 6f, 130f), chCar, "UNITS DEPLOYED", Pal.Blue, 12f);
 
             // how many are classified every second
             float gx = tx, gy = H - 300f, gw = tw, gh = 250f;
-            Panel(g, new RectangleF(gx, gy, gw, gh), "CLASSIFIED PER SECOND  //  LAST 2 MINUTES", Pal.Blue);
+            Panel(g, new RectangleF(gx, gy, gw, gh), "RECORDS PROCESSED PER SECOND  //  LAST 2 MINUTES", Pal.Blue);
             int max = 1; foreach (int v in Intel.PerSecond) max = Math.Max(max, v);
             float bw = (gw - 28f) / Intel.PerSecond.Length;
             using (SolidBrush b = new SolidBrush(Color.FromArgb(200, Pal.Blue)))
@@ -289,14 +341,14 @@ namespace HackerLock
                 using (SolidBrush b = new SolidBrush(fc)) g.DrawString(fo.Tag, look.Big, b, sx + 12f, sy + 30f);
                 double since = Math.Max(0.0, Ops.Now - fo.Born);
                 string[] lines = {
-                    "WHAT      " + fo.Kind, "WHERE     " + Cities.All[fo.City].Full, "SUBJECT   " + fo.Name, "NUMBER    " + fo.Num,
+                    "TYPE      " + fo.Kind, "WHERE     " + Cities.All[fo.City].Full, "SUBJECT   " + fo.Name, "ID        " + fo.Num,
                     "PRIORITY  " + fo.Sev + "   STATE  " + Ops.StateName[fo.State], "OPEN FOR  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
                 for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Pal.Pale)) g.DrawString(lines[i], look.Term, b, sx + 14f, sy + 100f + i * 22f);
                 using (SolidBrush b = new SolidBrush(Pal.Yellow)) g.DrawString(fo.State == 5 ? fo.Result : fo.Line, look.Small, b, sx + 14f, sy + 236f);
             }
             // the assets in every city
             float ay = sy + 270f;
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ASSETS BY CITY  //  BUSY OF " + Ops.AssetsPerCity, look.Tiny, b, sx + 14f, ay);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("UNITS BY SITE  //  BUSY OF " + Ops.AssetsPerCity, look.Tiny, b, sx + 14f, ay);
             int row = 0;
             for (int c = 0; c < Cities.All.Count && Ops.Pool != null; c++)
             {
@@ -316,7 +368,7 @@ namespace HackerLock
             float ty2 = ay + 20f + row * 20f + 14f;
             if (fo != null && ty2 < H - 120f)
             {
-                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ITS ASSETS", look.Tiny, b, sx + 14f, ty2);
+                using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("ITS UNITS", look.Tiny, b, sx + 14f, ty2);
                 int shown = 0;
                 foreach (FieldAsset a in fo.Team)
                 {
@@ -324,7 +376,7 @@ namespace HackerLock
                     using (SolidBrush b = new SolidBrush(Pal.Blue)) g.DrawString(a.Id + "  " + a.Status, look.Small, b, sx + 14f, ty2 + 20f + shown * 18f);
                     shown++;
                 }
-                if (fo.Team.Count == 0) using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString(fo.State <= 2 ? "NONE SENT YET" : "NONE FREE", look.Small, b, sx + 14f, ty2 + 20f);
+                if (fo.Team.Count == 0) using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString(fo.State <= 2 ? "NONE DISPATCHED YET" : "NONE FREE", look.Small, b, sx + 14f, ty2 + 20f);
             }
         }
 

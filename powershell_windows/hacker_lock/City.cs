@@ -137,7 +137,7 @@ namespace HackerLock
                     }
                     if (crowded) continue;
                 }
-                w.Num = Intel.NewNumber(); w.Name = Intel.NewName(); w.Cls = Intel.NewClass(); w.Seen = false; w.Id = rnd.Next(); w.StopT = 0f;
+                int rg = Intel.RegionOf(Cities.All[curCity].Lon, Cities.All[curCity].Lat); w.Num = Intel.NewNumber(rg); w.Name = Intel.NewName(rg); w.Cls = Intel.NewClass(); w.Seen = false; w.Id = rnd.Next(); w.StopT = 0f;
                 return true;
             }
             return false;
@@ -493,6 +493,25 @@ namespace HackerLock
             Place(a.W);
         }
 
+        // a roadblock with stop sticks a little way ahead of the vehicle on the same street; the vehicle crawls on after it has hit them
+        void UpdateRoadblock(Incident inc, Walker s)
+        {
+            if (inc.Heat < 4) { inc.RbSet = false; inc.RbHit = false; return; }
+            RoadNet net = map.Net;
+            if (!inc.RbSet)
+            {
+                NetEdge e = net.E[s.E];
+                float cur = s.T, rb = Math.Min(cur + 130f, e.Len - 4f);
+                inc.RbSet = true; inc.RbE = s.E; inc.RbW = e.Width;
+                if (rb < cur + 12f) { rb = cur; inc.RbHit = true; }
+                inc.RbT = rb;
+                float tt = s.Fwd ? rb : e.Len - rb;
+                inc.RbX = map.Px(net.NX[e.A] + e.Dx * tt); inc.RbY = map.Py(net.NY[e.A] + e.Dy * tt);
+                inc.RbDx = s.Fwd ? e.Dx : -e.Dx; inc.RbDy = s.Fwd ? -e.Dy : e.Dy;
+            }
+            if (!inc.RbHit && (s.E != inc.RbE || s.T >= inc.RbT)) inc.RbHit = true;
+        }
+
         void LiveStep(float dt)
         {
             // incidents that are in this city get their people
@@ -503,9 +522,9 @@ namespace HackerLock
                 if (inc.City != curCity || !inc.Live || inc.Subj == null) continue;
                 Walker s = inc.Subj;
                 // the subject: walks about; flees in a car after an escape; stands still when the assets are on them
-                if (inc.State >= 4 && !(inc.StrikeAt > 0 && Ops.Now < inc.StrikeAt)) s.V = 0f;
-                // on the run: at full speed until enough has been sent to stop the vehicle (then it is slowed, boxed in) or until the strike
-                else if (inc.Fleeing) { if (!s.Car) SnapToCar(s); s.V = inc.State == 3 && inc.Heat >= inc.EndHeat && inc.EndHeat < 5 ? 3.5f : 15f; }
+                if (inc.State >= 4) s.V = 0f;
+                // on the run: at full speed until enough has been sent to stop the vehicle (then it is slowed, boxed in), or until it hits the stop sticks
+                else if (inc.Fleeing) { if (!s.Car) SnapToCar(s); UpdateRoadblock(inc, s); s.V = (inc.State == 3 && inc.Heat >= inc.EndHeat && inc.EndHeat < 5) || inc.RbHit ? 3.5f : 15f; }
                 else if (s.V < 0.5f) s.V = 1.2f;
                 if (inc.State == 5 || (inc.State == 4 && inc.Team.Count == 0)) continue;
                 bool all = inc.Team.Count > 0;
@@ -565,7 +584,7 @@ namespace HackerLock
                 {
                     if (!a.Placed) continue;
                     float ax = a.W.X - focus.Subj.X, ay = a.W.Y - focus.Subj.Y;
-                    if (ax * ax + ay * ay < 900f * 900f) pts.Add(new PointF(a.W.X, a.W.Y));
+                    if (ax * ax + ay * ay < (focus.Fleeing ? 420f * 420f : 900f * 900f)) pts.Add(new PointF(a.W.X, a.W.Y));
                 }
             foreach (Incident o in Ops.Active)
             {
@@ -574,7 +593,7 @@ namespace HackerLock
                 if (dx * dx + dy * dy < 750f * 750f) pts.Add(new PointF(o.Subj.X, o.Subj.Y));
             }
             float z, mx, my;
-            FitPoints(pts, 380f, focus.State <= 2 ? 2.6f : 2.2f, out mx, out my, out z);
+            FitPoints(pts, 300f, focus.State <= 2 ? 3.2f : 3.0f, out mx, out my, out z);
             tx = mx; ty = my; tz = z;
         }
 
@@ -837,10 +856,9 @@ namespace HackerLock
             List<Walker> labelled = new List<Walker>();
             if (sc >= 0.95f)
             {
+                float carLen = 4.5f * map.S * sc * 1.15f + 4f;
                 using (SolidBrush person = new SolidBrush(Color.FromArgb(235, 232, 240, 255)))
-                using (SolidBrush carB = new SolidBrush(Color.FromArgb(210, 255, 214, 120)))
-                using (Pen carEdge = new Pen(Color.FromArgb(150, 60, 40, 0), 1f))
-                using (Pen irr = new Pen(Color.FromArgb(120, 222, 228, 234), 1f))
+                using (Pen irr = new Pen(Color.FromArgb(110, 222, 228, 234), 1f))
                 using (Pen rel = new Pen(Color.FromArgb(230, 255, 206, 40), 1.4f))
                 using (Pen thr = new Pen(Color.FromArgb(240, 235, 58, 58), 1.6f))
                     foreach (Walker w in walkers)
@@ -852,13 +870,15 @@ namespace HackerLock
                         if (!w.Car) g.FillEllipse(person, sx - 1.8f, sy - 1.8f, 3.6f, 3.6f);
                         else
                         {
-                            // a vehicle is an arrowhead pointing the way it goes, as a tracking system draws one
-                            float hl = 3.6f * sc + 2f, hw = 1.5f * sc + 1.2f;
-                            PointF[] q = { new PointF(sx + w.Hx * hl, sy + w.Hy * hl), new PointF(sx - w.Hx * hl * 0.7f - w.Hy * hw, sy - w.Hy * hl * 0.7f + w.Hx * hw), new PointF(sx - w.Hx * hl * 0.2f, sy - w.Hy * hl * 0.2f), new PointF(sx - w.Hx * hl * 0.7f + w.Hy * hw, sy - w.Hy * hl * 0.7f - w.Hx * hw) };
-                            g.FillPolygon(carB, q);
-                            g.DrawPolygon(carEdge, q);
+                            // a vehicle is drawn as one: the colour, a windscreen, headlights in front and tail lights behind (vans and lorries longer)
+                            int vk = (w.Id & 0x7fffffff) % 23;
+                            float len = vk == 0 ? carLen * 1.5f : vk < 3 ? carLen * 1.25f : carLen;
+                            DrawCar(g, sx, sy, w.Hx, w.Hy, len, len * (vk < 3 ? 0.4f : 0.43f), BCar[(w.Id & 0x7fffffff) % BCar.Length], 0);
                         }
                         if (w.Keep) continue;
+                        // the Machine boxes everyone it has classified as relevant, and the rest only where it is not crowded
+                        bool box = w.Cls > 0 || sc >= 2.2f || (w.Id & 0x7fffffff) % 5 == 0;
+                        if (!box) continue;
                         float h = (w.Car ? 8.5f : 6f) * Math.Min(2.2f, 0.7f + 0.55f * sc);
                         Brackets(g, w.Cls == 2 ? thr : w.Cls == 1 ? rel : irr, sx, sy, h);
                         if (w.Cls > 0 && labelled.Count < 5) labelled.Add(w);
@@ -902,7 +922,52 @@ namespace HackerLock
             DrawChart(g, look, new RectangleF(cxr, cyb - 3 * (ch + 8f), cw, ch), chPeople, "PEOPLE AND CARS IN VIEW", "", Pal.Pale, 50f);
         }
 
-        // the Machine's own people in the city, a blue diamond each; the ones that have been sent drive their way over the streets
+        static Color body0(bool down, Color blue) { return down ? Color.FromArgb(150, 150, 150) : blue; }
+        static readonly SolidBrush BHead = new SolidBrush(Color.FromArgb(235, 255, 246, 205)), BTail = new SolidBrush(Color.FromArgb(225, 230, 40, 40)), BGlass = new SolidBrush(Color.FromArgb(165, 16, 22, 30));
+        static readonly SolidBrush BRed = new SolidBrush(Color.FromArgb(255, 255, 50, 40)), BBlue = new SolidBrush(Color.FromArgb(255, 70, 140, 255)), BPatrol = new SolidBrush(Color.FromArgb(244, 246, 250)), BDown = new SolidBrush(Color.FromArgb(120, 120, 120)), BTac = new SolidBrush(Color.FromArgb(34, 38, 46));
+        static readonly Pen PEdge = new Pen(Color.FromArgb(170, 8, 10, 14), 1f);
+        static readonly SolidBrush[] BCar = {
+            new SolidBrush(Color.FromArgb(232, 234, 238)), new SolidBrush(Color.FromArgb(188, 192, 200)), new SolidBrush(Color.FromArgb(120, 126, 136)), new SolidBrush(Color.FromArgb(52, 56, 64)),
+            new SolidBrush(Color.FromArgb(54, 78, 128)), new SolidBrush(Color.FromArgb(150, 52, 52)), new SolidBrush(Color.FromArgb(214, 200, 168)), new SolidBrush(Color.FromArgb(70, 110, 90)) };
+
+        // a vehicle seen from above: body, windscreen and rear window, headlights in front, tail lights behind; lights 1 and 2 are the red and the blue of a police car, 3 both
+        void DrawCar(Graphics g, float sx, float sy, float hx, float hy, float len, float wid, Brush body, int lights)
+        {
+            float nx = -hy, ny = hx, hl = len * 0.5f, hw = wid * 0.5f;
+            PointF[] q = {
+                new PointF(sx + hx * hl + nx * hw * 0.8f, sy + hy * hl + ny * hw * 0.8f), new PointF(sx + hx * hl - nx * hw * 0.8f, sy + hy * hl - ny * hw * 0.8f),
+                new PointF(sx - hx * hl - nx * hw, sy - hy * hl - ny * hw), new PointF(sx - hx * hl + nx * hw, sy - hy * hl + ny * hw) };
+            g.FillPolygon(body, q);
+            g.DrawPolygon(PEdge, q);
+            if (len >= 7.5f)
+            {
+                float a0 = 0.22f, a1 = 0.34f, b0 = -0.2f, b1 = -0.3f;
+                PointF[] ws = {
+                    new PointF(sx + hx * hl * a1 + nx * hw * 0.7f, sy + hy * hl * a1 + ny * hw * 0.7f), new PointF(sx + hx * hl * a1 - nx * hw * 0.7f, sy + hy * hl * a1 - ny * hw * 0.7f),
+                    new PointF(sx + hx * hl * a0 - nx * hw * 0.78f, sy + hy * hl * a0 - ny * hw * 0.78f), new PointF(sx + hx * hl * a0 + nx * hw * 0.78f, sy + hy * hl * a0 + ny * hw * 0.78f) };
+                g.FillPolygon(BGlass, ws);
+                PointF[] rw = {
+                    new PointF(sx + hx * hl * b0 + nx * hw * 0.78f, sy + hy * hl * b0 + ny * hw * 0.78f), new PointF(sx + hx * hl * b0 - nx * hw * 0.78f, sy + hy * hl * b0 - ny * hw * 0.78f),
+                    new PointF(sx + hx * hl * b1 - nx * hw * 0.7f, sy + hy * hl * b1 - ny * hw * 0.7f), new PointF(sx + hx * hl * b1 + nx * hw * 0.7f, sy + hy * hl * b1 + ny * hw * 0.7f) };
+                g.FillPolygon(BGlass, rw);
+            }
+            float lr = Math.Max(0.9f, len * 0.09f);
+            g.FillEllipse(BHead, sx + hx * hl * 0.92f + nx * hw * 0.55f - lr, sy + hy * hl * 0.92f + ny * hw * 0.55f - lr, lr * 2f, lr * 2f);
+            g.FillEllipse(BHead, sx + hx * hl * 0.92f - nx * hw * 0.55f - lr, sy + hy * hl * 0.92f - ny * hw * 0.55f - lr, lr * 2f, lr * 2f);
+            g.FillEllipse(BTail, sx - hx * hl * 0.94f + nx * hw * 0.6f - lr * 0.8f, sy - hy * hl * 0.94f + ny * hw * 0.6f - lr * 0.8f, lr * 1.6f, lr * 1.6f);
+            g.FillEllipse(BTail, sx - hx * hl * 0.94f - nx * hw * 0.6f - lr * 0.8f, sy - hy * hl * 0.94f - ny * hw * 0.6f - lr * 0.8f, lr * 1.6f, lr * 1.6f);
+            if (lights != 0)
+            {
+                float lb = Math.Max(1.6f, len * 0.17f);
+                bool redOn = lights == 1 || lights == 3, blueOn = lights == 2 || lights == 3;
+                if (lights == 3) { redOn = ((int)(age * 7.0)) % 2 == 0; blueOn = !redOn; }
+                float ox = nx * hw * 0.42f, oy = ny * hw * 0.42f;
+                if (redOn) { using (SolidBrush gl = new SolidBrush(Color.FromArgb(70, 255, 50, 40))) g.FillEllipse(gl, sx + ox - lb * 2.6f, sy + oy - lb * 2.6f, lb * 5.2f, lb * 5.2f); g.FillEllipse(BRed, sx + ox - lb, sy + oy - lb, lb * 2f, lb * 2f); }
+                if (blueOn) { using (SolidBrush gl = new SolidBrush(Color.FromArgb(70, 70, 140, 255))) g.FillEllipse(gl, sx - ox - lb * 2.6f, sy - oy - lb * 2.6f, lb * 5.2f, lb * 5.2f); g.FillEllipse(BBlue, sx - ox - lb, sy - oy - lb, lb * 2f, lb * 2f); }
+            }
+        }
+
+        // the Machine's own units in the city: a white patrol car with a light bar or an officer on foot, in a blue ring; the ones that have been sent drive their way over the streets
         void DrawAssets(Graphics g, Look look)
         {
             RoadNet net = map.Net;
@@ -926,18 +991,23 @@ namespace HackerLock
                     if (route.Count > 1) using (Pen rp = new Pen(Color.FromArgb(200, blue), 2.2f)) { rp.DashStyle = DashStyle.Dash; g.DrawLines(rp, route.ToArray()); }
                 }
                 float r = (zoom >= 0.95f ? 6f * Math.Min(2f, 0.8f + 0.4f * zoom) : 5f);
-                PointF[] dia = { new PointF(sx, sy - r), new PointF(sx + r, sy), new PointF(sx, sy + r), new PointF(sx - r, sy) };
-                Color body = down ? Color.FromArgb(120, 120, 120) : blue;
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(go ? 255 : 210, body))) g.FillPolygon(b, dia);
-                using (Pen p = new Pen(Color.FromArgb(240, 255, 255, 255), 1.4f)) g.DrawPolygon(p, dia);
-                if (go && !a.OnSite)
+                bool flip = ((int)(age * 5.0)) % 2 == 0;
+                if (a.W.Car)
                 {
-                    bool flip = ((int)(age * 6.0)) % 2 == 0; float rr = r + 6f + 3f * (float)Math.Sin(age * 12.0);
-                    using (Pen p = new Pen(flip ? Color.FromArgb(230, 255, 60, 50) : Color.FromArgb(230, 90, 160, 255), 2f)) g.DrawEllipse(p, sx - rr, sy - rr, rr * 2f, rr * 2f);
+                    float len = 4.5f * map.S * zoom * 1.15f * 1.25f + 5f;
+                    r = len * 0.85f;
+                    using (Pen p = new Pen(Color.FromArgb(go ? 200 : 110, body0(down, blue)), 1.2f)) g.DrawEllipse(p, sx - r, sy - r, r * 2f, r * 2f);
+                    DrawCar(g, sx, sy, a.W.Hx, a.W.Hy, len, len * 0.44f, down ? BDown : BPatrol, go && !a.OnSite ? (flip ? 1 : 2) : go ? 3 : 0);
+                }
+                else
+                {
+                    using (Pen p = new Pen(Color.FromArgb(go ? 220 : 130, body0(down, blue)), 1.4f)) g.DrawEllipse(p, sx - 6f, sy - 6f, 12f, 12f);
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(240, body0(down, blue)))) g.FillEllipse(b, sx - 3f, sy - 3f, 6f, 6f);
+                    r = 6f;
                 }
                 if (zoom >= 0.95f || go || down)
                 {
-                    string t = a.Id + (down ? "  DOWN" : go ? (a.OnSite ? "  ON SITE" : "  EN ROUTE") : "");
+                    string t = a.Id + (down ? "  OUT OF SERVICE" : go ? (a.OnSite ? "  ON SCENE" : "  EN ROUTE") : "");
                     SizeF sz = g.MeasureString(t, look.Tiny);
                     using (SolidBrush plate = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.FillRectangle(plate, sx + r + 4f, sy - 8f, sz.Width, 14f);
                     using (SolidBrush b = new SolidBrush(down ? Pal.Red : blue)) g.DrawString(t, look.Tiny, b, sx + r + 4f, sy - 9f);
@@ -1018,8 +1088,8 @@ namespace HackerLock
             switch (focus.State)
             {
                 case 0: l1 = "DETECTED  //  " + city; l2 = focus.Tag + "  //  AN UNIDENTIFIED SIGNAL"; break;
-                case 1: l1 = "IDENTIFYING  //  " + city; l2 = "COMPARING " + focus.Num + " WITH THE TARGET  " + (int)(focus.P * focus.Compare * 100f) + "%"; break;
-                case 2: l1 = "TRACKING  //  " + focus.Kind; l2 = focus.Tag + "  //  " + focus.Name + "  //  BREACH " + (int)(focus.P * 100f) + "%"; break;
+                case 1: l1 = "IDENTIFYING  //  " + city; l2 = "COMPARING " + focus.Num + " WITH THE RECORD  " + (int)(focus.P * focus.Compare * 100f) + "%"; break;
+                case 2: l1 = "TRACKING  //  " + focus.Kind; l2 = focus.Tag + "  //  " + focus.Name + "  //  SOURCES MATCHED " + (int)(focus.P * 100f) + "%"; break;
                 case 3:
                     l1 = (focus.Heat > 0 ? "PURSUIT  //  " : "RESPONDING  //  ") + focus.Kind;
                     l2 = focus.Tag + "  //  " + (focus.Heat > 0 ? Ops.HeatName[focus.Heat] + (focus.Air.Count > 0 ? "  //  " + Ops.AirSummary(focus) : "") : focus.Line); break;
@@ -1028,13 +1098,13 @@ namespace HackerLock
             }
             if (focus.Heat > 0 && focus.State >= 3 && focus.State <= 4) c = Pal.Red;
             DrawBanner(g, look, l1, l2, c);
-            if (focus.Heat > 0 && (focus.State <= 4 || Ops.Now < focus.StrikeAt + 6.0))
+            if (focus.Heat > 0 && focus.State <= 4)
             {
                 float x0 = 640f, x1 = f.W - 480f, w = Math.Min(x1 - x0, 760f), bx = (x0 + x1) / 2f - w / 2f;
                 float sx = bx + w - 124f;
                 DrawStars(g, sx, 56f, 9f, focus.Heat, focus.State <= 4);
                 string hn = Ops.HeatName[focus.Heat];
-                using (SolidBrush b = new SolidBrush(c)) g.DrawString("THREAT LEVEL " + focus.Heat, look.Tiny, b, sx, 74f);
+                using (SolidBrush b = new SolidBrush(c)) g.DrawString("PURSUIT LEVEL " + focus.Heat, look.Tiny, b, sx, 74f);
             }
         }
 
@@ -1048,7 +1118,7 @@ namespace HackerLock
             int n = Math.Min(show.Count, 9);
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(150, 0, 10, 16))) g.FillRectangle(bg, x, y, w, 30f + Math.Max(1, n) * rh + 6f);
             using (Pen e = new Pen(Color.FromArgb(120, Pal.Green), 1f)) g.DrawRectangle(e, x, y, w, 30f + Math.Max(1, n) * rh + 6f);
-            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("OPEN INCIDENTS  " + Ops.OpenCount + "   ASSETS OUT  " + Ops.Deployed, look.Tiny, b, x + 10f, y + 8f);
+            using (SolidBrush b = new SolidBrush(Pal.Green)) g.DrawString("OPEN INCIDENTS  " + Ops.OpenCount + "   UNITS OUT  " + Ops.Deployed, look.Tiny, b, x + 10f, y + 8f);
             if (n == 0) using (SolidBrush b = new SolidBrush(Pal.Muted)) g.DrawString("NOTHING OPEN", look.Small, b, x + 10f, y + 32f);
             for (int i = 0; i < n; i++)
             {
@@ -1063,21 +1133,9 @@ namespace HackerLock
             }
         }
 
-        // ---- the air: what is sent after somebody who is not caught (helicopters, fighter jets, a drone and its strike)
+        // ---- what is sent after somebody who is not caught: more units, a helicopter, a roadblock, a tactical unit
 
-        void DrawStar(Graphics g, float cx, float cy, float r, Color fill, Color edge, bool on)
-        {
-            PointF[] pts = new PointF[10];
-            for (int k = 0; k < 10; k++)
-            {
-                double an = -Math.PI / 2.0 + k * Math.PI / 5.0; float rr = k % 2 == 0 ? r : r * 0.42f;
-                pts[k] = new PointF(cx + (float)Math.Cos(an) * rr, cy + (float)Math.Sin(an) * rr);
-            }
-            if (on) using (SolidBrush b = new SolidBrush(fill)) g.FillPolygon(b, pts);
-            using (Pen p = new Pen(edge, 1.2f)) g.DrawPolygon(p, pts);
-        }
-
-        // five stars, level of them lit; while somebody is on the run they flash red and blue
+        // the level of the pursuit as five bars; while somebody is on the run they flash red and blue
         void DrawStars(Graphics g, float x, float cy, float r, int level, bool flash)
         {
             bool flip = ((int)(age * 3.0)) % 2 == 0;
@@ -1085,7 +1143,9 @@ namespace HackerLock
             {
                 bool on = k < level;
                 Color fc = flash ? (flip ? Pal.Red : Color.FromArgb(70, 140, 255)) : Pal.Yellow;
-                DrawStar(g, x + k * (2f * r + 4f) + r, cy, r, fc, on ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(110, 150, 150, 150), on);
+                float bh = r * (0.9f + 0.4f * k), bx = x + k * (r * 0.9f + 3f), by = cy + r * 1.1f - bh;
+                if (on) using (SolidBrush b = new SolidBrush(fc)) g.FillRectangle(b, bx, by, r * 0.9f, bh);
+                using (Pen p = new Pen(on ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(110, 150, 150, 150), 1.1f)) g.DrawRectangle(p, bx, by, r * 0.9f, bh);
             }
         }
 
@@ -1093,23 +1153,52 @@ namespace HackerLock
         {
             foreach (Incident inc in Ops.Active)
             {
-                if (inc.City != curCity || !inc.Live || inc.Subj == null || inc.Air.Count == 0) continue;
-                bool strikeVis = inc.StrikeAt > 0 && Ops.Now < inc.StrikeAt + 4.0;
-                if (inc.State == 5 && !strikeVis) continue;
+                if (inc.City != curCity || !inc.Live || inc.Subj == null) continue;
                 PointF p = ToScreen(inc.Subj.X, inc.Subj.Y);
                 float m2s = map.S * zoom;
-                int jetNo = 0;
-                PointF drone = new PointF(float.NaN, 0f);
+                if (inc.Fleeing && inc.Heat >= 4 && inc.RbSet) DrawRoadblock(g, look, inc, m2s);
+                if (inc.Fleeing && inc.Heat >= 5 && inc.State >= 3) DrawTactical(g, look, inc, p, m2s);
+                if (inc.State == 5) continue;
                 foreach (AirUnit u in inc.Air)
                 {
                     double t = Ops.Now - u.T0;
-                    if (t < 0.0 || (inc.State == 5 && u.Kind != 2)) continue;
-                    if (u.Kind == 0) DrawHeli(g, look, u, p, m2s, t);
-                    else if (u.Kind == 1) DrawJet(g, look, u, p, m2s, t, jetNo++);
-                    else drone = DrawDrone(g, look, inc, u, p, m2s, t);
+                    if (t >= 0.0) DrawHeli(g, look, u, p, m2s, t);
                 }
-                if (inc.StrikeAt > 0 && !float.IsNaN(drone.X)) DrawStrike(g, look, inc, p, drone);
             }
+        }
+
+        // the stop sticks across the street, a patrol car on each side
+        void DrawRoadblock(Graphics g, Look look, Incident inc, float m2s)
+        {
+            PointF c = ToScreen(inc.RbX, inc.RbY);
+            if (c.X < -200f || c.Y < -200f || c.X > f.W + 200f || c.Y > f.H + 200f) return;
+            float dx = inc.RbDx, dy = inc.RbDy, nx = -dy, ny = dx;
+            float half = Math.Max(inc.RbW, 7f) * 0.5f * m2s + 3f;
+            float len = 4.5f * m2s * 1.15f * 1.25f + 5f;
+            bool flip = ((int)(age * 5.0)) % 2 == 0;
+            using (Pen sp = new Pen(Color.FromArgb(235, 255, 190, 40), 2.4f))
+            {
+                g.DrawLine(sp, c.X - nx * half, c.Y - ny * half, c.X + nx * half, c.Y + ny * half);
+                for (float k = -half; k <= half; k += 3.5f) g.DrawLine(sp, c.X + nx * k, c.Y + ny * k, c.X + nx * k - dx * 3.5f, c.Y + ny * k - dy * 3.5f);
+            }
+            float cx0 = c.X - dx * len * 0.9f, cy0 = c.Y - dy * len * 0.9f;
+            DrawCar(g, cx0 + nx * (half + len * 0.2f), cy0 + ny * (half + len * 0.2f), -dx * 0.9f + nx * 0.35f, -dy * 0.9f + ny * 0.35f, len, len * 0.44f, BPatrol, flip ? 1 : 2);
+            DrawCar(g, cx0 - nx * (half + len * 0.2f), cy0 - ny * (half + len * 0.2f), -dx * 0.9f - nx * 0.35f, -dy * 0.9f - ny * 0.35f, len, len * 0.44f, BPatrol, flip ? 2 : 1);
+            Plate(g, look, c.X + nx * (half + len) + 6f, c.Y + ny * (half + len) - 7f, inc.RbHit ? "STOP STICKS HIT" : "ROADBLOCK  STOP STICKS", inc.RbHit ? Pal.Green : Pal.Yellow);
+        }
+
+        // three dark vehicles take up their places round the stopped vehicle
+        void DrawTactical(Graphics g, Look look, Incident inc, PointF p, float m2s)
+        {
+            double t = Ops.Now - inc.HeatT0;
+            float a = Smooth((float)Math.Min(1.0, t / 5.0));
+            float hx = inc.Subj.Hx, hy = inc.Subj.Hy, nx = -hy, ny = hx;
+            float len = 4.5f * m2s * 1.15f * 1.3f + 5f, d = (1f - a) * 90f * Math.Max(0.5f, m2s) + len * 0.95f;
+            bool flip = ((int)(age * 6.0)) % 2 == 0;
+            DrawCar(g, p.X + hx * d, p.Y + hy * d, -hx, -hy, len, len * 0.46f, BTac, flip ? 1 : 2);
+            DrawCar(g, p.X - hx * d, p.Y - hy * d, hx, hy, len, len * 0.46f, BTac, flip ? 2 : 1);
+            DrawCar(g, p.X + nx * (d * 0.8f), p.Y + ny * (d * 0.8f), -nx * 0.6f + hx * 0.8f, -ny * 0.6f + hy * 0.8f, len, len * 0.46f, BTac, 3);
+            if (t > 2.0) Plate(g, look, p.X + len + 12f, p.Y + len * 0.8f, "TAC-1  BOXING IN", Pal.Red);
         }
 
         // circles over the subject with a searchlight on them
@@ -1152,114 +1241,6 @@ namespace HackerLock
             SizeF sz = g.MeasureString(text, look.Tiny);
             using (SolidBrush plate = new SolidBrush(Color.FromArgb(150, 0, 0, 0))) g.FillRectangle(plate, x, y, sz.Width, 14f);
             using (SolidBrush b = new SolidBrush(c)) g.DrawString(text, look.Tiny, b, x, y - 1f);
-        }
-
-        // a fast low pass over the subject now and then, a trail behind it and a ring of sound where it goes over
-        void DrawJet(Graphics g, Look look, AirUnit u, PointF p, float m2s, double t, int no)
-        {
-            const double period = 7.0, dur = 1.9;
-            double ph = t + no * 3.5 + u.Seed * 0.7; int pass = (int)(ph / period); double tt = ph - pass * period;
-            if (t < 1.0) return;
-            double since = tt - dur * 0.5;
-            if (since > 0.0 && since < 1.4)
-            {
-                float rr = 16f + (float)since * 300f;
-                using (Pen pn = new Pen(Color.FromArgb((int)(190 * (1.0 - since / 1.4)), 255, 255, 255), 2.4f)) g.DrawEllipse(pn, p.X - rr, p.Y - rr, rr * 2f, rr * 2f);
-            }
-            if (tt >= dur) return;
-            float u01 = (float)(tt / dur);
-            float da = (((pass * 137 + no * 71 + (int)(u.Seed * 1000f)) % 360)) * 0.017453f;
-            float dx = (float)Math.Cos(da), dy = (float)Math.Sin(da), nx = -dy, ny = dx;
-            float lat = (((pass * 53 + no * 29) % 120) - 60f), L = Math.Max(f.W, f.H) * 0.75f;
-            float travel = -L + 2f * L * u01;
-            PointF pos = new PointF(p.X + nx * lat + dx * travel, p.Y + ny * lat + dy * travel);
-            // the trail
-            for (int k = 1; k <= 16; k++)
-            {
-                float al = 150f * (1f - k / 17f);
-                using (Pen pn = new Pen(Color.FromArgb((int)al, 235, 242, 250), Math.Max(1.2f, 4.2f - k * 0.2f)))
-                    g.DrawLine(pn, pos.X - dx * (k - 1) * 28f, pos.Y - dy * (k - 1) * 28f, pos.X - dx * k * 28f, pos.Y - dy * k * 28f);
-            }
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(60, 0, 0, 0))) g.FillEllipse(b, pos.X + 16f, pos.Y + 26f, 30f, 9f);
-            float k2 = Math.Max(0.9f, Math.Min(1.7f, 0.8f + 0.5f * zoom));
-            GraphicsState st = g.Save();
-            g.TranslateTransform(pos.X, pos.Y); g.RotateTransform(da * 57.2958f); g.ScaleTransform(k2, k2);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(230, 255, 150, 50))) g.FillEllipse(b, -24f, -5f, 12f, 10f);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 210, 220, 230)))
-                g.FillPolygon(b, new PointF[] { new PointF(24, 0), new PointF(-10, -18), new PointF(-14, -18), new PointF(-8, -3), new PointF(-16, -5), new PointF(-16, 5), new PointF(-8, 3), new PointF(-14, 18), new PointF(-10, 18) });
-            using (Pen pn = new Pen(Color.FromArgb(255, 40, 50, 60), 1.2f))
-                g.DrawPolygon(pn, new PointF[] { new PointF(24, 0), new PointF(-10, -18), new PointF(-14, -18), new PointF(-8, -3), new PointF(-16, -5), new PointF(-16, 5), new PointF(-8, 3), new PointF(-14, 18), new PointF(-10, 18) });
-            g.Restore(st);
-            Plate(g, look, pos.X + 26f, pos.Y - 24f, u.Id + "  LOW PASS", Pal.Yellow);
-        }
-
-        // high up, slowly circling: it sees everything and has a line to the subject
-        PointF DrawDrone(Graphics g, Look look, Incident inc, AirUnit u, PointF p, float m2s, double t)
-        {
-            float rs = Math.Max(150f, 380f * m2s), far = Math.Max(f.W * 0.7f, 2600f * m2s), ang0 = u.Seed * 6.283f;
-            double inT = 5.0;
-            float dist = t < inT ? Lerp(far, rs, Smooth((float)(t / inT))) : rs;
-            float ang = ang0 + (float)(Math.Max(0.0, t - inT) * 0.22);
-            PointF d = new PointF(p.X + (float)Math.Cos(ang) * dist, p.Y + (float)Math.Sin(ang) * dist);
-            float hd = ang + 1.5708f;
-            bool lockOn = inc.StrikeAt > 0 && Ops.Now < inc.StrikeAt + 0.45;
-            using (Pen pn = new Pen(lockOn ? Color.FromArgb(230, Pal.Red) : Color.FromArgb(70, 150, 200, 255), lockOn ? 1.6f : 1f)) { pn.DashStyle = DashStyle.Dot; g.DrawLine(pn, d, p); }
-            float k = Math.Max(0.8f, Math.Min(1.5f, 0.7f + 0.5f * zoom));
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(60, 0, 0, 0))) g.FillEllipse(b, d.X + 14f, d.Y + 22f, 20f * k, 7f * k);
-            GraphicsState st = g.Save();
-            g.TranslateTransform(d.X, d.Y); g.RotateTransform(hd * 57.2958f); g.ScaleTransform(k, k);
-            using (Pen pn = new Pen(Color.FromArgb(240, 205, 215, 225), 2.2f)) { g.DrawLine(pn, -9f, 0f, 11f, 0f); g.DrawLine(pn, 0f, -17f, 0f, 17f); g.DrawLine(pn, -9f, -4f, -9f, 4f); }
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(250, 120, 130, 145))) g.FillEllipse(b, 6f, -2.5f, 6f, 5f);
-            g.Restore(st);
-            Plate(g, look, d.X + 22f * k, d.Y - 8f, u.Id + (inc.StrikeAt > 0 ? "  LOCKED ON" : "  OVERWATCH"), inc.StrikeAt > 0 ? Pal.Red : Pal.Yellow);
-            return d;
-        }
-
-        // the lock, the missile, the explosion
-        void DrawStrike(Graphics g, Look look, Incident inc, PointF p, PointF drone)
-        {
-            double ts = Ops.Now - inc.StrikeAt;
-            if (ts < 0.0)
-            {
-                float r = 22f + 40f * (float)Math.Min(1.0, -ts / 4.0);
-                using (Pen pn = new Pen(Color.FromArgb(230, Pal.Red), 2f)) { Brackets(g, pn, p.X, p.Y, r); g.DrawEllipse(pn, p.X - r * 0.6f, p.Y - r * 0.6f, r * 1.2f, r * 1.2f); }
-                Plate(g, look, p.X + r + 10f, p.Y + r * 0.5f, "LOCK  IMPACT IN " + (-ts).ToString("0.0", CultureInfo.InvariantCulture) + " S", Pal.Red);
-                return;
-            }
-            const double fly = 0.45;
-            if (ts < fly)
-            {
-                float f01 = (float)(ts / fly);
-                PointF head = new PointF(drone.X + (p.X - drone.X) * f01, drone.Y + (p.Y - drone.Y) * f01);
-                using (Pen pn = new Pen(Color.FromArgb(200, 255, 160, 60), 3.4f)) g.DrawLine(pn, drone, head);
-                using (Pen pn = new Pen(Color.FromArgb(255, 255, 255, 255), 1.4f)) g.DrawLine(pn, drone, head);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 255, 240, 200))) g.FillEllipse(b, head.X - 5f, head.Y - 5f, 10f, 10f);
-                return;
-            }
-            double e = ts - fly;
-            if (e < 0.3) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(210 * (1.0 - e / 0.3)), 255, 255, 255))) g.FillRectangle(b, 0, 0, f.W, f.H);
-            float grow = Smooth((float)Math.Min(1.0, e / 0.7));
-            float fa = (float)Math.Max(0.0, 1.0 - e / 3.5);
-            if (e < 5.0)
-            {
-                float rs = 20f + 120f * grow;
-                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(120 * fa), 30, 28, 28))) g.FillEllipse(b, p.X - rs * 1.1f, p.Y - rs * 1.5f - 20f * grow, rs * 2.2f, rs * 2.2f);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(220 * fa), 200, 50, 20))) g.FillEllipse(b, p.X - rs, p.Y - rs * 0.8f, rs * 2f, rs * 1.6f);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(240 * fa), 255, 150, 30))) g.FillEllipse(b, p.X - rs * 0.65f, p.Y - rs * 0.5f, rs * 1.3f, rs);
-                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * fa), 255, 240, 170))) g.FillEllipse(b, p.X - rs * 0.3f, p.Y - rs * 0.25f, rs * 0.6f, rs * 0.5f);
-            }
-            if (e < 1.4)
-            {
-                float rr = 20f + (float)e * 340f;
-                using (Pen pn = new Pen(Color.FromArgb((int)(220 * (1.0 - e / 1.4)), 255, 255, 255), 3f)) g.DrawEllipse(pn, p.X - rr, p.Y - rr * 0.8f, rr * 2f, rr * 1.6f);
-            }
-            if (e < 2.0)
-                for (int k = 0; k < 16; k++)
-                {
-                    float a2 = k * 0.3927f + (k * 37 % 7) * 0.1f, d0 = 30f + (float)e * (110f + (k * 53 % 90)), d1 = d0 + 14f;
-                    using (Pen pn = new Pen(Color.FromArgb((int)(230 * (1.0 - e / 2.0)), 255, 190, 80), 1.6f)) g.DrawLine(pn, p.X + (float)Math.Cos(a2) * d0, p.Y + (float)Math.Sin(a2) * d0, p.X + (float)Math.Cos(a2) * d1, p.Y + (float)Math.Sin(a2) * d1);
-                }
-            if (e > 0.5) using (SolidBrush b = new SolidBrush(Color.FromArgb(110, 8, 8, 8))) g.FillEllipse(b, p.X - 26f, p.Y - 16f, 52f, 32f);
         }
 
         // ---- the world
@@ -1322,28 +1303,28 @@ namespace HackerLock
         // the subject's file, top right
         void DrawFile(Graphics g, Look look, Incident inc, float a)
         {
-            float x = f.W - 460f, y = 36f, w = 424f, h = 232f;
+            float x = f.W - 460f, y = 36f, w = 424f, h = 258f;
             Color c = SevColor(inc.Sev);
             using (SolidBrush bg = new SolidBrush(Color.FromArgb((int)(185 * a), 0, 10, 16))) g.FillRectangle(bg, x, y, w, h);
             using (Pen e = new Pen(Color.FromArgb((int)(220 * a), c), 1f)) g.DrawRectangle(e, x, y, w, h);
             double since = Math.Max(0.0, Ops.Now - inc.Born);
             CultureInfo ci = CultureInfo.InvariantCulture;
             string[] lines = {
-                "NAME      " + inc.Name, "WANTED    " + inc.Kind, "WHERE     " + Cities.All[inc.City].Full + "  " + Intel.SubWhere.Replace(Ops.CityOf(inc) + " ", ""),
-                "SPEED     " + (inc.Subj != null ? inc.Subj.V * inc.Subj.Slow : 0f).ToString("0.0", ci) + " M/S" + (inc.Fleeing ? "  IN A VEHICLE" : ""), "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci) };
+                "NAME      " + inc.Name, "TYPE      " + inc.Kind, "WHERE     " + Cities.All[inc.City].Full + "  " + Intel.SubWhere.Replace(Ops.CityOf(inc) + " ", ""),
+                "SPEED     " + (inc.Subj != null ? inc.Subj.V * inc.Subj.Slow : 0f).ToString("0.0", ci) + " M/S" + (inc.Fleeing ? "  IN A VEHICLE" : ""), "FOLLOWED  " + ((int)since / 60).ToString("00", ci) + ":" + ((int)since % 60).ToString("00", ci), "SOURCE    " + (inc.Source.Length > 30 ? inc.Source.Substring(0, 30) : inc.Source) };
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Green))) g.DrawString("SUBJECT  //  " + inc.Tag + "  //  PRIORITY " + inc.Sev, look.Tiny, b, x + 14f, y + 10f);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), c))) g.DrawString(inc.Num, look.Big, b, x + 12f, y + 28f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), c))) g.DrawString(inc.Num, g.MeasureString(inc.Num, look.Big).Width > w - 20f ? look.Mid : look.Big, b, x + 12f, y + 28f);
             for (int i = 0; i < lines.Length; i++) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Pale))) g.DrawString(lines[i], look.Term, b, x + 14f, y + 96f + i * 24f);
         }
 
         // the terminal that breaks into the phone, step by step
         void DrawHack(Graphics g, Look look, Incident inc, float a)
         {
-            float x = f.W - 460f, y = 290f, w = 424f, h = 372f;
+            float x = f.W - 460f, y = 312f, w = 424f, h = 360f;
             float prog = inc.P;
             using (SolidBrush bg = new SolidBrush(Color.FromArgb((int)(190 * a), 0, 8, 6))) g.FillRectangle(bg, x, y, w, h);
             using (Pen e = new Pen(Color.FromArgb((int)(200 * a), Pal.Green), 1f)) g.DrawRectangle(e, x, y, w, h);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Green))) g.DrawString("ROOT@MACHINE  //  PHONE", look.Tiny, b, x + 14f, y + 10f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Green))) g.DrawString("DATA FUSION  //  SOURCES", look.Tiny, b, x + 14f, y + 10f);
             int shown = 0; while (shown < inc.HackText.Length && prog >= inc.HackAt[shown]) shown++;
             int rows = 15, from = Math.Max(0, shown - rows);
             for (int i = from; i < shown; i++)
@@ -1356,38 +1337,40 @@ namespace HackerLock
             float shownProg = prog > 0.36f && prog < 0.5f ? 0.34f : prog;
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(70 * a), 255, 255, 255))) g.FillRectangle(b, x + 14f, y + h - 30f, w - 28f, 8f);
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), shownProg >= 0.99f ? Pal.Green : Pal.Red))) g.FillRectangle(b, x + 14f, y + h - 30f, (w - 28f) * Math.Max(0f, Math.Min(1f, shownProg)), 8f);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Pale))) g.DrawString("BREACH " + (int)(shownProg * 100f) + "%", look.Tiny, b, x + 14f, y + h - 50f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Pale))) g.DrawString("SOURCES MATCHED " + (int)(shownProg * 100f) + "%", look.Tiny, b, x + 14f, y + h - 50f);
         }
 
         // the response: the assets that have been sent and where they are
         void DrawResponse(Graphics g, Look look, Incident inc, float a)
         {
-            float x = f.W - 460f, y = 290f, w = 424f, h = 372f;
+            float x = f.W - 460f, y = 312f, w = 424f, h = 360f;
             Color col = inc.State == 5 ? Pal.Green : Pal.Blue;
             using (SolidBrush bg = new SolidBrush(Color.FromArgb((int)(190 * a), 0, 8, 14))) g.FillRectangle(bg, x, y, w, h);
             using (Pen e = new Pen(Color.FromArgb((int)(220 * a), col), 1f)) g.DrawRectangle(e, x, y, w, h);
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Green))) g.DrawString("RESPONSE  //  " + inc.Tag, look.Tiny, b, x + 14f, y + 10f);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), col))) g.DrawString(inc.State == 5 ? "CLOSED" : inc.State == 4 ? "INTERCEPT" : inc.Heat > 0 ? "PURSUIT" : "ASSETS SENT", look.Big, b, x + 12f, y + 28f);
-            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Pale))) g.DrawString("NEEDED   " + inc.Needed + "    SENT   " + inc.Team.Count + (inc.Tries > 0 ? "    ESCAPES   " + inc.Tries : ""), look.Term, b, x + 14f, y + 100f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), col))) g.DrawString(inc.State == 5 ? "CLOSED" : inc.State == 4 ? "ON SCENE" : inc.Heat > 0 ? "PURSUIT" : "DISPATCHED", look.Big, b, x + 12f, y + 28f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Pale))) g.DrawString("REQUIRED   " + inc.Needed + "    DISPATCHED   " + inc.Team.Count + (inc.Tries > 0 ? "    ESCAPES   " + inc.Tries : ""), look.Term, b, x + 14f, y + 100f);
             float yy = y + 132f;
             foreach (FieldAsset s in inc.Team)
             {
                 string eta;
-                if (s.OnSite || (!inc.Live && Ops.Now >= s.ArriveAt)) eta = "ON SITE";
+                if (s.OnSite || (!inc.Live && Ops.Now >= s.ArriveAt)) eta = "ON SCENE";
                 else if (inc.Live && s.Path != null) eta = "ETA " + (int)(Math.Max(0f, s.PathLen - PathDone(s)) / Math.Max(1f, s.Speed) + 1f) + " S";
                 else eta = "ETA " + (int)Math.Max(1.0, s.ArriveAt - age) + " S";
-                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), eta == "ON SITE" ? Pal.Green : Pal.Blue))) g.DrawString(s.Id + "   " + eta, look.Term, b, x + 14f, yy);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), eta == "ON SCENE" ? Pal.Green : Pal.Blue))) g.DrawString(s.Id + "   " + eta, look.Term, b, x + 14f, yy);
                 yy += 22f;
                 if (yy > y + h - 90f) break;
             }
             foreach (AirUnit u in inc.Air)
             {
                 if (yy > y + h - 90f) break;
-                string st = u.Kind == 0 ? "HELICOPTER OVERHEAD" : u.Kind == 1 ? "JET ON ATTACK RUN" : inc.StrikeAt > 0 ? "DRONE LOCKED ON" : "DRONE OVERWATCH";
+                string st = "HELICOPTER OVERHEAD";
                 using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Yellow))) g.DrawString(u.Id + "   " + st, look.Term, b, x + 14f, yy);
                 yy += 22f;
             }
-            if (inc.Team.Count == 0 && inc.Air.Count == 0) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Yellow))) g.DrawString("NO ASSET FREE, WAITING", look.Term, b, x + 14f, yy);
+            if (inc.Heat >= 4 && yy <= y + h - 90f) { using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Yellow))) g.DrawString(inc.RbHit ? "ROADBLOCK   STOP STICKS HIT" : "ROADBLOCK   AHEAD", look.Term, b, x + 14f, yy); yy += 22f; }
+            if (inc.Heat >= 5 && yy <= y + h - 90f) { using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Red))) g.DrawString("TAC-1   BOXING IN", look.Term, b, x + 14f, yy); yy += 22f; }
+            if (inc.Team.Count == 0 && inc.Air.Count == 0) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), Pal.Yellow))) g.DrawString("NO UNIT FREE, WAITING", look.Term, b, x + 14f, yy);
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * a), inc.State == 5 ? Pal.Green : Pal.Yellow))) g.DrawString(inc.State == 5 ? inc.Result : inc.Line, look.Small, b, x + 14f, y + h - 70f);
             float p = inc.State == 4 ? inc.P : inc.State == 5 ? 1f : 0f;
             using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(70 * a), 255, 255, 255))) g.FillRectangle(b, x + 14f, y + h - 34f, w - 28f, 8f);
