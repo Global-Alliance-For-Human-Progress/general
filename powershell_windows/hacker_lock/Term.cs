@@ -130,9 +130,14 @@ namespace HackerLock
             rows.AddRange(w); cur = null; dirty = true;
         }
 
-        public void Step(double dt)
+        // Output is slowed down so logs do not scroll at a speed that looks fake: everything but the typing runs at this
+        // share of real time, and no line comes faster than MinLine seconds (before the slowing down) after the one before.
+        const double Slow = 0.5, MinLine = 0.07;
+
+        public void Step(double realDt)
         {
-            if (Painter != null) { Painter.Step(dt); return; }
+            if (Painter != null) { Painter.Step(realDt); return; }
+            double dt = realDt * Slow;
             if (loop != null)
             {
                 loopT += dt;
@@ -142,7 +147,7 @@ namespace HackerLock
             }
             if (typing != null)
             {
-                typeT += dt;
+                typeT += realDt;
                 int n = 0; while (n < typeAt.Length && typeAt[n] <= typeT) n++;
                 if (n != typedN) { typedN = n; dirty = true; }
                 if (n >= typing.S.Length) { CommitCur(); typing = null; wait = 0.25 + rnd.NextDouble() * 0.5; }
@@ -155,7 +160,7 @@ namespace HackerLock
                 Act a = acts.Dequeue();
                 switch (a.Kind)
                 {
-                    case K.Line: AddLine(a.S); wait += a.D; break;
+                    case K.Line: AddLine(a.S); wait += Math.Max(a.D, MinLine); break;
                     case K.Pause: wait += a.D; break;
                     case K.Clear: rows.Clear(); liveCount = 0; dirty = true; break;
                     case K.Prompt: Prompt = a.S; cur = ""; dirty = true; wait += a.D; break;

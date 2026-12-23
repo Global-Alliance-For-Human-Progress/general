@@ -82,7 +82,7 @@ is open by severity, how much was solved by the code, the median time to fix and
 ("ALL SYSTEMS NOMINAL" in green, "ATTENTION: 3 CRITICAL, 2 WARNINGS, BEING HANDLED" in amber, "DEGRADED: ..." in red when
 availability falls under 98% or five critical faults are open) and gives availability, utilisation, the energy, the money
 and the carbon saved of the day, the numbers rolling to their new value. On the right: the network card with a power
-chart, the incident table, and the operators by power now. Bottom left is the operations log: a table of time, severity,
+chart, the incident table, and the operators by power now. Bottom left is the operations log (slowed down so that it can be read: a line every second or two at most, a quiet one every three to five seconds, a warning or critical alarm sooner): a table of time, severity,
 source and message, the newest on top, each new line sliding in with a short flash (alarms, the control code's fixes,
 technicians, remote commands, the rollout of firmware, load management, queues, drivers giving up, sessions now and then).
 The box bottom right shows the day clock, the drivers arriving hour by hour, the connector states and the totals.
@@ -99,22 +99,26 @@ and a technician is on the way, else WARN; a queue is WARN; a station at its lim
 
 ## Displays 2 and 3: only things that move
 
-Everything on them moves: charts that scroll every second, tables and lists whose rows change, and a live map of every
-driver on the road (6,000 of them, as moving dots on the main roads: blue driving, cyan on their way to a station,
-orange waiting, green charging, with a ring on the busiest stations). There is no heat map, ranking or histogram that
-stays the same.
+Everything on them moves: charts that scroll every second, tables and lists whose rows change. Display 2 has a station wall
+(a honeycomb, see below), display 3 a live map of every driver on the road (6,000 of them, as moving dots on the main roads:
+blue driving, cyan on their way to a station, orange waiting, green charging, with a ring on the busiest stations). There is no
+heat map, ranking or histogram that stays the same.
 
 - **Display 2, the stations (the operator's wall).** Eight tiles with the numbers of the day (stations online, availability,
   utilisation, power, energy today, revenue today in CHF, CO2 avoided, mean time to repair) that roll to their new value;
   charging power by kind (AC, DC) against what the cars want; the charge point operators ranked by power now with the
   availability of their charge points; the cantons by power now; the connector status and the three power classes (AC 22,
-  DC 50, DC 150) in use; the live map with the energy of each of the last 24 hours under it; the alarms and events table with
+  DC 50, DC 150) in use; the station wall with the energy of each of the last 24 hours under it; the alarms and events table with
   severity and the alarm counts of the day; the OCPP traffic (the mix of message types a second, round trip latency p50 and
   p95, a few messages as they go by); a line for each of the six busiest stations; grid load against the limits of the supply
   connections (stations by share of their limit used, and how many are held back by load management); the remote commands of
   the day (reset, unlock, change availability, trigger message, charging profile, diagnostics, firmware update) with the
   share that worked, and the firmware rollout with its progress. A status line between the title and the clock says how the
   system is.
+- **The station wall** (`Wall.cs`): a honeycomb with one hex for each of about 400 stations (a sample of the network, the same ones every
+  run). The fill is how many of the connectors are in use (violet for stations that are mostly fast chargers), orange is a queue, a red
+  outline and dot a fault, a violet dot load management holding the cars back, and a ring spreads from a hex when a session starts
+  (green) or ends (amber) there. A diagonal band of light crosses the wall every 14 seconds.
 - **Display 3, the drivers.** Drivers charging and sessions started per minute, the queue and the waiting time, a table
   of the drivers charging now (plate, car, station, kW, battery), the live map of the drivers on their way and at the
   stations, the charge curve of the followed driver, how long the last sessions took (AC and DC, median and slowest tenth),
@@ -167,7 +171,8 @@ when you run them. The saver itself never connects to anything. Map data (c) Ope
 | `MapPaint.cs`, `Art.cs` | The ground: the dim map from far away and the aerial look close up (asphalt, markings, parked cars, roofs, trees); the car and tree pictures |
 | `Hud.cs` | The heads-up display parts: glass panels, titles, the arc reactor, reticles, tick rings, the hexagon grid |
 | `Lots.cs` | Where the bays are: real car parks and street kerbs, bay layout, the way in from the street |
-| `Charts.cs`, `Dash.cs`, `Traffic.cs` | Displays 2 and 3: chart parts, the two dashboards and the live map of the drivers |
+| `Charts.cs`, `Dash.cs`, `Traffic.cs` | Displays 2 and 3: chart parts, the two dashboards and the live map of the drivers (display 3) |
+| `Wall.cs` | The station wall on display 2 |
 | `Roads.cs` | The street network and shortest ways over it |
 | `CityData.cs` | Reads the city files |
 | `tools\MakeCity.cs`, `make-city.ps1`, `make-switzerland-cities.ps1` | Download a city (or the big Swiss cities) from OpenStreetMap |
