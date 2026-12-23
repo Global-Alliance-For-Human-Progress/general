@@ -143,6 +143,7 @@ namespace ChargeLock
         public const float TS = 1.5f;     // streets: cars run a little faster than real time
         public readonly City City;
         public readonly RoadGraph G;
+        public readonly bool StandIn;     // the empty stand-in shown while the real network is being built
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
 
         public Car[] Cars;
@@ -188,10 +189,28 @@ namespace ChargeLock
         const double DriveScale = 72.0;           // the drivers you see are a sample of the fleet: their batteries run down this much faster than the clock, so there are always some looking for a station
         double drainScale = 1.0;                  // how fast batteries run down: it adapts so that about as many cars are at the stations as the time of day calls for
 
-        public Sim(City city)
+        // An empty network (no stations, no drivers) with the real map, shown at once while the real one is built in the background:
+        // the displays are the real ones, only with nothing on the map yet.
+        public Sim(City city, RoadGraph graph, bool standIn)
+        {
+            City = city; G = graph; StandIn = true;
+            Code = (city.Name.Length >= 2 ? city.Name.Substring(0, 2) : "EV").ToUpperInvariant();
+            PlatePrefix = Code;
+            Sites = new Site[0]; Cars = new Car[0];
+            InitOps();
+            SimSec = 3.0 * 86400.0 + RealHour() * 3600.0;
+            hourAbs = (long)Math.Floor(SimSec / 3600.0);
+            DateTime v = DateTime.UtcNow;
+            last = v; nextSecond = v; nextFault = v.AddSeconds(8); nextStream = v; nextFeed = v.AddSeconds(2); nextFeedLine = v;
+            Sample();
+        }
+
+        public Sim(City city) : this(city, new RoadGraph(city.Roads)) { }
+
+        public Sim(City city, RoadGraph graph)
         {
             City = city;
-            G = new RoadGraph(city.Roads);
+            G = graph;
             Loading.Set("PLACING THE CHARGE POINTS", 0.34f);
             Code = (city.Name.Length >= 2 ? city.Name.Substring(0, 2) : "EV").ToUpperInvariant();
             PlatePrefix = city.Name.StartsWith("Z", StringComparison.OrdinalIgnoreCase) && city.Name.ToLowerInvariant().StartsWith("zu") ? "ZH" : Code;
@@ -594,6 +613,12 @@ namespace ChargeLock
             SimSec += dSim;
             RollHour();
             rhoNow = Rho(Hour);
+            if (StandIn)
+            {
+                // nothing to move yet: only the clock runs and the graphs get their sample every second
+                if (now >= nextSecond) { nextSecond = now.AddSeconds(1); Sample(); }
+                return;
+            }
 
             System.Diagnostics.Stopwatch pw = PrfOn ? System.Diagnostics.Stopwatch.StartNew() : null;
             stepNo++;
