@@ -21,7 +21,13 @@ to look busy, not to be real output of real tools or about a real target.
   camera decides what to do: it sweeps across the city in one of eight directions (E, SE, S, SW, W, NW, N, NE) but only over built up
   streets, now and then pulls back to an overview and moves in on another district, picks somebody, zooms in on them, follows them while
   the machine closes in, builds up a file (a number, a name, face, gait, device, social graph, history, each with a bar) and sorts them:
-  irrelevant (most), relevant (yellow, with a reason) or threat (red). Then it zooms out and moves on. A note in the corner says what the
+  irrelevant (most), relevant (yellow, with a reason) or threat (red). It does not always work: the face is not resolved, the subject
+  is lost (rings spread out from the last place seen, a few wrong candidates are tried and thrown out), the signal degrades, and the
+  machine retries up to three times before it gives up and marks them orange (unresolved). Now and then it hunts for one named target:
+  a banner says who and where they were last seen, people light up with a match percentage and are rejected, and the search ends either
+  with a lock on the target or with TARGET NOT FOUND. Every lock looks different (shrinking brackets, a turning reticle, a trail with a
+  projected path, facts on lines coming out of the subject, or a magnified face built up from landmark points), and the timings change
+  each time. Then it zooms out and moves on. A note in the corner says what the
   camera is doing (`SWEEP NE`, `OVERVIEW`, `LOCKING ON`, `TRACKING`), the zoom and the sector. Everybody else is sorted in the
   background, and what has been sorted scrolls down the side. The people, cars, names and numbers are made up; the map is not.
 - **No repeats.** There are 24 kinds of session. No two panes run the same kind at once, a kind is not picked again until about
