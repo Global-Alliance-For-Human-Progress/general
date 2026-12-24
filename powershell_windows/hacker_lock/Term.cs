@@ -163,20 +163,11 @@ namespace HackerLock
                     case K.Line: AddLine(a.S); wait += Math.Max(a.D, MinLine); break;
                     case K.Pause: wait += a.D; break;
                     case K.Clear: rows.Clear(); liveCount = 0; dirty = true; break;
-                    case K.Prompt: Prompt = a.S; cur = ""; dirty = true; wait += a.D; break;
+                    // typed commands and the prompt are never shown: only what the commands print
+                    case K.Prompt: wait += a.D; break;
                     case K.Footer: SetFooter(a.Lines); break;
                     case K.FooterOff: liveCount = 0; break;
-                    case K.Type:
-                        if (cur == null) cur = Prompt;
-                        typing = a; typeT = 0; typedN = 0; dirty = true;
-                        typeAt = new double[a.S.Length]; double t = 0.0;
-                        for (int i = 0; i < a.S.Length; i++)
-                        {
-                            t += 1.0 / a.D * (0.55 + rnd.NextDouble() * 0.9);
-                            if (rnd.NextDouble() < 0.05) t += 0.15 + rnd.NextDouble() * 0.35;
-                            typeAt[i] = t;
-                        }
-                        goto typed;
+                    case K.Type: wait += 0.3 + rnd.NextDouble() * 0.7; break;
                     case K.Loop: loop = a; loopT = 0; loopNext = 0; goto typed;
                 }
                 continue;
@@ -294,7 +285,7 @@ namespace HackerLock
         readonly Random rnd = new Random(Guid.NewGuid().GetHashCode());
 
         static readonly float[][] Layouts = {
-            new float[] { 0, 0, 0.58f, 1, 0.58f, 0, 0.42f, 0.55f, 0.58f, 0.55f, 0.42f, 0.45f },
+            new float[] { 0, 0, 0.36f, 1, 0.36f, 0, 0.64f, 0.7f, 0.36f, 0.7f, 0.64f, 0.3f },
             new float[] { 0, 0, 0.5f, 0.5f, 0.5f, 0, 0.5f, 0.5f, 0, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f },
             new float[] { 0, 0, 0.5f, 0.6f, 0.5f, 0, 0.5f, 0.6f, 0, 0.6f, 0.34f, 0.4f, 0.34f, 0.6f, 0.33f, 0.4f, 0.67f, 0.6f, 0.33f, 0.4f },
             new float[] { 0, 0, 0.34f, 1, 0.34f, 0, 0.33f, 1, 0.67f, 0, 0.33f, 1 },
