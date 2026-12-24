@@ -161,7 +161,8 @@ namespace HackerLock
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (Frame == null) return;
+            // Init can pump messages while the scene builds (a blocking wait on this thread), so a paint can arrive before the scene exists
+            if (Frame == null || scene == null) return;
             DrawFrame();
             double since = (DateTime.UtcNow - Started).TotalMilliseconds;
             if (since < 500)
