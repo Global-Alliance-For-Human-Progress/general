@@ -26,7 +26,7 @@ to look busy, not to be real output of real tools or about a real target.
   machine retries up to three times before it gives up and marks them orange (unresolved). Now and then it hunts for one named target:
   a banner says who and where they were last seen, people light up with a match percentage and are rejected, and the search ends either
   with a lock on the target or with TARGET NOT FOUND. Every lock looks different (shrinking brackets, a turning reticle, a trail with a
-  projected path, facts on lines coming out of the subject, or a magnified face built up from landmark points), and the timings change
+  projected path, or facts on lines coming out of the subject), and the timings change
   each time. Then it zooms out and moves on. A note in the corner says what the
   camera is doing (`SWEEP NE`, `OVERVIEW`, `LOCKING ON`, `TRACKING`), the zoom and the sector. Everybody else is sorted in the
   background, and what has been sorted scrolls down the side. The people, cars, names and numbers are made up; the map is not.
