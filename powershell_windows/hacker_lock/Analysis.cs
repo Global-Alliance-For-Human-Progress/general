@@ -76,7 +76,7 @@ namespace HackerLock
         readonly List<Cand> cands = new List<Cand>();
         readonly List<PointF> trail = new List<PointF>();
         double nextCand, trailT;
-        int style, attempt, maxAttempt;
+        int style, attempt;
         double failAt = -1, failT, retryAfter, huntT0, bannerUntil, acqT0;
         int progSeed;
         bool failed, lost, hunting, huntFound, huntLock;
@@ -248,8 +248,8 @@ namespace HackerLock
             hunting = false; failed = false; lost = false; huntLock = false; cands.Clear();
             StartSweep();
             people.Clear();
-            for (int i = 0; i < 640; i++) people.Add(NewPerson(false, false));
-            for (int i = 0; i < 130; i++) people.Add(NewPerson(true, false));
+            for (int i = 0; i < 1800; i++) people.Add(NewPerson(false, false));
+            for (int i = 0; i < 500; i++) people.Add(NewPerson(true, false));
         }
 
         // ------------------------------------------------------------------ people on the streets
@@ -483,7 +483,7 @@ namespace HackerLock
         {
             attempt++; failed = false; lost = false; scanT0 = t; progSeed = rnd.Next();
             scanDur = 2.4 + rnd.NextDouble() * 3.4;
-            if (rnd.NextDouble() < (huntLock ? 0.15 : 0.45)) { failAt = scanDur * (0.25 + 0.7 * rnd.NextDouble()); failMsg = FailMsgs[rnd.Next(FailMsgs.Length)]; }
+            if (rnd.NextDouble() < (huntLock ? 0.15 : 0.45) * Math.Pow(0.6, attempt - 1)) { failAt = scanDur * (0.25 + 0.7 * rnd.NextDouble()); failMsg = FailMsgs[rnd.Next(FailMsgs.Length)]; }
             else failAt = -1;
             retryAfter = 1.6 + rnd.NextDouble() * 1.8;
         }
@@ -501,7 +501,7 @@ namespace HackerLock
             hunting = false;
             sel.Flag = Flags[rnd.Next(Flags.Length)]; sel.Grid = Sector(sel.X, sel.Y);
             for (int i = 0; i < 5; i++) sel.Score[i] = selCls == 0 ? 0.35f + (float)rnd.NextDouble() * 0.6f : 0.6f + (float)rnd.NextDouble() * 0.39f;
-            style = rnd.Next(4); attempt = 0; maxAttempt = rnd.Next(1, 4); failed = false; lost = false; failAt = -1;
+            style = rnd.Next(4); attempt = 0; failed = false; lost = false; failAt = -1;
             holdDur = 1.4 + rnd.NextDouble() * 2.2;
             for (int i = 0; i < jit.Length; i++) jit[i] = (float)(rnd.NextDouble() * 2.0 - 1.0);
             string[] pool = { "OCCUPATION  " + Jobs[rnd.Next(Jobs.Length)], "ASSOCIATES  " + rnd.Next(1, 15), "LAST SEEN  " + DateTime.Now.AddMinutes(-rnd.Next(2, 600)).ToString("HH:mm", CultureInfo.InvariantCulture) + "  " + Sector(sel.X - rnd.Next(-900, 900), sel.Y - rnd.Next(-900, 900)), "DEVICE  " + rnd.Next(0x1000, 0xFFFF).ToString("X4") + "-" + rnd.Next(0x1000, 0xFFFF).ToString("X4"), "FLAGGED  " + rnd.Next(0, 9) + " TIMES" };
@@ -552,8 +552,8 @@ namespace HackerLock
                             }
                             else if (t - failT >= retryAfter)
                             {
-                                if (attempt < maxAttempt) { bool wasLost = lost; BeginAttempt(); camNote = wasLost ? "REACQUIRED" : "RETRYING"; }
-                                else { sel.Flag = failMsg; Classify(sel, 3); }
+                                // it never gives up: it goes again until it works
+                                bool wasLost = lost; BeginAttempt(); camNote = wasLost ? "REACQUIRED" : "RETRYING";
                             }
                         }
                         else if (t - sel.ClsT > (sel.Cls == 3 ? holdDur * 0.6 : holdDur)) NextCycle();
@@ -583,11 +583,11 @@ namespace HackerLock
                 nextAuto = t + 0.35 + rnd.NextDouble() * 0.7;
                 List<Person> open = new List<Person>();
                 foreach (Person p in people) if (p.Cls < 0 && p != sel && InView(p.X, p.Y, 0f)) open.Add(p);
-                if (open.Count > 0) { double r = rnd.NextDouble(); Classify(open[rnd.Next(open.Count)], r < 0.9 ? 0 : r < 0.94 ? 3 : r < 0.98 ? 1 : 2); }
+                if (open.Count > 0) { double r = rnd.NextDouble(); Classify(open[rnd.Next(open.Count)], r < 0.94 ? 0 : r < 0.98 ? 1 : 2); }
             }
             classified += (long)(dt * (2200 + rnd.Next(2400)));
             // the people live around the camera: those left far behind (and those that have been sorted) are replaced out of sight, near it
-            for (int k = 0; k < 12; k++)
+            for (int k = 0; k < 30; k++)
             {
                 int i = rnd.Next(people.Count);
                 Person q = people[i];
@@ -750,12 +750,12 @@ namespace HackerLock
                 }
                 else if (failed)
                 {
-                    using (SolidBrush b = new SolidBrush(Orange)) g.DrawString(failMsg + (attempt < maxAttempt ? "   RETRY " + (attempt + 1) + "/" + maxAttempt : "   GIVING UP"), small, b, cx, y, sf);
+                    using (SolidBrush b = new SolidBrush(Orange)) g.DrawString(failMsg + "   RETRY " + (attempt + 1), small, b, cx, y, sf);
                     y += small.Height + mid.Height + 8;
                 }
                 else
                 {
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 170))) g.DrawString((attempt > 1 ? "RETRY " + attempt + "/" + maxAttempt + "  " : "") + "COMPARING  " + new string('.', 1 + (int)(t * 4) % 4), small, b, cx, y, sf);
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 255, 170))) g.DrawString((attempt > 1 ? "RETRY " + attempt + "  " : "") + "COMPARING  " + new string('.', 1 + (int)(t * 4) % 4), small, b, cx, y, sf);
                     y += small.Height + mid.Height + 8;
                 }
             }
@@ -897,9 +897,9 @@ namespace HackerLock
             }
             string tag;
             if (sel.Cls >= 0) tag = sel.Id + "  " + ClsName[sel.Cls];
-            else if (failed) tag = (lost ? "SIGNAL LOST" : failMsg) + (attempt < maxAttempt ? "  RETRY " + (attempt + 1) + "/" + maxAttempt : "  GIVING UP");
+            else if (failed) tag = (lost ? "SIGNAL LOST" : failMsg) + "  RETRY " + (attempt + 1);
             else if (mode == Mode.Acquire) tag = huntLock ? "TARGET MATCH " + (int)(huntPct * Ragged(Math.Min(1.0, (t - acqT0) / 1.5), progSeed, 0.92, 1.0)) + "%" : "LOCKING ON";
-            else tag = (attempt > 1 ? "RETRY " + attempt + "/" + maxAttempt + "  " : "") + "ANALYSING  " + (int)Math.Min(99.0, Ragged(frac, progSeed, 0.82, 0.99) * 100.0) + "%";
+            else tag = (attempt > 1 ? "RETRY " + attempt + "  " : "") + "ANALYSING  " + (int)Math.Min(99.0, Ragged(frac, progSeed, 0.82, 0.99) * 100.0) + "%";
             SizeF tsz = g.MeasureString(tag, small, 10000, sf);
             float tx = Math.Max(2f, Math.Min(sx + ext + 8, mw - tsz.Width - 4)), ty = Math.Max(2f, Math.Min(mh - small.Height - 2, sy - ext - small.Height - 2));
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(bg, tx - 2, ty - 1, tsz.Width + 4, small.Height + 2);
