@@ -31,6 +31,7 @@ namespace HackerLock
             public int Age;
             public float[] Score = new float[5];
             public double ClsT;
+            public bool Neut;                          // a threat that has been dealt with
         }
 
         class Ed { public int A, B; public float L, Ux, Uy; public byte Cls; }
@@ -71,6 +72,14 @@ namespace HackerLock
         static readonly string[] Jobs = { "NURSE", "COURIER", "ACCOUNTANT", "CHEF", "DRIVER", "STUDENT", "LAWYER", "ENGINEER", "UNEMPLOYED", "SECURITY GUARD", "TEACHER", "BANKER", "PILOT", "DEALER" };
         const float MapShare = 0.66f;        // the share of the pane that is the street map, the rest is the side panel
         static readonly Color Orange = Color.FromArgb(255, 255, 140, 50);
+
+        // law enforcement assets sent to a threat: ground units follow the real streets to them, air units fly straight in
+        class Unit : Person { public int Kind; public List<int> Path = new List<int>(); public int Idx; public bool Direct, OnScene; public float StopR; }
+        class Incident { public Person T; public List<Unit> U = new List<Unit>(); public double T0, StateT, Hold; public int State; }      // State: 0 en route, 1 on scene (containing), 2 neutralized
+        static readonly string[] UnitKind = { "PATROL", "TACTICAL", "DRONE", "AIR" };
+        static readonly float[] UnitSpeed = { 32f, 28f, 45f, 55f };                    // metres per second
+        readonly List<Incident> incidents = new List<Incident>();
+        int neutralized = 36;
 
         class Cand { public Person P; public double T0, Dur; public int Pct, Seed; }
         readonly List<Cand> cands = new List<Cand>();
@@ -250,6 +259,155 @@ namespace HackerLock
             people.Clear();
             for (int i = 0; i < 1800; i++) people.Add(NewPerson(false, false));
             for (int i = 0; i < 500; i++) people.Add(NewPerson(true, false));
+        }
+
+        // ------------------------------------------------------------------ dispatch: assets sent to threats until they are neutralized
+
+        Incident IncidentOf(Person p) { foreach (Incident i in incidents) if (i.T == p) return i; return null; }
+
+        static long RKey(float f, int n) { return ((long)(f * 8f) << 22) | (uint)n; }
+
+        // the quickest way along the streets between two crossings (A*), or null
+        List<int> Route(int from, int to)
+        {
+            if (from == to) return new List<int>();
+            if (NX.Length >= (1 << 22)) return null;
+            Dictionary<int, float> g = new Dictionary<int, float>(); Dictionary<int, int> pe = new Dictionary<int, int>();
+            SortedSet<long> open = new SortedSet<long>(); HashSet<int> done = new HashSet<int>();
+            g[from] = 0f; open.Add(RKey(Dist(NX[from], NY[from], NX[to], NY[to]), from));
+            int it = 0;
+            while (open.Count > 0 && it++ < 40000)
+            {
+                long k = open.Min; open.Remove(k); int n = (int)(k & 0x3FFFFF);
+                if (n == to)
+                {
+                    List<int> r = new List<int>(); int m = to;
+                    while (m != from) { int e = pe[m]; r.Add(e); m = edges[e].A == m ? edges[e].B : edges[e].A; }
+                    r.Reverse(); return r;
+                }
+                if (!done.Add(n)) continue;
+                foreach (int e in At[n])
+                {
+                    Ed ed = edges[e]; int m = ed.A == n ? ed.B : ed.A;
+                    if (done.Contains(m)) continue;
+                    float ng = g[n] + ed.L * (ed.Cls >= 6 ? 4f : ed.Cls == 5 ? 1.5f : 1f), og;
+                    if (g.TryGetValue(m, out og) && og <= ng) continue;
+                    g[m] = ng; pe[m] = e; open.Add(RKey(ng + Dist(NX[m], NY[m], NX[to], NY[to]), m));
+                }
+            }
+            return null;
+        }
+
+        // a place on a street at some distance from a point
+        bool SpotNear(float cx, float cy, float rmin, float rmax, bool car, out int edge, out int dir)
+        {
+            edge = 0; dir = 1;
+            for (int tries = 0; tries < 60; tries++)
+            {
+                double ang = rnd.NextDouble() * Math.PI * 2.0;
+                float rad = rmin + (float)rnd.NextDouble() * (rmax - rmin);
+                float x = cx + (float)Math.Cos(ang) * rad, y = cy + (float)Math.Sin(ang) * rad;
+                if (x < 0 || y < 0 || x >= WW || y >= WH) continue;
+                List<int> l;
+                if (!nodeGrid.TryGetValue((int)(x / NCell) * 4096 + (int)(y / NCell), out l)) continue;
+                int n = l[rnd.Next(l.Count)];
+                int[] opts = At[n];
+                for (int k = 0; k < 4; k++)
+                {
+                    int e = opts[rnd.Next(opts.Length)];
+                    if (!Allowed(car, e)) continue;
+                    edge = e; dir = edges[e].A == n ? 1 : -1; return true;
+                }
+            }
+            return false;
+        }
+
+        Unit NewUnit(int kind, Person target)
+        {
+            Unit u = new Unit();
+            u.Kind = kind; u.Car = kind < 2; u.Name = UnitKind[kind] + " " + rnd.Next(1, 40); u.Sp = UnitSpeed[kind] * Scale;
+            u.StopR = kind < 2 ? 20f + (float)rnd.NextDouble() * 16f : 8f + (float)rnd.NextDouble() * 14f;
+            int e, d;
+            if (kind < 2 && SpotNear(target.X, target.Y, 600f, 900f, true, out e, out d))
+            {
+                u.E = e; u.Dir = d; u.S = (float)rnd.NextDouble() * edges[e].L * 0.5f; Place(u);
+                int n0 = d > 0 ? edges[e].B : edges[e].A, tn = target.Dir > 0 ? edges[target.E].B : edges[target.E].A;
+                List<int> r = Route(n0, tn);
+                if (r != null) u.Path = r; else u.Direct = true;
+            }
+            else
+            {
+                double ang = rnd.NextDouble() * Math.PI * 2.0; float rad = 750f + (float)rnd.NextDouble() * 250f;
+                u.X = Math.Max(0f, Math.Min(WW, target.X + (float)Math.Cos(ang) * rad)); u.Y = Math.Max(0f, Math.Min(WH, target.Y + (float)Math.Sin(ang) * rad));
+                u.Direct = true;
+            }
+            return u;
+        }
+
+        void StartIncident(Person p)
+        {
+            if (incidents.Count >= 3 || IncidentOf(p) != null || edges == null) return;
+            Incident inc = new Incident(); inc.T = p; inc.T0 = t; inc.StateT = t; inc.Hold = 2.5 + rnd.NextDouble() * 2.5;
+            int np = 2 + rnd.Next(2), nd = 1 + rnd.Next(2);
+            for (int i = 0; i < np; i++) inc.U.Add(NewUnit(0, p));
+            if (rnd.NextDouble() < 0.5) inc.U.Add(NewUnit(1, p));
+            for (int i = 0; i < nd; i++) inc.U.Add(NewUnit(2, p));
+            if (rnd.NextDouble() < 0.4) inc.U.Add(NewUnit(3, p));
+            incidents.Add(inc);
+            AddLog(p.Id + "  DISPATCHED", 4);
+        }
+
+        int Eta(Unit u, Person tg) { return (int)Math.Ceiling(Dist(u.X, u.Y, tg.X, tg.Y) * (u.Kind < 2 ? 1.3f : 1f) / u.Sp); }
+
+        void StepUnit(Unit u, Person tg, double dt)
+        {
+            if (u.OnScene) return;
+            float m = u.Sp * (float)dt;
+            if (!u.Direct)
+            {
+                u.S += m;
+                int guard = 0;
+                while (guard++ < 8 && u.S >= edges[u.E].L)
+                {
+                    int at = u.Dir > 0 ? edges[u.E].B : edges[u.E].A;
+                    float left = u.S - edges[u.E].L;
+                    if (u.Idx >= u.Path.Count) { u.Direct = true; u.S = edges[u.E].L; break; }
+                    int ne = u.Path[u.Idx++];
+                    u.Dir = edges[ne].A == at ? 1 : -1; u.E = ne; u.S = left;
+                }
+                Place(u);
+                float dd = Dist(u.X, u.Y, tg.X, tg.Y);
+                if (dd < u.StopR) u.OnScene = true; else if (dd < 60f) u.Direct = true;      // the last stretch is straight in
+                return;
+            }
+            float dx = tg.X - u.X, dy = tg.Y - u.Y, d = (float)Math.Sqrt(dx * dx + dy * dy);
+            if (d > 0.001f) { u.Hx = dx / d; u.Hy = dy / d; }
+            if (d <= u.StopR) { u.OnScene = true; return; }
+            float mv = Math.Min(d - u.StopR, m); u.X += u.Hx * mv; u.Y += u.Hy * mv;
+        }
+
+        void StepIncidents(double dt)
+        {
+            for (int i = incidents.Count - 1; i >= 0; i--)
+            {
+                Incident inc = incidents[i];
+                if (inc.State < 2) foreach (Unit u in inc.U) StepUnit(u, inc.T, dt);
+                if (inc.State == 0)
+                {
+                    bool any = false; foreach (Unit u in inc.U) if (u.OnScene) any = true;
+                    if (any) { inc.State = 1; inc.StateT = t; inc.T.Sp = 0f; AddLog(inc.T.Id + "  CONTAINED", 1); }
+                }
+                else if (inc.State == 1)
+                {
+                    bool all = true; foreach (Unit u in inc.U) if (!u.OnScene) all = false;
+                    if ((all && t - inc.StateT > inc.Hold) || t - inc.StateT > 20.0)
+                    {
+                        inc.State = 2; inc.StateT = t; inc.T.Neut = true; neutralized++;
+                        AddLog(inc.T.Id + "  NEUTRALIZED", 4);
+                    }
+                }
+                else if (t - inc.StateT > 3.5) incidents.RemoveAt(i);
+            }
         }
 
         // ------------------------------------------------------------------ people on the streets
@@ -440,6 +598,8 @@ namespace HackerLock
                 float k = 1f - (float)Math.Exp(-dt * 5.0), tx = sel.X, ty = sel.Y;
                 Clamp(ref tx, ref ty, camZ);
                 camX += (tx - camX) * k; camY += (ty - camY) * k;
+                // a threat with units on the way: pull back so they can be seen coming in
+                if (sel.Cls == 2 && IncidentOf(sel) != null) { float tz = Math.Max(MinZoom(), 0.85f); if (camZ > tz) camZ += (tz - camZ) * (1f - (float)Math.Exp(-dt * 1.3)); }
             }
             Clamp(ref camX, ref camY, camZ);
         }
@@ -556,6 +716,7 @@ namespace HackerLock
                                 bool wasLost = lost; BeginAttempt(); camNote = wasLost ? "REACQUIRED" : "RETRYING";
                             }
                         }
+                        else if (sel.Cls == 2 && IncidentOf(sel) != null) { /* stays on them until they are neutralized */ }
                         else if (t - sel.ClsT > (sel.Cls == 3 ? holdDur * 0.6 : holdDur)) NextCycle();
                     }
                     break;
@@ -569,6 +730,7 @@ namespace HackerLock
             foreach (Person p in people) Walk(p, p.Sp * (float)dt);
             StepCamera(dt);
             Director();
+            StepIncidents(dt);
             for (int i = cands.Count - 1; i >= 0; i--) if (t - cands[i].T0 > cands[i].Dur) cands.RemoveAt(i);
             if (t >= nextCand)
             {
@@ -591,7 +753,7 @@ namespace HackerLock
             {
                 int i = rnd.Next(people.Count);
                 Person q = people[i];
-                if (q == sel || InView(q.X, q.Y, 60f)) continue;
+                if (q == sel || IncidentOf(q) != null || InView(q.X, q.Y, 60f)) continue;
                 bool far = Dist(q.X, q.Y, camX, camY) > 1700f;
                 if (far || (q.Cls >= 0 && rnd.NextDouble() < dt * 2.0)) people[i] = NewPerson(q.Car, true);
             }
@@ -600,6 +762,7 @@ namespace HackerLock
         void Classify(Person p, int cls)
         {
             p.Cls = cls; p.ClsT = t;
+            if (cls == 2) StartIncident(p);
             if (cls == 1) relevant++; else if (cls == 2) threats++;
             AddLog(p.Id + "  " + ClsName[cls], cls);
             classified++;
@@ -613,7 +776,7 @@ namespace HackerLock
 
         static Color ColorOf(int c, int a)
         {
-            return c == 3 ? Color.FromArgb(a, 255, 140, 50) : c == 2 ? Color.FromArgb(a, 235, 58, 58) : c == 1 ? Color.FromArgb(a, 255, 206, 40) : Color.FromArgb(a, 214, 224, 234);
+            return c == 4 ? Color.FromArgb(a, 120, 255, 170) : c == 3 ? Color.FromArgb(a, 255, 140, 50) : c == 2 ? Color.FromArgb(a, 235, 58, 58) : c == 1 ? Color.FromArgb(a, 255, 206, 40) : Color.FromArgb(a, 214, 224, 234);
         }
 
         static void Brackets(Graphics g, Pen p, float x, float y, float h)
@@ -691,12 +854,13 @@ namespace HackerLock
                     else { float rr = Math.Max(2.2f, 1.5f * z); g.FillEllipse(person, sx - rr, sy - rr, rr * 2, rr * 2); }
                     float bh = p.Car ? 8.5f : 6.5f;
                     int cls = p.Cls;
-                    using (Pen pen = new Pen(cls < 0 ? Color.FromArgb(70, 200, 210, 220) : ColorOf(cls, cls == 0 ? 120 : 235), cls >= 1 ? 1.5f : 1f)) Brackets(g, pen, sx, sy, bh);
-                    if (cls >= 1 && p != sel && t - p.ClsT < 7.0)
-                        using (SolidBrush b = new SolidBrush(ColorOf(cls, 220))) g.DrawString(p.Id + "  " + ClsName[cls], small, b, sx + 11, sy - small.Height / 2f, sf);
+                    using (Pen pen = new Pen(cls < 0 ? Color.FromArgb(70, 200, 210, 220) : ColorOf(p.Neut ? 4 : cls, cls == 0 ? 120 : 235), cls >= 1 ? 1.5f : 1f)) Brackets(g, pen, sx, sy, bh);
+                    if (cls >= 1 && p != sel && (t - p.ClsT < 7.0 || (cls == 2 && (p.Neut || IncidentOf(p) != null))))
+                        using (SolidBrush b = new SolidBrush(ColorOf(p.Neut ? 4 : cls, 220))) g.DrawString(p.Id + "  " + (p.Neut ? "NEUTRALIZED" : ClsName[cls]), small, b, sx + 11, sy - small.Height / 2f, sf);
                 }
             }
             DrawCands(g, sf, mw, mh);
+            DrawUnits(g, sf, mw, mh, z, k);
             // the one being looked at
             double ph = sel != null && mode == Mode.Analyse ? t - scanT0 : 0;
             double pe = failed && failAt >= 0 ? Math.Min(ph, failAt) : ph;
@@ -716,10 +880,12 @@ namespace HackerLock
             y += small.Height + 4;
             using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 206, 40))) g.DrawString("RELEVANT " + relevant.ToString("N0", CultureInfo.InvariantCulture), small, b, cx, y, sf);
             using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 58, 58))) g.DrawString("THREATS " + threats, small, b, cx + cw * 0.55f, y, sf);
+            y += small.Height + 4;
+            using (SolidBrush b = new SolidBrush(ColorOf(4, 255))) g.DrawString("NEUTRALIZED " + neutralized + "    ACTIVE " + incidents.Count, small, b, cx, y, sf);
             y += small.Height + 10;
             if (sel != null)
             {
-                Color c = sel.Cls >= 0 ? ColorOf(sel.Cls, 255) : failed ? Orange : Color.FromArgb(255, 120, 255, 170);
+                Color c = sel.Cls >= 0 ? ColorOf(sel.Neut ? 4 : sel.Cls, 255) : failed ? Orange : Color.FromArgb(255, 120, 255, 170);
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(255, 120, 255, 170))) g.DrawString("SUBJECT", small, b, cx, y, sf);
                 y += small.Height + 2;
                 using (SolidBrush b = new SolidBrush(c)) g.DrawString(sel.Id, mid, b, cx, y, sf);
@@ -745,8 +911,21 @@ namespace HackerLock
                     string extra = sel.Cls >= 1 ? sel.Flag : "NO RECORD";
                     using (SolidBrush b = new SolidBrush(Color.FromArgb(222, 228, 234))) g.DrawString(extra, small, b, cx, y, sf);
                     y += small.Height + 4;
-                    using (SolidBrush b = new SolidBrush(c)) g.DrawString(ClsName[sel.Cls], mid, b, cx, y, sf);
+                    using (SolidBrush b = new SolidBrush(c)) g.DrawString(sel.Neut ? "NEUTRALIZED" : ClsName[sel.Cls], mid, b, cx, y, sf);
                     y += mid.Height + 4;
+                    Incident dinc = IncidentOf(sel);
+                    if (dinc != null)
+                    {
+                        string dst = dinc.State == 0 ? "UNITS DISPATCHED" : dinc.State == 1 ? "CONTAINING" : "THREAT NEUTRALIZED";
+                        using (SolidBrush b = new SolidBrush(dinc.State == 2 ? ColorOf(4, 255) : Color.FromArgb(255, 84, 163, 255))) g.DrawString(dst, small, b, cx, y, sf);
+                        y += small.Height + 2;
+                        foreach (Unit u in dinc.U)
+                        {
+                            using (SolidBrush b = new SolidBrush(Color.FromArgb(222, 228, 234))) g.DrawString(u.Name.PadRight(12) + (u.OnScene ? "ON SCENE" : "ETA " + Eta(u, sel) + "S"), small, b, cx, y, sf);
+                            y += small.Height + 1;
+                        }
+                        y += 3;
+                    }
                 }
                 else if (failed)
                 {
@@ -818,7 +997,7 @@ namespace HackerLock
             float kk = (float)Math.Min(1.0, ph / 0.8), ease = kk * kk * (3f - 2f * kk);
             bool an = mode == Mode.Analyse;
             double frac = Math.Min(1.0, pe / scanDur);
-            Color c = sel.Cls >= 0 ? ColorOf(sel.Cls, 255) : failed ? Orange : Color.FromArgb(255, 120, 255, 170);
+            Color c = sel.Cls >= 0 ? ColorOf(sel.Neut ? 4 : sel.Cls, 255) : failed ? Orange : Color.FromArgb(255, 120, 255, 170);
             float flick = failed && sel.Cls < 0 ? (((int)(t * 9)) % 2 == 0 ? 1f : 0.35f) : 1f;
             Color cf = Color.FromArgb((int)(255 * flick), c);
             float hs = an ? 70f - 58f * ease : 70f; if (hs < 12f) hs = 12f;
@@ -896,7 +1075,11 @@ namespace HackerLock
                 }
             }
             string tag;
-            if (sel.Cls >= 0) tag = sel.Id + "  " + ClsName[sel.Cls];
+            if (sel.Cls >= 0)
+            {
+                Incident ti = IncidentOf(sel);
+                tag = sel.Id + "  " + (sel.Neut ? "NEUTRALIZED" : ClsName[sel.Cls]) + (ti == null ? "" : ti.State == 0 ? "  UNITS EN ROUTE" : ti.State == 1 ? "  CONTAINING" : "");
+            }
             else if (failed) tag = (lost ? "SIGNAL LOST" : failMsg) + "  RETRY " + (attempt + 1);
             else if (mode == Mode.Acquire) tag = huntLock ? "TARGET MATCH " + (int)(huntPct * Ragged(Math.Min(1.0, (t - acqT0) / 1.5), progSeed, 0.92, 1.0)) + "%" : "LOCKING ON";
             else tag = (attempt > 1 ? "RETRY " + attempt + "  " : "") + "ANALYSING  " + (int)Math.Min(99.0, Ragged(frac, progSeed, 0.82, 0.99) * 100.0) + "%";
@@ -904,6 +1087,74 @@ namespace HackerLock
             float tx = Math.Max(2f, Math.Min(sx + ext + 8, mw - tsz.Width - 4)), ty = Math.Max(2f, Math.Min(mh - small.Height - 2, sy - ext - small.Height - 2));
             using (SolidBrush bg = new SolidBrush(Color.FromArgb(190, 0, 0, 0))) g.FillRectangle(bg, tx - 2, ty - 1, tsz.Width + 4, small.Height + 2);
             using (SolidBrush b = new SolidBrush(c)) g.DrawString(tag, small, b, tx, ty, sf);
+        }
+
+        // the assets: cars with flashing lights, drones, a helicopter; the ones out of view are shown at the edge with their time to go
+        void DrawUnits(Graphics g, StringFormat sf, int mw, int mh, float z, float k)
+        {
+            bool fl = ((int)(t * 7.0)) % 2 == 0;
+            Color blue = Color.FromArgb(255, 84, 163, 255), red = Color.FromArgb(255, 235, 58, 58);
+            foreach (Incident inc in incidents)
+            {
+                if (inc.State == 2 && t - inc.StateT > 2.5) continue;
+                float tx = (inc.T.X - camX) * z + mw / 2f, ty = (inc.T.Y - camY) * z + mh / 2f;
+                foreach (Unit u in inc.U)
+                {
+                    float sx = (u.X - camX) * z + mw / 2f, sy = (u.Y - camY) * z + mh / 2f;
+                    string label = u.Name + (u.OnScene ? "  ON SCENE" : "  " + Eta(u, inc.T) + "S");
+                    if (inc.State < 2 && !u.OnScene && inc.T == sel)
+                        using (Pen lp = new Pen(Color.FromArgb(70, 84, 163, 255), 1f)) { lp.DashStyle = DashStyle.Dot; g.DrawLine(lp, sx, sy, tx, ty); }
+                    if (sx < 6 || sy < 6 || sx > mw - 6 || sy > mh - 6)
+                    {
+                        if (inc.T != sel) continue;          // only the incident the camera is on gets arrows at the edge
+                        float ddx = sx - mw / 2f, ddy = sy - mh / 2f, dl = (float)Math.Sqrt(ddx * ddx + ddy * ddy); if (dl < 1f) continue;
+                        float ux = ddx / dl, uy = ddy / dl;
+                        float sc = Math.Min((mw / 2f - 14f) / Math.Max(0.001f, Math.Abs(ux)), (mh / 2f - 14f) / Math.Max(0.001f, Math.Abs(uy)));
+                        float ex = mw / 2f + ux * sc, ey = mh / 2f + uy * sc;
+                        using (SolidBrush b = new SolidBrush(blue))
+                        {
+                            g.FillPolygon(b, new PointF[] { new PointF(ex + ux * 7f, ey + uy * 7f), new PointF(ex - ux * 5f - uy * 5f, ey - uy * 5f + ux * 5f), new PointF(ex - ux * 5f + uy * 5f, ey - uy * 5f - ux * 5f) });
+                            SizeF ls = g.MeasureString(label, small, 10000, sf);
+                            float lx = ex > mw / 2f ? ex - ls.Width - 12f : ex + 12f, ly = Math.Max(2f, Math.Min(mh - small.Height - 2f, ey - small.Height / 2f));
+                            g.DrawString(label, small, b, lx, ly, sf);
+                        }
+                        continue;
+                    }
+                    float fx = u.Hx, fy = u.Hy, nx = -u.Hy, ny = u.Hx;
+                    Color lc = fl ? blue : red, rc = fl ? red : blue;
+                    if (u.Kind < 2)
+                    {
+                        float hl = (u.Kind == 0 ? 5.4f : 6.4f) * k, hwid = (u.Kind == 0 ? 2.3f : 2.7f) * k;
+                        using (SolidBrush gl = new SolidBrush(Color.FromArgb(50, lc))) g.FillEllipse(gl, sx - 10f * k, sy - 10f * k, 20f * k, 20f * k);
+                        using (SolidBrush body = new SolidBrush(u.Kind == 0 ? Color.FromArgb(240, 236, 240, 248) : Color.FromArgb(245, 38, 48, 68)))
+                            g.FillPolygon(body, new PointF[] { new PointF(sx - fx * hl - nx * hwid, sy - fy * hl - ny * hwid), new PointF(sx + fx * hl - nx * hwid, sy + fy * hl - ny * hwid), new PointF(sx + fx * hl + nx * hwid, sy + fy * hl + ny * hwid), new PointF(sx - fx * hl + nx * hwid, sy - fy * hl + ny * hwid) });
+                        using (SolidBrush b1 = new SolidBrush(lc)) g.FillEllipse(b1, sx - nx * hwid * 0.5f - 1.8f * k, sy - ny * hwid * 0.5f - 1.8f * k, 3.6f * k, 3.6f * k);
+                        using (SolidBrush b2 = new SolidBrush(rc)) g.FillEllipse(b2, sx + nx * hwid * 0.5f - 1.8f * k, sy + ny * hwid * 0.5f - 1.8f * k, 3.6f * k, 3.6f * k);
+                    }
+                    else if (u.Kind == 2)
+                    {
+                        float r = 4.5f * k;
+                        using (Pen pen = new Pen(blue, 1.4f))
+                        {
+                            g.DrawPolygon(pen, new PointF[] { new PointF(sx, sy - r), new PointF(sx + r, sy), new PointF(sx, sy + r), new PointF(sx - r, sy) });
+                            g.DrawEllipse(pen, sx - r - 2f * k, sy - r - 2f * k, 4f * k, 4f * k); g.DrawEllipse(pen, sx + r - 2f * k, sy - r - 2f * k, 4f * k, 4f * k);
+                            g.DrawEllipse(pen, sx - r - 2f * k, sy + r - 2f * k, 4f * k, 4f * k); g.DrawEllipse(pen, sx + r - 2f * k, sy + r - 2f * k, 4f * k, 4f * k);
+                        }
+                        using (SolidBrush b = new SolidBrush(lc)) g.FillEllipse(b, sx - 1.8f * k, sy - 1.8f * k, 3.6f * k, 3.6f * k);
+                    }
+                    else
+                    {
+                        if (inc.State < 2) using (Pen sp = new Pen(Color.FromArgb(55, 255, 255, 255), 1.2f)) g.DrawLine(sp, sx, sy, tx, ty);
+                        if (inc.State < 2) using (SolidBrush sb = new SolidBrush(Color.FromArgb(34, 255, 255, 255))) g.FillEllipse(sb, tx - 16f * k, ty - 16f * k, 32f * k, 32f * k);
+                        float r = 6.5f * k, ang = (float)(t * 14.0);
+                        using (SolidBrush b = new SolidBrush(Color.FromArgb(240, 84, 163, 255))) g.FillEllipse(b, sx - r, sy - r, 2 * r, 2 * r);
+                        using (Pen pen = new Pen(Color.FromArgb(200, 222, 228, 234), 1.4f))
+                            for (int q = 0; q < 2; q++) { float a = ang + q * 1.5708f; g.DrawLine(pen, sx - (float)Math.Cos(a) * 2f * r, sy - (float)Math.Sin(a) * 2f * r, sx + (float)Math.Cos(a) * 2f * r, sy + (float)Math.Sin(a) * 2f * r); }
+                        using (SolidBrush b = new SolidBrush(lc)) g.FillEllipse(b, sx - 1.8f * k, sy - 1.8f * k, 3.6f * k, 3.6f * k);
+                    }
+                    if (!u.OnScene) using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 84, 163, 255))) g.DrawString(label, small, b, sx + 9f * k, sy - small.Height / 2f - 9f * k, sf);
+                }
+            }
         }
 
         // the layers: water, parks, buildings, streets
