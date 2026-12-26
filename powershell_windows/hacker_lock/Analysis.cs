@@ -32,6 +32,7 @@ namespace HackerLock
             public float[] Score = new float[5];
             public double ClsT;
             public bool Neut;                          // a threat that has been dealt with
+            public int Seed;                           // decides which way they turn at crossings
         }
 
         class Ed { public int A, B; public float L, Ux, Uy; public byte Cls; }
@@ -77,7 +78,7 @@ namespace HackerLock
         class Unit : Person { public int Kind; public List<int> Path = new List<int>(); public int Idx; public bool Direct, OnScene, Leaving, OffRoad, Away; public float StopR, V; public double LeaveT; }
         class Incident { public Person T; public List<Unit> U = new List<Unit>(); public double T0, StateT, Hold; public int State; }      // State: 0 en route, 1 on scene (containing), 2 neutralized
         static readonly string[] UnitKind = { "PATROL", "TACTICAL", "DRONE", "AIR" };
-        static readonly float[] UnitSpeed = { 20f, 17f, 22f, 40f };                    // metres per second
+        static readonly float[] UnitSpeed = { 14f, 13f, 15f, 30f };                    // metres per second
         readonly List<Incident> incidents = new List<Incident>();
         int neutralized = 36;
 
@@ -329,7 +330,7 @@ namespace HackerLock
             u.V = u.Sp * 0.6f;
             u.StopR = kind < 2 ? 20f + (float)rnd.NextDouble() * 16f : 8f + (float)rnd.NextDouble() * 14f;
             int e, d;
-            if (kind < 2 && SpotNear(target.X, target.Y, 450f, 750f, true, out e, out d))
+            if (kind < 2 && SpotNear(target.X, target.Y, 600f, 900f, true, out e, out d))
             {
                 u.E = e; u.Dir = d; u.S = (float)rnd.NextDouble() * edges[e].L * 0.5f; Place(u);
                 int n0 = d > 0 ? edges[e].B : edges[e].A, tn = target.Dir > 0 ? edges[target.E].B : edges[target.E].A;
@@ -338,7 +339,7 @@ namespace HackerLock
             }
             else
             {
-                double ang = rnd.NextDouble() * Math.PI * 2.0; float rad = 600f + (float)rnd.NextDouble() * 250f;
+                double ang = rnd.NextDouble() * Math.PI * 2.0; float rad = 800f + (float)rnd.NextDouble() * 300f;
                 u.X = Math.Max(0f, Math.Min(WW, target.X + (float)Math.Cos(ang) * rad)); u.Y = Math.Max(0f, Math.Min(WH, target.Y + (float)Math.Sin(ang) * rad));
                 u.Direct = true; u.OffRoad = true;
             }
@@ -347,13 +348,13 @@ namespace HackerLock
 
         void StartIncident(Person p)
         {
-            if (incidents.Count >= 3 || IncidentOf(p) != null || edges == null) return;
+            if (incidents.Count >= 2 || IncidentOf(p) != null || edges == null) return;
             Incident inc = new Incident(); inc.T = p; inc.T0 = t; inc.StateT = t; inc.Hold = 2.5 + rnd.NextDouble() * 2.5;
-            int np = 2 + rnd.Next(2), nd = 1 + rnd.Next(2);
+            int np = 1 + rnd.Next(2);
             for (int i = 0; i < np; i++) inc.U.Add(NewUnit(0, p));
-            if (rnd.NextDouble() < 0.5) inc.U.Add(NewUnit(1, p));
-            for (int i = 0; i < nd; i++) inc.U.Add(NewUnit(2, p));
-            if (rnd.NextDouble() < 0.4) inc.U.Add(NewUnit(3, p));
+            if (rnd.NextDouble() < 0.25) inc.U.Add(NewUnit(1, p));
+            if (rnd.NextDouble() < 0.5) inc.U.Add(NewUnit(2, p));
+            if (rnd.NextDouble() < 0.12) inc.U.Add(NewUnit(3, p));
             incidents.Add(inc);
             AddLog(p.Id + "  DISPATCHED", 4);
         }
@@ -532,7 +533,26 @@ namespace HackerLock
             p.X = x; p.Y = y;
         }
 
-        void Walk(Person p, float dist)
+        // which street they take at a crossing: decided by the person and the crossing alone, so the projected route is the route they really take
+        int PickNext(Person p, int at, int cur)
+        {
+            int[] opt = At[at];
+            float tot = 0f;
+            foreach (int o in opt) if (o != cur && Allowed(p.Car, o)) tot += p.Car && edges[o].Cls <= 3 ? 3f : 1f;
+            if (tot <= 0f) return cur;
+            if (p.Seed == 0) p.Seed = (p.Id ?? p.Name ?? "x").GetHashCode() | 1;
+            float pick = (float)new Random(p.Seed ^ (at * 7919) ^ (cur * 104729)).NextDouble() * tot;
+            int next = cur;
+            foreach (int o in opt)
+            {
+                if (o == cur || !Allowed(p.Car, o)) continue;
+                next = o; pick -= p.Car && edges[o].Cls <= 3 ? 3f : 1f;
+                if (pick <= 0f) break;
+            }
+            return next;
+        }
+
+        void Advance(Person p, float dist)
         {
             p.S += dist;
             int guard = 0;
@@ -540,24 +560,23 @@ namespace HackerLock
             {
                 Ed ed = edges[p.E];
                 int at = p.Dir > 0 ? ed.B : ed.A;
-                int[] opt = At[at];
-                int next = p.E; float tot = 0f;
-                foreach (int o in opt) if (o != p.E && Allowed(p.Car, o)) tot += p.Car && edges[o].Cls <= 3 ? 3f : 1f;
-                if (tot > 0f)
-                {
-                    float pick = (float)rnd.NextDouble() * tot;
-                    foreach (int o in opt)
-                    {
-                        if (o == p.E || !Allowed(p.Car, o)) continue;
-                        pick -= p.Car && edges[o].Cls <= 3 ? 3f : 1f;
-                        if (pick <= 0f) { next = o; break; }
-                    }
-                    if (next == p.E) foreach (int o in opt) if (o != p.E && Allowed(p.Car, o)) next = o;
-                }
+                int next = PickNext(p, at, p.E);
                 float left = p.S - ed.L;
                 p.E = next; p.Dir = edges[next].A == at ? 1 : -1; p.S = left;
             }
-            Place(p);
+        }
+
+        void Walk(Person p, float dist) { Advance(p, dist); Place(p); }
+
+        // the way ahead along the streets for the given distance, as points on the map
+        List<PointF> Ahead(Person p, float dist)
+        {
+            List<PointF> pts = new List<PointF>();
+            Person q = new Person(); q.Car = p.Car; q.E = p.E; q.Dir = p.Dir; q.S = p.S; q.Side = p.Side; q.Seed = p.Seed; q.Id = p.Id; q.Name = p.Name;
+            pts.Add(new PointF(p.X, p.Y));
+            float step = 10f;
+            for (float d = 0f; d < dist; d += step) { Advance(q, Math.Min(step, dist - d)); Place(q); pts.Add(new PointF(q.X, q.Y)); }
+            return pts;
         }
 
         bool InView(float x, float y, float pad)
@@ -1109,15 +1128,23 @@ namespace HackerLock
                     for (int i = 1; i < trail.Count; i++)
                         using (Pen pen = new Pen(Color.FromArgb(40 + 190 * i / trail.Count, c), 1.4f))
                             g.DrawLine(pen, (trail[i - 1].X - camX) * camZ + mw / 2f, (trail[i - 1].Y - camY) * camZ + mh / 2f, (trail[i].X - camX) * camZ + mw / 2f, (trail[i].Y - camY) * camZ + mh / 2f);
-                float L = (60f + 70f * (float)frac) * camZ, ex = sx + sel.Hx * L, ey = sy + sel.Hy * L;
-                using (Pen pen = new Pen(Color.FromArgb(200, c), 1.4f))
+                float secs = (sel.Car ? 6f + 8f * (float)frac : 14f + 26f * (float)frac);
+                float reach = sel.Sp * secs;
+                if (reach > 1f && !sel.Neut)
                 {
-                    pen.DashStyle = DashStyle.Dot;
-                    g.DrawLine(pen, sx + sel.Hx * (hs + 6), sy + sel.Hy * (hs + 6), ex, ey);
-                    pen.DashStyle = DashStyle.Solid;
-                    g.DrawPolygon(pen, new PointF[] { new PointF(ex, ey - 6), new PointF(ex + 6, ey), new PointF(ex, ey + 6), new PointF(ex - 6, ey) });
+                    List<PointF> ahead = Ahead(sel, reach);
+                    PointF[] sp = new PointF[ahead.Count];
+                    for (int i = 0; i < sp.Length; i++) sp[i] = new PointF((ahead[i].X - camX) * camZ + mw / 2f, (ahead[i].Y - camY) * camZ + mh / 2f);
+                    float ex = sp[sp.Length - 1].X, ey = sp[sp.Length - 1].Y;
+                    using (Pen pen = new Pen(Color.FromArgb(200, c), 1.4f))
+                    {
+                        pen.DashStyle = DashStyle.Dot;
+                        if (sp.Length > 1) g.DrawLines(pen, sp);
+                        pen.DashStyle = DashStyle.Solid;
+                        g.DrawPolygon(pen, new PointF[] { new PointF(ex, ey - 6), new PointF(ex + 6, ey), new PointF(ex, ey + 6), new PointF(ex - 6, ey) });
+                    }
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(220, c))) g.DrawString("PROJECTED  +" + (int)secs + "S", small, b, ex + 9, ey - small.Height / 2f, sf);
                 }
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(220, c))) g.DrawString("PROJECTED  +" + (int)(20 + 40 * frac) + "S", small, b, ex + 9, ey - small.Height / 2f, sf);
             }
             if (style == 3 && !lostNow)
             {
